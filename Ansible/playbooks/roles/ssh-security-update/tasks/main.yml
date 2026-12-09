@@ -82,10 +82,14 @@
 # empty VPN list must not leave a trailing comma. The list lives in a managed block so a changed
 # whitelist REPLACES the previous one instead of piling up lines; other roles' own
 # `sshd: <ip>` lines (brk-backup-install, brk-restore…) stay untouched.
+# `sshd_extra_allow` (inventory, default none) adds source ranges that must reach sshd
+# without being operator IPs for ufw — e.g. the VPN client subnet, which is a different
+# source than the public IP once traffic goes through the tunnel (`whitelist` also drives
+# ufw/DOCKER-USER, so it is NOT widened for that).
 - name: Build the tcpwrappers sshd allow list
   set_fact:
     sshd_allow_list: >-
-      {{ (whitelist | map('regex_replace', '^([0-9a-fA-F]*:[0-9a-fA-F:.]*)(/[0-9]+)?$', '[\1]\2') | list)
+      {{ ((whitelist + (sshd_extra_allow | default([]))) | map('regex_replace', '^([0-9a-fA-F]*:[0-9a-fA-F:.]*)(/[0-9]+)?$', '[\1]\2') | list)
          + (groups['vpns'] | default([]) | map('extract', hostvars, ['ansible_host']) | list) }}
 - name: Remove legacy hosts.allow sshd lines carrying an unbracketed IPv6 prefix
   ansible.builtin.lineinfile:
