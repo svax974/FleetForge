@@ -10,6 +10,21 @@
     quiet: true
   tags: [always]
 
+# Les identifiants RPC viennent du nœud de la même machine (voir defaults). Sans
+# eux le gabarit échouerait plus loin sur « 'rpcbtcuser' is undefined », après
+# la compilation de 10-20 min : on le dit tout de suite, avec la cause.
+- name: Check the node RPC credentials can be resolved
+  ansible.builtin.assert:
+    that:
+      - rpcbtcuser is defined or (brk_node_host | length > 0 and hostvars[brk_node_host]['rpcbtcuser'] is defined)
+      - rpcbtcpasswd is defined or (brk_node_host | length > 0 and hostvars[brk_node_host]['rpcbtcpasswd'] is defined)
+    fail_msg: >-
+      Identifiants RPC du nœud introuvables pour {{ inventory_hostname }} : aucun hôte
+      du groupe `rpcsbtc` n'a l'adresse {{ ansible_host | default('?') }}. Poser
+      `brk_node_host` (nom d'inventaire du nœud) ou `rpcbtcuser`/`rpcbtcpasswd`.
+    quiet: true
+  tags: [always]
+
 # ── Guard: BRK requires a FULLY SYNCED node, else it computes wrong/partial data ──
 - name: Check bitcoin-cli is present (node deployed?)
   ansible.builtin.stat:

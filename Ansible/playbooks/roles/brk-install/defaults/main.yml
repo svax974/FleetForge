@@ -28,6 +28,24 @@ brk_port: 3110
 brk_rpcconnect: "127.0.0.1"
 brk_rpcport: "{{ proxy_port_rpc_btc | default(8332) }}"
 
+# Identifiants RPC : ils vivent dans les variables du groupe `rpcsbtc`
+# (`rpcbtcuser`, `rpcbtcpasswd`), or l'hôte BRK est dans `brks` et ne les reçoit
+# pas. Le nœud est la MÊME machine sous un autre nom d'inventaire : on le retrouve
+# par `ansible_host` parmi `rpcsbtc` (brk1 → rpcbtc1, brk2 → rpcbtc2) et on lit
+# ses variables. Rien n'est dupliqué : un seul endroit (rpcsbtc.yml) à faire
+# tourner. Si l'hôte porte déjà `rpcbtcuser` (inventaire, `-e`), celui-ci l'emporte.
+# `brk_node_host` peut être posé à la main quand la correspondance par adresse
+# ne convient pas (nœud sur une autre machine).
+brk_node_host: >-
+  {{ groups['rpcsbtc'] | default([]) | map('extract', hostvars)
+     | selectattr('ansible_host', 'defined')
+     | selectattr('ansible_host', 'equalto', ansible_host | default(''))
+     | map(attribute='inventory_hostname') | list | first | default('', true) }}
+brk_rpc_user: >-
+  {{ rpcbtcuser if rpcbtcuser is defined else hostvars[brk_node_host]['rpcbtcuser'] }}
+brk_rpc_password: >-
+  {{ rpcbtcpasswd if rpcbtcpasswd is defined else hostvars[brk_node_host]['rpcbtcpasswd'] }}
+
 # Native CPU optimizations for the ~4-7h initial sync + continuous compute.
 brk_rustflags: "-C target-cpu=native"
 

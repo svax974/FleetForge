@@ -6,5 +6,5 @@ brkdir = "{{ brk_dir }}"
 # defaults (port 8332, cookie) do not apply.
 rpcconnect = "{{ brk_rpcconnect }}"
 rpcport = {{ brk_rpcport }}
-rpcuser = "{{ rpcbtcuser }}"
-rpcpassword = "{{ rpcbtcpasswd }}"
+rpcuser = "{{ brk_rpc_user }}"
+rpcpassword = "{{ brk_rpc_password }}"
