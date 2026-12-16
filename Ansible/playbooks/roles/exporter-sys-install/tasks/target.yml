@@ -67,19 +67,19 @@
   remote_user: "{{ remote_username }}"
   notify: reload prometheus
   when: >-
-    exporter_existing_target.stdout_lines | length == 0
-    or (inventory_hostname ~ '.json') in (exporter_existing_target.stdout_lines | map('basename') | list)
+    (exporter_existing_target.stdout_lines | default([])) | length == 0
+    or (inventory_hostname ~ '.json') in ((exporter_existing_target.stdout_lines | default([])) | map('basename') | list)
   tags: [monitoring]
 
 - name: Note the inventory name carrying the node_exporter scrape
   ansible.builtin.debug:
     msg: >-
       {{ ansible_host }} est déjà scrapé sous
-      « {{ exporter_existing_target.stdout_lines | first | basename | splitext | first }} » :
+      « {{ (exporter_existing_target.stdout_lines | default([])) | first | basename | splitext | first }} » :
       aucune seconde cible n'est créée pour {{ inventory_hostname }}.
   when:
-    - exporter_existing_target.stdout_lines | length > 0
-    - (inventory_hostname ~ '.json') not in (exporter_existing_target.stdout_lines | map('basename') | list)
+    - (exporter_existing_target.stdout_lines | default([])) | length > 0
+    - (inventory_hostname ~ '.json') not in ((exporter_existing_target.stdout_lines | default([])) | map('basename') | list)
   tags: [monitoring]
 
 # Ouvertures de pare-feu — déportées dans firewall.yml pour être rejouables

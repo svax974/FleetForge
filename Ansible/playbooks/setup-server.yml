@@ -39,7 +39,8 @@
 # compris sur la machine de supervision elle-même. L'enregistrement de la cible
 # Prometheus est une étape finale « au mieux » (post_tasks) : si elle échoue —
 # supervision absente ou pas encore installée, ou `-e ansible_user=ubuntu`, qui
-# s'applique aussi à l'hôte vers lequel on délègue —, un AVERTISSEMENT le dit
+# s'applique aussi à l'hôte vers lequel on délègue (sans `-e`, l'enregistrement
+# se fait en `remote_username`, voir post_tasks) —, un AVERTISSEMENT le dit
 # et le play réussit quand même. La cible est alors posée par `host-preflight`
 # au premier `deploy-*`, ou tout de suite par :
 #   ./play.sh <parc> deploy-exporter-sys.yml --limit <hôte>
@@ -130,12 +131,36 @@
           install-python, install-docker, security-create-user,
           readonly-user-install, journald-setup, exporter-sys-install
 
+    # Retour à la CLÉ pour la suite du run. Root joint par `initial_ssh_pass`
+    # (`host-preflight/tasks/connect.yml`, appelé par `security-ssh`) : la
+    # bascule pose par `set_fact` le mot de passe de root ET « mot de passe
+    # seulement » (`PreferredAuthentications=password`). Un fait vaut pour
+    # l'hôte jusqu'à la fin du RUN, pas du play : sans ce retour, l'enregistrement
+    # ci-dessous puis le play de verrouillage partaient en `remote_username` par
+    # mot de passe — celui de root, sur un compte qui n'en a pas (16/12/2026,
+    # btcpay1 : « Failed password for srvc », sshd laissé ouvert à root et au
+    # mot de passe). Mot de passe vide = le greffon ssh n'en envoie aucun et ne
+    # propose que les clés ; les trois noms, pour la raison dite dans connect.yml.
+    - name: Return to key authentication for the service user
+      ansible.builtin.set_fact:
+        ansible_password: ""
+        ansible_ssh_pass: ""
+        ansible_ssh_password: ""
+        ansible_ssh_extra_args: "{{ '-o IdentitiesOnly=yes' if (ansible_ssh_private_key_file | default('')) else '' }}"
+      tags: [always]
+
     # Au mieux, et APRÈS le témoin : le bootstrap est réussi quoi qu'il arrive
     # ici. `rescue` rend l'échec visible sans le propager (jamais silencieux :
     # une cible absente = une machine que personne ne supervise).
+    # En `remote_username`, sur cet hôte comme sur `prometheus_host` : la
+    # variable de play `ansible_user` (compte d'IMAGE, déduit du `provider`) est
+    # réévaluée pour l'hôte délégué — prometheus1 étant chez ovh, la délégation
+    # partait en `ubuntu` (16/12/2026), et le `remote_user:` des tâches ne pèse
+    # rien face à une variable de connexion. La variable de TÂCHE l'emporte sur
+    # celle du play, pour les deux connexions.
     # `ignore_unreachable` : un `rescue` n'attrape PAS un hôte injoignable, et ici
-    # la délégation vers `prometheus_host` l'est si un `-e ansible_user=…`
-    # (compte de l'image, précédence maximale) s'applique aussi à cet hôte — l'hôte bootstrapé serait alors
+    # la délégation vers `prometheus_host` l'est encore si un `-e ansible_user=…`
+    # (précédence maximale) s'applique aussi à cet hôte — l'hôte bootstrapé serait alors
     # marqué injoignable (rc=4) alors que son socle est entièrement posé.
     - name: Register the node_exporter target (best effort)
       tags: [monitoring]
@@ -146,6 +171,8 @@
           ansible.builtin.include_role:
             name: exporter-sys-install
             tasks_from: target
+          vars:
+            ansible_user: "{{ remote_username }}"
       rescue:
         - name: Warn that the target is not registered
           ansible.builtin.debug:
