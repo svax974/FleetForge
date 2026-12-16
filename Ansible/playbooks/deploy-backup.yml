@@ -63,7 +63,7 @@
 # La passerelle MCP (`fleetforge_gateways_backup`) a son propre contrôle préalable, juste avant son installation
 # (lib/gateway-backup-install.yml, plus bas).
 - name: Contrôle préalable (sources Docker)
-  hosts: tradekong:ctdapi:sync_servers
+  hosts: tradekong:ctdapi:sync_servers:btcpay_servers
   remote_user: "{{ remote_username }}"
   roles:
     - role: host-preflight
@@ -108,6 +108,18 @@
   remote_user: "{{ remote_username }}"
   roles:
     - sync-backup-install
+
+# BTCPay (papanglabs) : par instance, `pg_dumpall` de son PostgreSQL + volume de
+# données + (instance Lightning) graine et bases phoenixd, CHIFFRÉ age — le rôle
+# refuse de s'installer sans destinataire (`backup_encrypt_recipient`). Poussé
+# vers `backup-btcpay` par le compte dédié et la passerelle `backup-gate`. Cron
+# quotidien 03:xx, rétention 14 générations, métrique
+# backup_last_success_timestamp_seconds{backup="btcpay-<instance>"}.
+- name: Sauvegarde BTCPay — bases, données et graine Lightning (chiffrées)
+  hosts: btcpay_servers
+  remote_user: "{{ remote_username }}"
+  roles:
+    - btcpay-backup-install
 
 # ── Communs ────────────────────────────────────────────────────────────────
 # Reposé explicitement après coup : les rôles d'installation ouvrent le SSH

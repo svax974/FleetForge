@@ -1,0 +1,7 @@
+---
+# Dupliqué depuis btcpay-backup-install/defaults (ce rôle lit ces valeurs dans SES
+# PROPRES tâches). À tenir identique.
+btcpay_backup_name: "btcpay-{{ btcpay_instance }}"
+btcpay_backup_script: "/usr/local/sbin/btcpay-backup-{{ btcpay_instance }}.sh"
+btcpay_backup_log: "/var/log/btcpay-backup-{{ btcpay_instance }}.log"
+node_exporter_textfile_dir: /var/lib/node_exporter/textfile_collector

@@ -451,6 +451,16 @@ fn get_role_metadata(name: &str) -> (String, String) {
         "sync-backup-remove" => ("Suppression sauvegarde synchro".into(), "Arrête la sauvegarde d'une instance (cron, script, métrique). Conserve les archives de la destination.".into()),
         "sync-backup-purge" => ("Purge sauvegarde synchro".into(), "Supprime le dispositif ET les archives de l'instance sur la destination, clé SSH comprise. Destructif — exige -e sync_purge_confirm=yes.".into()),
 
+        // BTCPay Server (deux instances isolées sur une machine dédiée, papanglabs)
+        "btcpay-install" => ("Installation BTCPay".into(), "Déploie UNE instance BTCPay Server (btcpayserver-docker officiel, clone épinglé par commit) dans son propre projet Compose `btcpay-<instance>` : configuration générée par le générateur amont sans btcpay-setup.sh, override qui retire les container_name figés (deux instances par machine), proxy inverse amont désactivé (vhost du parc), nœud Bitcoin externe (fragment bitcoin.custom, compte RPC au coffre) ou bitcoind embarqué élagué, Lightning phoenixd en option, contrôle /api/v1/health, CNAME. Variables d'inventaire : btcpay_instance, btcpay_network, btcpay_lightning, btcpay_bitcoin_node, app_port, proxy_hostname.".into()),
+        "btcpay-security" => ("Sécurité BTCPay".into(), "Filtre dans DOCKER-USER (host_vars de l'entrée canonique, published_remap) le port de chaque instance de la machine — proxies seulement : BTCPay croit les en-têtes X-Forwarded-* de toute source — et vérifie la règle DROP de chacun, IPv4 et IPv6. Joué sur `btcpay1`.".into()),
+        "btcpay-monitoring" => ("Supervision BTCPay".into(), "Sonde svcprobe par instance (/api/v1/health, conteneurs en sondes secondaires) et collecteur sans solde ni montant : btcpay_synchronized, btcpay_lightning_up, btcpay_lightning_channels ; alimente le groupe d'alertes `btcpay`.".into()),
+        "btcpay-remove" => ("Suppression BTCPay".into(), "Arrête et retire les conteneurs et réseaux d'une instance, sa sonde et son lanceur. Conserve les volumes (bases, graine phoenixd), le clone, les sauvegardes, le CNAME, le vhost, les règles DOCKER-USER et l'accès au nœud.".into()),
+        "btcpay-purge" => ("Purge BTCPay".into(), "IRRÉVERSIBLE : supprime une instance ET ses volumes (boutiques, factures, xpubs, graine et canaux phoenixd), son arbre et son CNAME. Exige -e btcpay_purge_confirm=yes et, pour une instance phoenixd, -e btcpay_purge_funds_checked=yes.".into()),
+        "btcpay-backup-install" => ("Sauvegarde BTCPay".into(), "Sauvegarde quotidienne d'une instance (pg_dumpall, volume de données, graine et instantanés SQLite de phoenixd) vers `backup-btcpay` en SSH par le compte dédié et la passerelle `backup-gate`, chiffrée age OBLIGATOIREMENT (refus sans destinataire), rétention 14 générations, métrique backup_last_success_timestamp_seconds.".into()),
+        "btcpay-backup-remove" => ("Suppression sauvegarde BTCPay".into(), "Arrête la sauvegarde d'une instance (cron, script, métrique). Conserve les archives de la destination.".into()),
+        "btcpay-backup-purge" => ("Purge sauvegarde BTCPay".into(), "Supprime le dispositif ET les archives de l'instance sur la destination, clé SSH comprise. Destructif — exige -e btcpay_purge_confirm=yes.".into()),
+
         // IA / opencode
         "opencode-install" => ("Installation opencode".into(), "Pose le binaire opencode pour la machine (/usr/local/bin) depuis la release GitHub, variante -baseline détectée pour les x86 sans AVX2, puis la configuration globale de chaque compte pointant sur le modèle gratuit MiMo V2.5 de OpenCode Zen. Aucune clé d'API : les modèles gratuits de Zen répondent sans authentification. Termine par un appel réel au modèle — le seul contrôle qui distingue « binaire posé » de « agent fonctionnel ». Variables : opencode_version (défaut : latest), opencode_users, opencode_model, opencode_smoke_test.".into()),
         "opencode-remove" => ("Suppression opencode".into(), "Supprime le binaire système et le témoin d'installation. Conserve la configuration et opencode.db (sessions et identifiants des fournisseurs) ; signale les installations personnelles laissées par le script officiel dans ~/.opencode/bin, qui masqueraient le binaire système dans le PATH.".into()),
@@ -558,6 +568,7 @@ fn categorize(name: &str) -> String {
     {
         "Monitoring".to_string()
     } else if name.starts_with("rpcbtc-")
+        || name.starts_with("btcpay-")
         || name.starts_with("rpc-")
         || name.starts_with("astar-")
         || name.starts_with("theta-edge-")

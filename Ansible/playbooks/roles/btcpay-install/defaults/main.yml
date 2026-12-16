@@ -1,0 +1,118 @@
+---
+# BTCPay Server (dépôt officiel btcpayserver/btcpayserver-docker) — UNE instance
+# par entrée d'inventaire du groupe `btcpay_servers`. Deux instances tournent
+# côte à côte sur la MÊME machine (entrée canonique `btcpay1`) :
+#   • `btcpay`      : PROD, mainnet, nœud EXTERNE (rpcbtc2), Lightning Phoenixd ;
+#   • `btcpay-test` : PRÉPROD, signet, bitcoind EMBARQUÉ élagué, sans Lightning.
+#
+# ── Pourquoi PAS `btcpay-setup.sh` (lu le 16/12/2026, btcpayserver-docker@7c1e412) ──
+# Le script d'installation amont est mono-instance par construction :
+#   • il écrit des fichiers GLOBAUX de la machine : /etc/profile.d/btcpay-env.sh,
+#     /etc/systemd/system/btcpayserver.service, les liens /usr/local/bin/*, une
+#     clé SSH root (btcpay_host_id_ed25519) ;
+#   • il ARRÊTE le compose « précédent » (« Closing old docker-compose at
+#     $OLD_BTCPAY_DOCKER_COMPOSE ») : installer la préprod couperait la prod ;
+#   • `btcpay_up` (helpers.sh) lance `docker-compose -f Generated/docker-compose.generated.yml`
+#     SANS nom de projet : les deux instances seraient le MÊME projet
+#     « generated », donc les mêmes volumes (`generated_postgres_datadir`) — la
+#     préprod écrirait dans la base de la prod ;
+#   • chaque fragment fige `container_name` (generated_btcpayserver_1,
+#     generated_postgres_1, generated_nbxplorer_1, btcpayserver_bitcoind, phoenixd) :
+#     noms globaux au démon Docker, collision à la seconde instance.
+#
+# Ce rôle suit donc le chemin « Generate Without Installing » documenté en amont
+# (docs/customization.md) : `build.sh` produit Generated/docker-compose.generated.yml
+# depuis les fragments, et l'exploitation se fait « explicitly with Docker
+# Compose ». Ajouts propres à ce rôle, sans modifier un seul fichier amont :
+#   • un nom de projet par instance (`-p btcpay-<instance>`) → réseaux, volumes
+#     et conteneurs préfixés, donc disjoints ;
+#   • un fichier d'override qui retire les `container_name` figés
+#     (`container_name: !reset null`, Compose ≥ 2.24.4, vérifié en local avec
+#     Compose 5.8) ;
+#   • un clone du dépôt PAR instance (fragments, Generated/ et secrets/ propres).
+# Contrepartie : les scripts d'exploitation amont (btcpay-update.sh,
+# btcpay-fragments, phoenix-cli.sh, btcpay-backup.sh…) ne sont PAS installés —
+# ils supposent les noms figés. Ils sont remplacés par le lanceur
+# `/usr/local/sbin/btcpay-<instance>` (docker compose du projet), la mise à jour
+# par ce rôle (épinglage `btcpay_docker_ref`), la sauvegarde par
+# btcpay-backup-install. La mise à jour depuis l'interface (fragment
+# `btcpay-host`, clé SSH root vers l'hôte) est volontairement EXCLUE.
+#
+# Variables d'entrée d'inventaire (sans défaut plausible ici — leur absence doit
+# se voir, assert en tête de tasks/main.yml) :
+#   btcpay_instance       nom court : prod | test (préfixe des chemins et du projet)
+#   btcpay_network        mainnet | testnet | signet | regtest (NBITCOIN_NETWORK)
+#   app_port              port HTTP publié sur l'hôte, relayé par les proxies
+#   proxy_hostname        nom public (CNAME vers le front des proxies)
+# Optionnelles :
+#   btcpay_lightning      none (défaut) | phoenixd
+#   btcpay_bitcoin_node   entrée d'inventaire d'un nœud du groupe `rpcsbtc` à
+#                         utiliser à la place du bitcoind embarqué ; vide = embarqué
+
+btcpay_lightning: none
+btcpay_bitcoin_node: ""
+
+# ── Dépôt amont, épinglé ─────────────────────────────────────────────────────
+# Commit de `master` lu le 16/12/2026 (images : btcpayserver 2.5.0, nbxplorer
+# 2.6.27, postgres 18.7, phoenixd 0.9.3, bitcoin 32.1). Monter de version =
+# changer cette valeur et rejouer deploy-btcpay.yml (sur la préprod d'abord :
+# `--limit btcpay-test:btcpay1`). Jamais `master` : un rejeu ferait une mise à
+# jour non décidée, éventuellement une migration de base.
+btcpay_docker_repo: https://github.com/btcpayserver/btcpayserver-docker
+btcpay_docker_ref: 7c1e41248314e0cd12693e4821d261e13a80ddcf
+
+# ── Chemins (un arbre par instance, rien de partagé) ─────────────────────────
+btcpay_root: /opt/btcpay
+btcpay_base_dir: "{{ btcpay_root }}/{{ btcpay_instance }}"
+btcpay_repo_dir: "{{ btcpay_base_dir }}/btcpayserver-docker"
+btcpay_generated_dir: "{{ btcpay_repo_dir }}/Generated"
+btcpay_generated_file: "{{ btcpay_generated_dir }}/docker-compose.generated.yml"
+btcpay_override_file: "{{ btcpay_base_dir }}/compose.override.yml"
+btcpay_runtime_env: "{{ btcpay_base_dir }}/runtime.env"
+btcpay_project: "btcpay-{{ btcpay_instance }}"
+btcpay_cli: "/usr/local/sbin/btcpay-{{ btcpay_instance }}"
+
+btcpay_http_port: "{{ app_port }}"
+btcpay_hostname: "{{ proxy_hostname }}"
+
+# ── Sélection des fragments (variables lues par build.sh / le générateur) ───
+# Fragments recommandés par btcpayserver.yml et inclus d'office sauf exclusion
+# explicite (DockerComposeDefinition.ResolveFragments) : `btcpay-host` est
+# exclu (clé SSH root de l'hôte montée dans le conteneur, mise à jour depuis
+# l'interface) ; `opt-apparmor-gosu` est gardé (contournement amont).
+btcpay_exclude_fragments_base: [btcpay-host]
+# Nœud externe : la doc amont (« Use an Existing Bitcoin Core Node ») exclut
+# `bitcoin` ET `bitcoincore`, et ajoute un fragment `bitcoin.custom` qui garde
+# NBXplorer (`required: nbxplorer`).
+btcpay_exclude_fragments_external_node: [bitcoin, bitcoincore]
+# Nœud embarqué : élagage. Sans Lightning, l'amont recommande `opt-save-storage-xxs`
+# (prune=5000, ~2 semaines de blocs) ; avec Lightning, `-s` (prune=50000).
+btcpay_bundled_prune_fragment: "{{ 'opt-save-storage-s' if btcpay_lightning != 'none' else 'opt-save-storage-xxs' }}"
+btcpay_additional_fragments_extra: []
+
+# Image du générateur de compose (build.sh la tire elle-même, `docker pull`).
+btcpay_generator_image: btcpayserver/docker-compose-generator
+
+# ── Nœud externe (btcpay_bitcoin_node non vide) ──────────────────────────────
+# Compte RPC DÉDIÉ à NBXplorer sur le nœud (rpcauth posé par rpcbtc-setup,
+# tasks/btcpay.yml) ; mot de passe tiré UNE fois et mis au coffre du parc par
+# deploy-btcpay.yml (vault-secret-setup), sous ce nom :
+btcpay_node_rpc_user: "nbxplorer_{{ btcpay_instance }}"
+btcpay_node_rpc_password_var: "btcpay_{{ btcpay_instance }}_nbxplorer_rpc_password"
+# Ports du nœud : ceux du parc (group_vars, mêmes valeurs que rpcbtc-rpcauth et
+# rpcbtc-security posent côté nœud).
+btcpay_node_rpc_port: "{{ proxy_port_rpc_btc }}"
+btcpay_node_p2p_port: "{{ proxy_port_btcd }}"
+# Adresse par laquelle CETTE machine joint le nœud. Défaut : l'`ansible_host` du
+# nœud (adresse publique, filtrée côté nœud à la seule adresse de cette machine).
+# À remplacer par une adresse privée/VPN si les deux machines en partagent une
+# (même valeur à poser alors côté nœud : `btcpay_node_client_address`).
+btcpay_node_address: "{{ hostvars[btcpay_bitcoin_node]['ansible_host'] if btcpay_bitcoin_node | length > 0 else '' }}"
+
+# Attente de la première réponse HTTP (BTCPay applique ses migrations au
+# premier démarrage : jusqu'à quelques minutes).
+btcpay_ready_retries: 60
+btcpay_ready_delay: 10
+
+# Version minimale de Compose : `!reset` (override) est apparu en 2.24.4.
+btcpay_compose_min_version: "2.24.4"

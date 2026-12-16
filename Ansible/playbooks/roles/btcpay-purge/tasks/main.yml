@@ -1,0 +1,86 @@
+---
+# Supprime UNE instance BTCPay ET SES DONNÉES : tout ce que fait btcpay-remove,
+# PLUS les volumes Docker du projet (base PostgreSQL : boutiques, factures,
+# xpubs ; NBXplorer ; données et GRAINE phoenixd ; chaîne du bitcoind embarqué),
+# l'arbre {{ btcpay_base_dir }} et le CNAME public. Les sauvegardes de la
+# destination restent (purge-backup.yml s'en charge).
+#
+# IRRÉVERSIBLE. Sur une instance Lightning, la graine phoenixd est la SEULE clé
+# des fonds Lightning : la perdre, c'est perdre ces fonds. D'où :
+#   1. -e btcpay_purge_confirm=yes                 (toujours) ;
+#   2. -e btcpay_purge_funds_checked=yes           (instance phoenixd : graine
+#      relevée hors ligne ET solde Lightning vidé vers la trésorerie).
+# Toujours restreindre à l'instance voulue : --limit btcpay-test.
+
+- name: Refuse to purge without explicit confirmation
+  ansible.builtin.assert:
+    that: (btcpay_purge_confirm | default('')) == 'yes'
+    fail_msg: >-
+      Purge refusée. Cette opération SUPPRIME les données de l'instance
+      {{ btcpay_instance }} ({{ btcpay_network | default('?') }}) : boutiques, factures,
+      xpubs{{ ', graine et canaux Lightning' if btcpay_lightning == 'phoenixd' else '' }}.
+      Relancer avec -e btcpay_purge_confirm=yes en connaissance de cause.
+    quiet: true
+  tags: [always]
+
+- name: Refuse to purge a Lightning instance whose funds were not checked
+  ansible.builtin.assert:
+    that: (btcpay_purge_funds_checked | default('')) == 'yes'
+    fail_msg: >-
+      L'instance {{ btcpay_instance }} porte phoenixd : sa graine est la seule clé de
+      ses fonds Lightning. Relever la graine hors ligne, vider le solde vers la
+      trésorerie, puis relancer avec -e btcpay_purge_funds_checked=yes.
+    quiet: true
+  when: btcpay_lightning == 'phoenixd'
+  tags: [always]
+
+- name: Stop and remove the instance
+  ansible.builtin.include_role:
+    name: btcpay-remove
+
+# Par étiquette du projet et non par nom deviné : seuls les volumes et réseaux
+# créés par Compose pour CE projet sont visés.
+- name: List the volumes of the project
+  ansible.builtin.command:
+    argv: [docker, volume, ls, -q, --filter, "label=com.docker.compose.project={{ btcpay_project }}"]
+  become: true
+  register: btcpay_purge_volumes
+  changed_when: false
+  check_mode: false
+
+- name: Remove the volumes of the project
+  ansible.builtin.command:
+    argv: [docker, volume, rm, "{{ item }}"]
+  loop: "{{ btcpay_purge_volumes.stdout_lines }}"
+  become: true
+  changed_when: true
+
+- name: Remove the instance tree
+  ansible.builtin.file:
+    path: "{{ btcpay_base_dir }}"
+    state: absent
+  become: true
+
+# Symétrique de la publication (btcpay-install inclut cloudflare-dns-update/cnames).
+# L'entrée d'inventaire porteuse de `proxy_hostname` doit être retirée EN MÊME
+# TEMPS, sinon update-cloudflare-dns.yml republierait le record.
+- name: Remove the public CNAME
+  community.general.cloudflare_dns:
+    api_token: "{{ cloudflare_token }}"
+    zone: "{{ domain_name }}"
+    record: "{{ btcpay_hostname }}"
+    type: CNAME
+    state: absent
+  delegate_to: localhost
+  become: false
+  when: cloudflare_token | default('') | length > 0
+
+- name: Remind the operator what is left
+  ansible.builtin.debug:
+    msg: >-
+      Instance {{ btcpay_instance }} purgée. Restent : sauvegardes chiffrées sur la
+      destination (purge-backup.yml), vhost {{ btcpay_hostname }} (retirer l'entrée
+      d'inventaire puis update-proxy.yml), règle docker_ports_rules de son port
+      (host_vars de l'entrée canonique) et, pour une instance à nœud externe, le
+      compte RPC sur le nœud (poser `rpcbtc_btcpay_access: false` ou retirer
+      l'entrée, puis deploy-btcpay.yml --tags node-access).

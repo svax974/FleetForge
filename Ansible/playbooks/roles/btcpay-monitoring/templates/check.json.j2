@@ -1,0 +1,16 @@
+{
+  "service": "{{ btcpay_mon_service }}",
+  "up": {"kind": "http", "url": "{{ btcpay_mon_url }}/api/v1/health", "status": [200], "timeout": 10},
+  "extra_checks": [
+{% for svc in btcpay_mon_containers %}
+    {"name": "{{ svc }}", "kind": "docker", "container": "{{ btcpay_project }}-{{ svc }}-1"}{{ ',' if not loop.last else '' }}
+{% endfor %}
+  ],
+  "metrics_command": [
+    "{{ svcprobe_lib_dir }}/btcpay-metrics.sh",
+    "{{ btcpay_instance }}",
+    "{{ btcpay_mon_url }}",
+    "{{ btcpay_project ~ '-phoenixd-1' if btcpay_lightning == 'phoenixd' else '' }}"
+  ],
+  "metrics_timeout": 20
+}

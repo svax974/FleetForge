@@ -1,0 +1,23 @@
+#!/bin/bash
+# Lanceur de l'instance BTCPay « {{ btcpay_instance }} » — généré par Ansible
+# (btcpay-install), NE PAS ÉDITER SUR L'HÔTE.
+#
+# `docker compose` du projet {{ btcpay_project }}, avec son fichier généré, son
+# override et son environnement d'exécution. Remplace les scripts amont
+# (btcpay-up.sh, phoenix-cli.sh…), qui supposent des noms de conteneurs figés.
+# En root (l'environnement est en 0600 root) :
+#   {{ btcpay_cli }} ps
+#   {{ btcpay_cli }} logs -f --tail 100 btcpayserver
+#   {{ btcpay_cli }} logs -f --tail 100 nbxplorer
+{% if btcpay_lightning == 'phoenixd' %}
+#   {{ btcpay_cli }} exec phoenixd /phoenix/phoenix-cli --http-password-file /run/secrets/phoenixd_password.pwd getinfo
+{% endif %}
+#   {{ btcpay_cli }} restart btcpayserver
+set -euo pipefail
+exec docker compose \
+  -p {{ btcpay_project | quote }} \
+  --project-directory {{ btcpay_generated_dir | quote }} \
+  --env-file {{ btcpay_runtime_env | quote }} \
+  -f {{ btcpay_generated_file | quote }} \
+  -f {{ btcpay_override_file | quote }} \
+  "$@"

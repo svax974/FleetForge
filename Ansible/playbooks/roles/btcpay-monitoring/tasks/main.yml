@@ -1,0 +1,63 @@
+---
+# Convention `<service>-monitoring` (CLAUDE.md) : sonde svcprobe par instance,
+# collecteur partagé par les instances de la machine. svcprobe relit son
+# répertoire à chaque scrape : aucun redémarrage. La cible Prometheus de svcprobe
+# est celle de la MACHINE (svcprobe-install la nomme d'après l'entrée canonique),
+# pas une cible par instance.
+
+# `public: true` : sans lui, svcprobe_checks_dir/svcprobe_lib_dir/svcprobe_listen_port
+# resteraient confinés aux tâches du rôle inclus.
+- name: Ensure the shared probe is installed
+  ansible.builtin.include_role:
+    name: svcprobe-install
+    public: true
+  tags: [monitoring]
+
+# `throttle: 1` : même fichier, même machine pour les deux instances.
+- name: Deploy the BTCPay metric collector
+  ansible.builtin.copy:
+    src: btcpay-metrics.sh
+    dest: "{{ svcprobe_lib_dir }}/btcpay-metrics.sh"
+    owner: root
+    group: root
+    mode: '0755'
+  become: true
+  throttle: 1
+  tags: [monitoring]
+
+- name: Deploy the BTCPay probe of this instance
+  ansible.builtin.template:
+    src: check.json.j2
+    dest: "{{ svcprobe_checks_dir }}/{{ btcpay_mon_service }}.json"
+    owner: root
+    group: root
+    mode: '0644'
+  become: true
+  tags: [monitoring]
+
+# Classes `[{]`/`[}]` et non `\{` : pas d'antislash dans une regex écrite en
+# scalaire de bloc (CLAUDE.md, « Pièges Ansible »).
+# Contrôle immédiat : une sonde déposée mais muette, ou qui répond 0 alors que
+# l'instance tourne, est une sonde mal écrite — mieux vaut le voir au déploiement.
+- name: Verify the probe answers for this instance
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ svcprobe_listen_port }}/metrics"
+    return_content: true
+  register: btcpay_probe
+  retries: 6
+  delay: 5
+  until: >-
+    btcpay_probe.status | default(0) == 200
+    and btcpay_probe.content is search('service_up[{]service="' ~ btcpay_mon_service ~ '"[}] 1')
+  changed_when: false
+  tags: [monitoring]
+  when: not ansible_check_mode
+
+- name: Report the probe result
+  ansible.builtin.debug:
+    msg: >-
+      {{ btcpay_probe.content.split('\n')
+         | select('search', btcpay_mon_service ~ '|btcpay_instance="' ~ btcpay_instance ~ '"')
+         | list }}
+  tags: [monitoring]
+  when: not ansible_check_mode

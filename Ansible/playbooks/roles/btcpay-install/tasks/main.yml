@@ -1,0 +1,356 @@
+---
+# Déploie UNE instance BTCPay Server (entrée du groupe `btcpay_servers`). Voir
+# defaults/main.yml pour le choix du chemin « générer puis Compose » au lieu de
+# btcpay-setup.sh, et pour les variables d'inventaire.
+#
+#   ./play.sh papanglabs deploy-btcpay.yml
+#   ./play.sh papanglabs deploy-btcpay.yml --limit btcpay-test:btcpay1   # préprod seule
+
+- name: Fail early when the inventory entry is incomplete or inconsistent
+  ansible.builtin.assert:
+    that:
+      - btcpay_instance is defined
+      - btcpay_instance is match('^[a-z][a-z0-9]{0,15}(?!(?s:.))')
+      - btcpay_network is defined
+      # Valeurs acceptées par btcpay-setup.sh (NBITCOIN_NETWORK) : testnet4 N'Y EST PAS.
+      - btcpay_network in ['mainnet', 'testnet', 'signet', 'regtest']
+      - btcpay_lightning in ['none', 'phoenixd']
+      # phoenixd ne connaît que `--chain mainnet|testnet` (Phoenixd.kt, testnet = testnet3).
+      - btcpay_lightning != 'phoenixd' or btcpay_network in ['mainnet', 'testnet']
+      - app_port is defined and (app_port | string) is match('^[0-9]{2,5}(?!(?s:.))')
+      - proxy_hostname is defined and proxy_hostname | length > 0
+      - btcpay_bitcoin_node | length == 0 or btcpay_bitcoin_node in (groups['rpcsbtc'] | default([]))
+      # Les nœuds du groupe `rpcsbtc` sont des nœuds mainnet (rpcbtc-setup).
+      - btcpay_bitcoin_node | length == 0 or btcpay_network == 'mainnet'
+    fail_msg: >-
+      {{ inventory_hostname }} : `btcpay_instance` ([a-z][a-z0-9]*), `btcpay_network`
+      (mainnet, testnet, signet ou regtest — testnet4 n'est pas pris en charge par
+      btcpayserver-docker), `btcpay_lightning` (none ou phoenixd, phoenixd seulement
+      sur mainnet ou testnet), `app_port` et `proxy_hostname` sont requis ;
+      `btcpay_bitcoin_node`, s'il est posé, nomme un hôte du groupe `rpcsbtc`
+      et impose mainnet.
+    quiet: true
+  tags: [always]
+
+# Deux entrées de la MÊME machine ne peuvent partager ni le nom d'instance
+# (chemins, projet Compose) ni le port publié.
+- name: Fail when another instance of this machine uses the same name or port
+  ansible.builtin.assert:
+    that:
+      - btcpay_siblings | map(attribute='btcpay_instance') | select('equalto', btcpay_instance) | list | length == 0
+      - btcpay_siblings | map(attribute='app_port') | map('string') | select('equalto', app_port | string) | list | length == 0
+    fail_msg: >-
+      Une autre entrée de {{ ansible_host }} ({{ btcpay_siblings | map(attribute='inventory_hostname') | join(', ') }})
+      porte déjà btcpay_instance={{ btcpay_instance }} ou app_port={{ app_port }}.
+    quiet: true
+  vars:
+    btcpay_siblings: >-
+      {{ groups['btcpay_servers'] | default([]) | difference([inventory_hostname])
+         | map('extract', hostvars) | selectattr('ansible_host', 'equalto', ansible_host) | list }}
+  tags: [always]
+
+# Mot de passe RPC du compte NBXplorer : posé par le play « Secrets » de
+# deploy-btcpay.yml (vault-secret-setup), sinon relu au coffre.
+- name: Resolve the node RPC password
+  ansible.builtin.set_fact:
+    btcpay_node_rpc_password: >-
+      {{ btcpay_node_rpc_password_effective
+         | default(lookup('ansible.builtin.vars', btcpay_node_rpc_password_var, default=''), true) }}
+  no_log: true
+  when: btcpay_bitcoin_node | length > 0
+
+- name: Fail when the node RPC password is missing
+  ansible.builtin.assert:
+    that: btcpay_node_rpc_password | length >= 24
+    fail_msg: >-
+      Mot de passe RPC de NBXplorer introuvable (`{{ btcpay_node_rpc_password_var }}`) :
+      jouer deploy-btcpay.yml en entier (son play « Secrets » le tire et le met au
+      coffre), pas ce rôle seul.
+    quiet: true
+  no_log: true
+  when:
+    - btcpay_bitcoin_node | length > 0
+    - not ansible_check_mode
+
+# ── Outils requis par build.sh (generate-secrets.sh lit le manifeste avec jq) ──
+# `throttle: 1` : les deux entrées sont la même machine, deux apt simultanés se
+# disputeraient le verrou dpkg.
+- name: Install git and jq
+  ansible.builtin.apt:
+    name: [git, jq]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  become: true
+  throttle: 1
+
+- name: Read the Docker Compose version
+  ansible.builtin.command: docker compose version --short
+  become: true
+  register: btcpay_compose_version
+  changed_when: false
+  check_mode: false
+
+- name: Fail when Docker Compose is too old for the override
+  ansible.builtin.assert:
+    that: (btcpay_compose_version.stdout | trim | regex_replace('^v', '')) is version(btcpay_compose_min_version, '>=')
+    fail_msg: >-
+      Docker Compose {{ btcpay_compose_version.stdout | trim }} : `!reset` (retrait des
+      container_name figés) exige {{ btcpay_compose_min_version }} ou plus. Rejouer
+      setup-server.yml (install-docker) pour mettre Docker à jour.
+    quiet: true
+
+# ── Dépôt amont, épinglé ─────────────────────────────────────────────────────
+- name: Create the instance directory
+  ansible.builtin.file:
+    path: "{{ btcpay_base_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0750'
+  become: true
+
+- name: Check out btcpayserver-docker at the pinned commit
+  ansible.builtin.git:
+    repo: "{{ btcpay_docker_repo }}"
+    dest: "{{ btcpay_repo_dir }}"
+    version: "{{ btcpay_docker_ref }}"
+    force: false
+  become: true
+  register: btcpay_git
+
+# ── Fragment du nœud externe ─────────────────────────────────────────────────
+- name: Deploy the external-node fragment
+  ansible.builtin.template:
+    src: bitcoin.custom.yml.j2
+    dest: "{{ btcpay_repo_dir }}/docker-compose-generator/docker-fragments/bitcoin.custom.yml"
+    owner: root
+    group: root
+    mode: '0644'
+  become: true
+  register: btcpay_custom_fragment
+  when: btcpay_bitcoin_node | length > 0
+
+- name: Remove the external-node fragment when the instance runs its own node
+  ansible.builtin.file:
+    path: "{{ btcpay_repo_dir }}/docker-compose-generator/docker-fragments/bitcoin.custom.yml"
+    state: absent
+  become: true
+  register: btcpay_custom_fragment_gone
+  when: btcpay_bitcoin_node | length == 0
+
+# ── Génération du compose ────────────────────────────────────────────────────
+- name: Work out the generator selection
+  ansible.builtin.set_fact:
+    btcpay_gen_env:
+      BTCPAYGEN_CRYPTO1: btc
+      BTCPAYGEN_REVERSEPROXY: none
+      BTCPAYGEN_LIGHTNING: "{{ btcpay_lightning }}"
+      BTCPAYGEN_ADDITIONAL_FRAGMENTS: >-
+        {{ ((['bitcoin.custom'] if btcpay_bitcoin_node | length > 0 else [btcpay_bundled_prune_fragment])
+            + btcpay_additional_fragments_extra) | join(';') }}
+      BTCPAYGEN_EXCLUDE_FRAGMENTS: >-
+        {{ (btcpay_exclude_fragments_base
+            + (btcpay_exclude_fragments_external_node if btcpay_bitcoin_node | length > 0 else [])) | join(';') }}
+      BTCPAYGEN_DOCKER_IMAGE: "{{ btcpay_generator_image }}"
+
+# Témoin de la sélection : build.sh tire l'image du générateur à chaque appel, il
+# n'est donc relancé que si quelque chose a changé (commit, fragment, sélection)
+# ou si le fichier généré manque.
+- name: Record the generator selection
+  ansible.builtin.copy:
+    dest: "{{ btcpay_base_dir }}/generator.selection"
+    content: |
+      # Généré par Ansible (btcpay-install) : sélection passée à build.sh.
+      ref={{ btcpay_docker_ref }}
+      {% for k, v in btcpay_gen_env | dictsort %}
+      {{ k }}={{ v | trim }}
+      {% endfor %}
+    owner: root
+    group: root
+    mode: '0644'
+  become: true
+  register: btcpay_selection
+
+- name: Look for the generated compose file
+  ansible.builtin.stat:
+    path: "{{ btcpay_generated_file }}"
+  become: true
+  register: btcpay_generated_stat
+
+- name: Generate the compose file (build.sh)
+  ansible.builtin.command:
+    cmd: ./build.sh
+    chdir: "{{ btcpay_repo_dir }}"
+  environment: "{{ btcpay_gen_env }}"
+  become: true
+  register: btcpay_build
+  changed_when: true
+  when: >-
+    btcpay_git.changed or btcpay_selection.changed
+    or (btcpay_custom_fragment.changed | default(false)) or (btcpay_custom_fragment_gone.changed | default(false))
+    or not btcpay_generated_stat.stat.exists
+
+- name: Read the generated compose file
+  ansible.builtin.slurp:
+    src: "{{ btcpay_generated_file }}"
+  become: true
+  register: btcpay_generated_raw
+  check_mode: false
+  failed_when: false
+
+- name: Parse the generated services
+  ansible.builtin.set_fact:
+    btcpay_generated_services: "{{ (btcpay_generated_raw.content | b64decode | from_yaml).services | default({}) }}"
+  when: btcpay_generated_raw.content is defined
+
+# Le fichier généré doit correspondre à ce que l'inventaire décrit : un
+# bitcoind embarqué à côté d'un nœud externe téléchargerait toute la chaîne
+# mainnet sur ce disque ; un phoenixd absent ferait déclarer « Lightning » à une
+# instance qui ne l'a pas.
+- name: Check the generated stack against the inventory
+  ansible.builtin.assert:
+    that:
+      - "'btcpayserver' in btcpay_generated_services"
+      - "'nbxplorer' in btcpay_generated_services"
+      - "'postgres' in btcpay_generated_services"
+      - ('bitcoind' in btcpay_generated_services) == (btcpay_bitcoin_node | length == 0)
+      - ('phoenixd' in btcpay_generated_services) == (btcpay_lightning == 'phoenixd')
+      # Seul btcpayserver publie un port sur l'hôte (fragment btcpayserver-noreverseproxy).
+      - btcpay_generated_services | dict2items | rejectattr('key', 'equalto', 'btcpayserver')
+        | selectattr('value.ports', 'defined') | list | length == 0
+    fail_msg: >-
+      Le compose généré ({{ btcpay_generated_file }}) ne correspond pas à l'inventaire :
+      services {{ btcpay_generated_services.keys() | list }}, attendus btcpayserver,
+      nbxplorer, postgres{{ ', bitcoind' if btcpay_bitcoin_node | length == 0 else '' }}{{ ', phoenixd' if btcpay_lightning == 'phoenixd' else '' }},
+      et aucun port publié hors btcpayserver. Vérifier la sélection
+      ({{ btcpay_base_dir }}/generator.selection) et la sortie de build.sh.
+    quiet: true
+  when: not ansible_check_mode
+
+- name: List the services whose container name must be released
+  ansible.builtin.set_fact:
+    btcpay_override_services: >-
+      {{ btcpay_generated_services | dict2items | selectattr('value.container_name', 'defined')
+         | map(attribute='key') | sort }}
+  when: btcpay_generated_services is defined
+
+- name: Deploy the compose override
+  ansible.builtin.template:
+    src: compose.override.yml.j2
+    dest: "{{ btcpay_override_file }}"
+    owner: root
+    group: root
+    mode: '0644'
+  become: true
+  when: btcpay_override_services is defined
+
+- name: Deploy the runtime environment
+  ansible.builtin.template:
+    src: runtime.env.j2
+    dest: "{{ btcpay_runtime_env }}"
+    owner: root
+    group: root
+    mode: '0600'
+  become: true
+  no_log: true
+
+- name: Deploy the instance launcher
+  ansible.builtin.template:
+    src: btcpay-cli.sh.j2
+    dest: "{{ btcpay_cli }}"
+    owner: root
+    group: root
+    mode: '0750'
+  become: true
+
+# Contrôle de la fusion avant tout démarrage : une erreur de syntaxe de l'override
+# ou une variable manquante se voit ici, pas sur une pile à moitié recréée.
+- name: Validate the merged compose project
+  ansible.builtin.command:
+    argv: ["{{ btcpay_cli }}", config, --quiet]
+  become: true
+  changed_when: false
+  when: not ansible_check_mode
+
+# Aucun conteneur ne doit garder un nom figé : c'est ce qui sépare les deux
+# instances (et le premier symptôme d'un fragment amont qui en ajouterait un).
+- name: Read the container names Compose will use
+  ansible.builtin.command:
+    argv: ["{{ btcpay_cli }}", config, --format, json]
+  become: true
+  register: btcpay_config_json
+  changed_when: false
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Fail when a container name is still fixed
+  ansible.builtin.assert:
+    that: >-
+      (btcpay_config_json.stdout | from_json).services | dict2items
+      | selectattr('value.container_name', 'defined') | list | length == 0
+    fail_msg: >-
+      Un service de {{ btcpay_project }} garde un container_name figé : une seconde
+      instance sur la machine entrerait en collision. Voir {{ btcpay_override_file }}.
+    quiet: true
+  when: not ansible_check_mode
+
+# ── Démarrage ────────────────────────────────────────────────────────────────
+# `up -d` est idempotent : Compose ne recrée que ce dont la définition a changé.
+# `--remove-orphans` ne vise que CE projet (btcpay-<instance>) : l'autre instance
+# de la machine est un autre projet, jamais touché.
+- name: Start or update the instance
+  ansible.builtin.command:
+    argv: ["{{ btcpay_cli }}", up, -d, --remove-orphans]
+  become: true
+  register: btcpay_up
+  changed_when: btcpay_up.stderr is search('(Creat|Recreat|Start|Remov)(ed|ing)')
+  when: not ansible_check_mode
+
+- name: Wait for BTCPay to answer on its health endpoint
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ btcpay_http_port }}/api/v1/health"
+    status_code: [200]
+    return_content: true
+  register: btcpay_health
+  until: btcpay_health.status | default(0) == 200
+  retries: "{{ btcpay_ready_retries }}"
+  delay: "{{ btcpay_ready_delay }}"
+  when: not ansible_check_mode
+
+- name: Report the instance state
+  ansible.builtin.debug:
+    msg: >-
+      BTCPay {{ btcpay_instance }} ({{ btcpay_network }}, Lightning {{ btcpay_lightning }},
+      nœud {{ btcpay_bitcoin_node if btcpay_bitcoin_node | length > 0 else 'embarqué (élagué)' }})
+      répond sur {{ ansible_host }}:{{ btcpay_http_port }} — synchronisé :
+      {{ (btcpay_health.json | default({})).synchronized | default('inconnu') }}.
+      {{ '' if (btcpay_health.json | default({})).synchronized | default(false)
+         else 'Non synchronisé : normal au premier démarrage (IBD du nœud embarqué, ou nœud externe pas encore joignable — voir le play « Accès au nœud » et `'
+              ~ btcpay_cli ~ ' logs --tail 50 nbxplorer`).' }}
+  when: not ansible_check_mode
+
+# La graine Lightning naît au premier démarrage de phoenixd, DANS le volume. Elle
+# n'est jamais lue ni affichée par Ansible (sortie persistée par FleetForge) :
+# l'opérateur la relève lui-même, hors ligne.
+- name: Remind the operator about the Phoenixd seed
+  ansible.builtin.debug:
+    msg: >-
+      Phoenixd ({{ btcpay_network }}) : la graine (12 mots) est dans le volume
+      {{ btcpay_project }}_phoenixd_datadir (seed.dat). La relever UNE fois sur papier,
+      en root sur {{ ansible_host }} : `{{ btcpay_cli }} exec phoenixd cat /phoenix/.phoenix/seed.dat`,
+      puis vider l'historique du terminal. Elle part aussi, chiffrée, dans la sauvegarde
+      quotidienne (btcpay-backup-install, deploy-backup.yml).
+  when: btcpay_lightning == 'phoenixd'
+
+# ── DNS : alias CNAME vers le front des proxies ─────────────────────────────
+# Même mécanique que les autres services publiés (freellm-install, agenthub-install) :
+# le nom public est déclaré par `proxy_hostname` sur l'entrée, CNAME publié en
+# portée réduite à cet hôte dès le premier déploiement.
+- name: Ensure the service CNAME to the canonical proxy front
+  ansible.builtin.include_role:
+    name: cloudflare-dns-update
+    tasks_from: cnames
+  vars:
+    cfdns_cname_scope:
+      - "{{ inventory_hostname }}"

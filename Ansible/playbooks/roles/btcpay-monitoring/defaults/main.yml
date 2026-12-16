@@ -1,0 +1,32 @@
+---
+# Supervision d'une instance BTCPay (CLAUDE.md, obligation `-monitoring`).
+#
+# BTCPay n'expose pas d'endpoint Prometheus activable dans le déploiement Docker :
+# sonde déclarative pour svcprobe (port 9110, une par machine) + collecteur.
+#   • `service_up{service="btcpay-<instance>"}` : GET /api/v1/health → 200
+#     (GreenfieldHealthController, anonyme, répond 200 même non synchronisé) ;
+#   • sondes secondaires : conteneurs du projet en marche ;
+#   • état DÉGRADÉ que la sonde binaire manque (collecteur btcpay-metrics.sh) :
+#       btcpay_synchronized      0/1 — NBXplorer + nœud à jour. À 0, BTCPay répond
+#                                mais ne voit plus les paiements on-chain ;
+#       btcpay_lightning_up      0/1 — phoenixd répond à `phoenix-cli getinfo`
+#                                (instances avec Lightning seulement) ;
+#       btcpay_lightning_channels nombre de canaux (information, pas d'alerte :
+#                                phoenixd n'ouvre son canal qu'au premier paiement).
+#   Règles : groupe `btcpay` de prometheus-alerts-update.
+#
+# Dupliqué depuis btcpay-install/defaults (chemins et projet) : à tenir identique.
+btcpay_lightning: none
+btcpay_bitcoin_node: ""
+btcpay_project: "btcpay-{{ btcpay_instance }}"
+btcpay_cli: "/usr/local/sbin/btcpay-{{ btcpay_instance }}"
+btcpay_http_port: "{{ app_port }}"
+
+btcpay_mon_service: "btcpay-{{ btcpay_instance }}"
+btcpay_mon_url: "http://127.0.0.1:{{ btcpay_http_port }}"
+# Conteneurs du projet : Compose v2 les nomme `<projet>-<service>-1` (les
+# container_name figés de l'amont sont retirés par btcpay-install).
+btcpay_mon_containers: >-
+  {{ ['btcpayserver', 'nbxplorer', 'postgres']
+     + (['bitcoind'] if btcpay_bitcoin_node | length == 0 else [])
+     + (['phoenixd'] if btcpay_lightning == 'phoenixd' else []) }}

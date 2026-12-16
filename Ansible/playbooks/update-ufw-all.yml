@@ -176,11 +176,24 @@
 # avait aucun accès. Le motif est écrit en dur, un nom absent de l'inventaire
 # étant simplement ignoré (le parc web3c n'a pas de groupe `backups`).
 - name: Backup destinations
-  hosts: backup-brk:backup-timescale
+  hosts: backup-brk:backup-timescale:backup-btcpay
   remote_user: "{{ remote_username }}"
   become: true
   roles:
     - backup-security
+
+# Machine BTCPay (entrée canonique `btcpay1`, host_vars/btcpay1.yml) : les ports des
+# deux instances sont publiés par Docker, donc filtrés dans DOCKER-USER, avec les
+# proxies pour sources. BTCPay fait confiance aux en-têtes X-Forwarded-* de
+# N'IMPORTE QUELLE source : un port joignable hors des proxies permettrait d'usurper
+# l'adresse client. Le rôle vérifie la règle DROP de chaque port après pose.
+# L'hôte est absent des autres inventaires, le play y est simplement ignoré.
+- name: BTCPay host (Docker-published ports)
+  hosts: btcpay1
+  remote_user: "{{ remote_username }}"
+  become: true
+  roles:
+    - btcpay-security
 
 - name: Alertmanager host
   hosts: alertmanager1

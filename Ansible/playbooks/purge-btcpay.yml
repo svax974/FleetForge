@@ -1,0 +1,29 @@
+---
+# Supprime des instances BTCPay ET LEURS DONNÉES : tout ce que fait remove-btcpay,
+# plus les volumes du projet (boutiques, factures, xpubs, graine et canaux
+# phoenixd), l'arbre /opt/btcpay/<instance> et le CNAME.
+#
+# IRRÉVERSIBLE. Garde-fous (btcpay-purge) :
+#   -e btcpay_purge_confirm=yes          obligatoire
+#   -e btcpay_purge_funds_checked=yes    en plus pour une instance phoenixd (graine
+#                                        relevée, solde Lightning vidé)
+# TOUJOURS restreindre à l'instance voulue :
+#
+#   ./play.sh papanglabs purge-btcpay.yml --limit btcpay-test -e btcpay_purge_confirm=yes
+#
+# Les archives chiffrées de la destination sont conservées ; pour les supprimer
+# aussi : -e btcpay_purge_backups=yes. Retirer EN MÊME TEMPS l'entrée d'inventaire
+# (sinon update-cloudflare-dns.yml republie le CNAME) et sa règle docker_ports_rules,
+# puis rejouer `deploy-btcpay.yml --tags node-access` pour fermer l'accès au nœud.
+- name: Purge the BTCPay instances
+  hosts: btcpay_servers
+  remote_user: "{{ remote_username }}"
+  roles:
+    - btcpay-purge
+
+- name: Purge the backup archives (opt-in)
+  hosts: btcpay_servers
+  remote_user: "{{ remote_username }}"
+  roles:
+    - role: btcpay-backup-purge
+      when: (btcpay_purge_backups | default('no')) == 'yes'

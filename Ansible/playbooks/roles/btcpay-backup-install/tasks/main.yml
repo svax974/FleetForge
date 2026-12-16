@@ -1,0 +1,166 @@
+---
+# Installe la sauvegarde chiffrée de l'instance BTCPay `{{ btcpay_instance }}` vers
+# `{{ btcpay_backup_dest_host }}`. Modèle : sync-backup-install. Joué par
+# deploy-backup.yml sur le groupe `btcpay_servers`.
+
+- name: Check the instance, paths and retention
+  ansible.builtin.assert:
+    that:
+      - btcpay_instance is defined and btcpay_instance is match('^[a-z][a-z0-9]{0,15}(?!(?s:.))')
+      - btcpay_backup_name is match('^[a-z0-9][a-z0-9-]{0,62}(?!(?s:.))')
+      - btcpay_backup_script is match('^/[A-Za-z0-9._/-]*(?!(?s:.))')
+      - btcpay_backup_log is match('^/[A-Za-z0-9._/-]*(?!(?s:.))')
+      - btcpay_backup_keep | string is match('^[0-9]{1,4}(?!(?s:.))') and btcpay_backup_keep | int >= 1 and btcpay_backup_keep | int <= 1000
+    fail_msg: >-
+      btcpay_instance, btcpay_backup_name (minuscules, chiffres, tirets), chemins du script et du
+      journal (absolus, sans espace ni métacaractère) ou btcpay_backup_keep (1 à 1000) invalide.
+    quiet: true
+  tags: [always]
+
+# Sans destinataire, pas de sauvegarde du tout : l'archive porte la graine
+# Lightning et les xpubs de la trésorerie.
+- name: Refuse to back up without encryption
+  ansible.builtin.assert:
+    that: btcpay_backup_encrypt_recipient is match('^age1[02-9ac-hj-np-z]{58}(?!(?s:.))')
+    fail_msg: >-
+      Aucun destinataire age valide (`btcpay_backup_encrypt_recipient`, défaut
+      `backup_encrypt_recipient` du parc) : la sauvegarde BTCPay ne part JAMAIS en clair
+      (graine Lightning, xpubs). Générer la paire sur le poste de l'opérateur
+      (`age-keygen`), poser la clé PUBLIQUE `age1…` dans group_vars du parc, garder la
+      clé privée hors du parc (Ansible/README.md, « Sauvegardes »).
+    quiet: true
+  tags: [always]
+
+- name: Fail if the backup destination is not in the inventory
+  ansible.builtin.fail:
+    msg: >-
+      L'hôte de destination `{{ btcpay_backup_dest_host }}` est absent de l'inventaire.
+      Le déclarer dans le groupe `backups` (adresse d'une AUTRE machine que celle de
+      BTCPay, idéalement chez un autre hébergeur) avant de jouer ce rôle.
+  when: btcpay_backup_dest_host not in hostvars
+  tags: [always]
+
+- name: Fail when the destination is this machine
+  ansible.builtin.assert:
+    that: hostvars[btcpay_backup_dest_host].ansible_host != ansible_host
+    fail_msg: >-
+      `{{ btcpay_backup_dest_host }}` a la même adresse que {{ inventory_hostname }} : une
+      sauvegarde sur la machine sauvegardée ne survit pas à sa perte.
+    quiet: true
+  tags: [always]
+
+- name: Report the resolved backup destination
+  ansible.builtin.debug:
+    msg: >-
+      Sauvegarde de {{ btcpay_instance }} → {{ btcpay_backup_dest_user }}@{{ btcpay_backup_dest_addr }}:{{ btcpay_backup_dest_port }}
+      ({{ btcpay_backup_dest_dir }}, rétention {{ btcpay_backup_keep }} générations, chiffrée age).
+  tags: [retarget]
+
+# Outils génériques, jamais retirés par remove/purge. `age` : Ubuntu 22.04+, Debian 12+.
+- name: Install age, sqlite3 and jq
+  ansible.builtin.apt:
+    name: [age, sqlite3, jq]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  become: true
+  throttle: 1
+
+- name: Ensure root's .ssh directory exists
+  ansible.builtin.file:
+    path: /root/.ssh
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+  become: true
+  tags: [retarget]
+
+- name: Generate the dedicated backup SSH key
+  community.crypto.openssh_keypair:
+    path: "{{ btcpay_backup_ssh_key }}"
+    type: ed25519
+    comment: "{{ inventory_hostname }}-{{ btcpay_backup_name }}-backup"
+  become: true
+  register: btcpay_backup_key
+  tags: [retarget]
+
+# backup-setup sérialise lui-même ses écritures sur la destination (`throttle: 1`) :
+# les deux instances de la machine sont deux sources du même hôte.
+- name: Prepare the destination for this source
+  ansible.builtin.import_role:
+    name: backup-setup
+    tasks_from: source
+  vars:
+    bk_dest_host: "{{ btcpay_backup_dest_host }}"
+    bk_dest_port: "{{ btcpay_backup_dest_port }}"
+    bk_name: "{{ btcpay_backup_name }}"
+    bk_keep: "{{ btcpay_backup_keep }}"
+    bk_pubkey: "{{ btcpay_backup_key.public_key }}"
+    bk_comment: "{{ inventory_hostname }}-{{ btcpay_backup_name }}-backup"
+  tags: [retarget]
+
+- name: Refresh the destination host key in root's known_hosts
+  ansible.builtin.known_hosts:
+    path: "{{ btcpay_backup_known_hosts }}"
+    name: "{{ btcpay_backup_known_host }}"
+    key: "{{ btcpay_backup_known_host }} {{ bk_dest_hostkey }}"
+    state: present
+  become: true
+  throttle: 1
+  tags: [retarget]
+
+- name: Create the node_exporter textfile directory
+  ansible.builtin.file:
+    path: "{{ node_exporter_textfile_dir }}"
+    state: directory
+    owner: "{{ remote_username }}"
+    group: "{{ remote_username }}"
+    mode: '0755'
+  become: true
+
+- name: Deploy the backup script
+  ansible.builtin.template:
+    src: btcpay-backup.sh.j2
+    dest: "{{ btcpay_backup_script }}"
+    owner: root
+    group: root
+    mode: '0750'
+  become: true
+  register: btcpay_backup_script_deployed
+  tags: [retarget]
+
+- name: Schedule the backup
+  ansible.builtin.cron:
+    name: "{{ btcpay_backup_name }} backup"
+    user: root
+    hour: "{{ btcpay_backup_cron_hour }}"
+    minute: "{{ btcpay_backup_cron_minute }}"
+    job: "{{ btcpay_backup_script | quote }} >> {{ btcpay_backup_log | quote }} 2>&1"
+  become: true
+
+- name: Rotate the backup log
+  ansible.builtin.copy:
+    dest: "/etc/logrotate.d/btcpay-backup-{{ btcpay_instance }}"
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      {{ btcpay_backup_log }} {
+          weekly
+          rotate 8
+          compress
+          missingok
+          notifempty
+          copytruncate
+      }
+  become: true
+
+# Première exécution à l'installation (et à chaque changement du script) : elle
+# prouve la chaîne complète (dump, graine, chiffrement, passerelle, métrique) au
+# lieu de l'attendre à 03:xx, et fait exister la métrique dès le déploiement.
+- name: Run the backup once to prove the whole chain
+  ansible.builtin.command: "{{ btcpay_backup_script | quote }}"
+  become: true
+  changed_when: btcpay_backup_script_deployed.changed
+  when: btcpay_backup_script_deployed.changed

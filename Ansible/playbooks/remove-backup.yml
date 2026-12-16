@@ -48,3 +48,9 @@
   remote_user: "{{ remote_username }}"
   roles:
     - sync-backup-remove
+
+- name: Arrêt de la sauvegarde BTCPay
+  hosts: btcpay_servers
+  remote_user: "{{ remote_username }}"
+  roles:
+    - btcpay-backup-remove

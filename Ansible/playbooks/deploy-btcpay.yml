@@ -1,0 +1,214 @@
+---
+# BTCPay Server (btcpayserver-docker officiel) — DEUX instances isolées sur UNE
+# machine dédiée (entrée canonique `btcpay1`), une entrée d'inventaire par
+# instance publiée (groupe `btcpay_servers`) :
+#   • `btcpay`      PROD    mainnet, nœud EXTERNE `rpcbtc2` (NBXplorer en RPC + P2P),
+#                           Lightning Phoenixd ;
+#   • `btcpay-test` PRÉPROD signet, bitcoind EMBARQUÉ élagué, sans Lightning
+#                           (phoenixd ne connaît que mainnet/testnet ; testnet4 n'est
+#                           pas pris en charge par btcpayserver-docker).
+# Isolation : un projet Compose par instance (`btcpay-<instance>` : conteneurs,
+# réseaux, volumes — dont PostgreSQL — disjoints), un clone amont, une
+# configuration, un port, un nom public, des secrets et une sauvegarde par
+# instance. Pourquoi pas btcpay-setup.sh : btcpay-install/defaults/main.yml.
+# Mode d'emploi complet (ordre du premier déploiement, gestes manuels) :
+# Ansible/docs/btcpay.md.
+#
+#   ./play.sh papanglabs deploy-btcpay.yml
+#   ./play.sh papanglabs deploy-btcpay.yml --limit btcpay-test:btcpay1:proxies      # préprod seule
+#   ./play.sh papanglabs deploy-btcpay.yml --tags node-access                       # accès au nœud seul
+#   ./play.sh papanglabs deploy-btcpay.yml --tags node-access -e rpcbtc_btcpay_restart=true
+#   ./play.sh papanglabs deploy-btcpay.yml --tags proxy-conf                        # vhost seul
+#   ./play.sh papanglabs deploy-btcpay.yml --tags monitoring                        # supervision seule
+#
+# Ordre des effets :
+#   1. host-preflight (Docker requis) ;
+#   2. secrets : mot de passe RPC du compte NBXplorer de chaque instance à nœud
+#      externe, tiré UNE fois et mis au coffre du parc (vault-secret-setup) ;
+#   3. accès au nœud (tag node-access, hôtes `rpcsbtc`) : rpcauth dédié, rpcallowip
+#      et liste blanche P2P (rpcbtc-setup/tasks/btcpay.yml), ufw RPC + P2P depuis
+#      la seule adresse de BTCPay (rpcbtc-security/tasks/btcpay.yml). FERMÉ tant que
+#      le nœud ne porte pas `rpcbtc_btcpay_access: true`. bitcoind n'est PAS
+#      redémarré sans `-e rpcbtc_btcpay_restart=true` (coupe BRK, l'ETL et esplora) ;
+#   4. DOCKER-USER sur `btcpay1` (btcpay-security) AVANT les conteneurs ;
+#   5. instances (btcpay-install) : clone épinglé → compose généré → override →
+#      démarrage → /api/v1/health → CNAME ;
+#   6. vhost `btcpay.conf` sur les proxies (reload seul) ;
+#   7. supervision (sonde svcprobe par instance) puis règles d'alerte `btcpay`.
+#
+# Avec --limit : toujours inclure `btcpay1` (DOCKER-USER) et `proxies` (vhost) ; le
+# play du nœud vise `rpcsbtc` (ajouter `rpcbtc2` à la limite pour le jouer).
+# Les sauvegardes se posent par deploy-backup.yml (btcpay-backup-install).
+
+# ── Garde sans connexion : rien à faire sans instance ────────────────────────
+- name: Instances BTCPay déclarées
+  hosts: localhost
+  gather_facts: false
+  tags: [always]
+  tasks:
+    - name: Say when no BTCPay instance is declared
+      ansible.builtin.debug:
+        msg: >-
+          Aucune entrée dans le groupe `btcpay_servers` de cet inventaire : rien à
+          déployer (voir Ansible/docs/btcpay.md pour déclarer `btcpay1`, `btcpay`
+          et `btcpay-test`).
+      when: groups['btcpay_servers'] | default([]) | length == 0
+
+# ── Contrôle préalable (OBLIGATOIRE, voir CLAUDE.md) ───────────────────────
+- name: Contrôle préalable
+  hosts: btcpay_servers
+  remote_user: "{{ remote_username }}"
+  roles:
+    - role: host-preflight
+      preflight_require_docker: true
+
+# ── Secrets ─────────────────────────────────────────────────────────────────
+# `serial: 1` : vault-secret-setup écrit dans le MÊME group_vars du parc pour
+# chaque instance (blockinfile local) — deux écritures simultanées se perdraient.
+# Tag `always` : le play « Accès au nœud » et btcpay-install lisent le fait posé ici.
+- name: Secrets des instances à nœud externe
+  hosts: btcpay_servers
+  remote_user: "{{ remote_username }}"
+  gather_facts: false
+  serial: 1
+  tags: [always]
+  tasks:
+    - name: Settle the NBXplorer RPC password of this instance
+      ansible.builtin.include_role:
+        name: vault-secret-setup
+      vars:
+        vsecret_file: "{{ playbook_dir }}/group_vars/{{ parc_name }}.yml"
+        vsecret_owner: deploy-btcpay
+        vsecret_items:
+          - name: "btcpay_{{ btcpay_instance }}_nbxplorer_rpc_password"
+            kind: password
+            length: 40
+            comment: >-
+              Compte RPC `nbxplorer_{{ btcpay_instance }}` de NBXplorer sur {{ btcpay_bitcoin_node }}
+              (rpcauth dérivé par rpcbtc-setup/tasks/btcpay.yml). Changer = rejouer
+              deploy-btcpay.yml puis redémarrer bitcoind (-e rpcbtc_btcpay_restart=true).
+      when: btcpay_bitcoin_node | default('') | length > 0
+
+    - name: Keep the password for the node and the install plays
+      ansible.builtin.set_fact:
+        btcpay_node_rpc_password_effective: "{{ vsecret_values['btcpay_' ~ btcpay_instance ~ '_nbxplorer_rpc_password'] | default('') }}"
+      no_log: true
+      when: btcpay_bitcoin_node | default('') | length > 0
+
+    - name: Tell the operator a new secret was put in the vault
+      ansible.builtin.debug:
+        msg: >-
+          Nouveau secret au coffre : {{ vsecret_drawn | join(', ') }} (playbooks/group_vars/{{ parc_name }}.yml).
+          COMMITTER ce fichier dans le dépôt privé du parc : un autre clone tirerait sinon
+          un autre mot de passe, et NBXplorer perdrait l'accès au nœud.
+      when: vsecret_drawn | default([]) | length > 0
+
+# ── Accès au nœud Bitcoin externe ───────────────────────────────────────────
+# Les deux fichiers sont fermés par défaut et dérivés de l'inventaire : sur un
+# nœud sans `rpcbtc_btcpay_access: true` (rpcbtc1), ils ne posent rien et ne
+# retirent que ce qu'ils auraient eux-mêmes posé.
+- name: Accès au nœud — bitcoin.conf (rpcauth, rpcallowip, whitelist)
+  hosts: rpcsbtc
+  remote_user: "{{ remote_username }}"
+  become: false
+  tags: [node-access]
+  tasks:
+    - name: Configure the BTCPay clients of this node
+      ansible.builtin.include_role:
+        name: rpcbtc-setup
+        tasks_from: btcpay
+        apply:
+          tags: [node-access]
+
+- name: Accès au nœud — pare-feu (RPC et P2P depuis BTCPay seulement)
+  hosts: rpcsbtc
+  remote_user: "{{ remote_username }}"
+  become: true
+  tags: [node-access]
+  tasks:
+    - name: Open the node ports to its BTCPay clients only
+      ansible.builtin.include_role:
+        name: rpcbtc-security
+        tasks_from: btcpay
+        apply:
+          tags: [node-access]
+
+# ── DOCKER-USER (machine) ────────────────────────────────────────────────────
+# Posé AVANT les conteneurs : publier puis filtrer laisserait le port ouvert entre
+# les deux (un DROP sur un port qui n'écoute pas encore est inoffensif).
+# `btcpay1` est l'entrée CANONIQUE de la machine (host_vars/btcpay1.yml).
+- name: Filter the BTCPay ports in DOCKER-USER
+  hosts: btcpay1
+  remote_user: "{{ remote_username }}"
+  become: true
+  roles:
+    - btcpay-security
+
+- name: Deploy the BTCPay instances
+  hosts: btcpay_servers
+  remote_user: "{{ remote_username }}"
+  roles:
+    - btcpay-install
+
+# Pousse SEULEMENT sites-enabled/btcpay.conf (un bloc `server` par instance) ;
+# reload, uniquement si ce fichier a changé. Pas de --limit qui exclurait les proxies.
+- name: Vhost BTCPay sur les proxies
+  hosts: proxies
+  remote_user: "{{ remote_username }}"
+  become: true
+  tags: [proxy-conf]
+  tasks:
+    - name: Deploy just the BTCPay vhost
+      ansible.builtin.include_role:
+        name: proxy-update
+        tasks_from: deploy-one-site
+      vars:
+        site: btcpay.conf
+
+# ── Supervision (OBLIGATOIRE, voir CLAUDE.md) ──────────────────────────────
+- name: Supervision des instances
+  hosts: btcpay_servers
+  remote_user: "{{ remote_username }}"
+  roles:
+    - btcpay-monitoring
+
+# Charge le groupe d'alertes `btcpay` (prom_alert_groups du parc). Le play échoue
+# si le groupe n'y figure pas plutôt que de réussir sans alerte. Motif en dur : un
+# `hosts:` est résolu avant les group_vars (CLAUDE.md).
+- name: Règles d'alerte BTCPay
+  hosts: prometheus1:monitor
+  remote_user: "{{ remote_username }}"
+  become: true
+  tags: [alerts, monitoring]
+  pre_tasks:
+    - name: Nothing to arm without a BTCPay instance
+      ansible.builtin.meta: end_play
+      when: groups['btcpay_servers'] | default([]) | length == 0
+      tags: [always]
+
+    - name: Fail when the alert group is not enabled for this parc
+      ansible.builtin.assert:
+        that: "'btcpay' in prom_alert_groups"
+        fail_msg: >-
+          `btcpay` absent de `prom_alert_groups` (group_vars du parc) : les règles
+          BTCPayNotSynchronized et BTCPayLightningDown ne seraient PAS chargées, et une
+          instance qui ne voit plus les paiements n'alerterait jamais.
+  roles:
+    - prometheus-alerts-update
+
+# ── Rappel final ─────────────────────────────────────────────────────────────
+- name: Gestes manuels BTCPay
+  hosts: btcpay_servers
+  remote_user: "{{ remote_username }}"
+  gather_facts: false
+  tasks:
+    - name: Say what is left to do by hand
+      ansible.builtin.debug:
+        msg: >-
+          {{ inventory_hostname }} → https://{{ proxy_hostname }} ({{ btcpay_network }}).
+          À la main (Ansible/docs/btcpay.md) : créer le compte administrateur PUIS désactiver
+          l'inscription (Server Settings → Policies) tant que l'entrée est en
+          `access_mode: private`, ne passer en `public` qu'ensuite ; saisir les xpubs de la
+          multisig (aucune clé privée sur le serveur) ; clés API et webhooks de l'application ;
+          {{ 'relever la graine phoenixd hors ligne ; ' if btcpay_lightning | default('none') == 'phoenixd' else '' }}installer la
+          sauvegarde chiffrée (deploy-backup.yml).

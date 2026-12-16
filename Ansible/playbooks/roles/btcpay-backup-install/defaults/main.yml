@@ -1,0 +1,63 @@
+---
+# Sauvegarde quotidienne d'une instance BTCPay vers un hôte du groupe `backups`
+# (`backup-btcpay`), poussée en SSH par le compte dédié et la passerelle
+# `backup-gate` (rôle backup-setup), CHIFFRÉE pour la clé de l'opérateur (age).
+# Calquée sur sync-backup-install (même passerelle, mêmes métriques, même
+# rotation côté destination).
+#
+# Contenu d'une archive (voir templates/btcpay-backup.sh.j2) :
+#   postgres.sql          `pg_dumpall -c` du PostgreSQL du projet (bases btcpayserver
+#                         et nbxplorer : boutiques, factures, xpubs, réglages) —
+#                         même commande que btcpay-backup.sh amont ;
+#   btcpay_datadir.tar    volume de données de BTCPay (greffons, clés de l'appli),
+#                         sans les journaux ;
+#   phoenixd/             instance Lightning seulement : seed.dat (LA clé des fonds
+#                         Lightning), phoenix.conf si présent, et un instantané `VACUUM INTO` de
+#                         chaque base SQLite de phoenixd (historique des paiements).
+#
+# CHIFFREMENT OBLIGATOIRE, sans repli : l'archive porte la graine Lightning. Le rôle
+# refuse de s'installer sans destinataire age (`btcpay_backup_encrypt_recipient`,
+# défaut `backup_encrypt_recipient` du parc). La clé PRIVÉE age n'est jamais sur une
+# machine du parc (Ansible/README.md, « Sauvegardes »).
+#
+# Variables d'entrée d'inventaire (instance) : `btcpay_instance`, `btcpay_lightning`,
+# optionnellement `btcpay_backup_dest_host` et `btcpay_backup_cron_minute`.
+
+btcpay_lightning: none
+btcpay_project: "btcpay-{{ btcpay_instance }}"
+btcpay_cli: "/usr/local/sbin/btcpay-{{ btcpay_instance }}"
+
+btcpay_backup_name: "btcpay-{{ btcpay_instance }}"
+btcpay_backup_dest_host: backup-btcpay
+
+# Destination : compte DÉDIÉ et passerelle `backup-gate` (mêmes valeurs que
+# backup-setup/defaults), jamais `remote_username` ; port SSH de la destination.
+backup_account: dbbackup
+backup_account_root: "/home/{{ backup_account }}/backups"
+btcpay_backup_dest_addr: "{{ hostvars[btcpay_backup_dest_host]['ansible_host'] }}"
+btcpay_backup_dest_user: "{{ backup_account }}"
+btcpay_backup_dest_port: "{{ hostvars[btcpay_backup_dest_host]['ansible_port'] | default(ssh_custom_port) }}"
+btcpay_backup_dest_dir: "{{ backup_account_root }}/{{ btcpay_backup_name }}"
+btcpay_backup_known_host: >-
+  {{ btcpay_backup_dest_addr if (btcpay_backup_dest_port | string) == '22'
+     else '[' ~ btcpay_backup_dest_addr ~ ']:' ~ btcpay_backup_dest_port }}
+
+btcpay_backup_encrypt_recipient: "{{ backup_encrypt_recipient | default('') }}"
+
+# Exécutée par ROOT (volumes Docker, lanceur 0750 root) : script, clé et journal
+# sous root.
+btcpay_backup_script: "/usr/local/sbin/btcpay-backup-{{ btcpay_instance }}.sh"
+btcpay_backup_log: "/var/log/btcpay-backup-{{ btcpay_instance }}.log"
+btcpay_backup_ssh_key: "/root/.ssh/id_ed25519_{{ btcpay_backup_name }}"
+btcpay_backup_known_hosts: /root/.ssh/known_hosts
+
+# Quotidienne, 03:xx ; minutes décalées entre instances (inventaire).
+btcpay_backup_cron_hour: "3"
+btcpay_backup_cron_minute: "15"
+
+# Générations conservées par la passerelle (une par jour).
+btcpay_backup_keep: 14
+
+btcpay_backup_min_free_gb: "{{ hostvars[btcpay_backup_dest_host]['backup_min_free_gb'] | default(20) }}"
+
+node_exporter_textfile_dir: /var/lib/node_exporter/textfile_collector

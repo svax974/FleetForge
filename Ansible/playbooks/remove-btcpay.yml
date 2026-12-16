@@ -1,0 +1,14 @@
+---
+# Retire les instances BTCPay : conteneurs et réseaux des projets, sondes,
+# lanceurs. CONSERVE les données (volumes Docker : bases, graine phoenixd, chaîne
+# du bitcoind embarqué), les clones et la configuration générée, les sauvegardes
+# (cron compris), le CNAME, le vhost, les règles DOCKER-USER et l'accès au nœud —
+# voir le message de btcpay-remove. Rejouer deploy-btcpay.yml remet en service.
+#
+#   ./play.sh papanglabs remove-btcpay.yml --limit btcpay-test     # une instance
+#   ./play.sh papanglabs remove-btcpay.yml                         # les deux
+- name: Remove the BTCPay instances
+  hosts: btcpay_servers
+  remote_user: "{{ remote_username }}"
+  roles:
+    - btcpay-remove

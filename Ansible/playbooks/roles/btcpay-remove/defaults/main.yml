@@ -1,0 +1,10 @@
+---
+# Dupliqué depuis btcpay-install/defaults et btcpay-monitoring/defaults (ce rôle
+# lit ces valeurs dans SES PROPRES tâches). À tenir identique.
+btcpay_root: /opt/btcpay
+btcpay_base_dir: "{{ btcpay_root }}/{{ btcpay_instance }}"
+btcpay_project: "btcpay-{{ btcpay_instance }}"
+btcpay_cli: "/usr/local/sbin/btcpay-{{ btcpay_instance }}"
+btcpay_mon_service: "btcpay-{{ btcpay_instance }}"
+svcprobe_checks_dir: /etc/svcprobe/checks.d
+svcprobe_lib_dir: /usr/local/lib/svcprobe

@@ -1,0 +1,184 @@
+#!/usr/bin/env bash
+# Sauvegarde de l'instance BTCPay « {{ btcpay_instance }} » vers {{ btcpay_backup_dest_host }}
+# ({{ btcpay_backup_dest_user }}@{{ btcpay_backup_dest_addr }}:{{ btcpay_backup_dest_port }}, répertoire {{ btcpay_backup_dest_dir }}).
+#
+# Contenu d'une archive {{ btcpay_backup_name }}-<horodatage>.tar.gz.age (CHIFFRÉE pour la clé de
+# l'opérateur, `age -r`, sans repli en clair) :
+#   postgres.sql          pg_dumpall -c (bases btcpayserver + nbxplorer), à chaud
+#   btcpay_datadir.tar    volume {{ btcpay_project }}_btcpay_datadir, sans les journaux
+{% if btcpay_lightning == 'phoenixd' %}
+#   phoenixd/seed.dat     GRAINE Lightning (12 mots) — la seule clé des fonds Lightning
+#   phoenixd/phoenix.conf configuration de phoenixd, si présente
+#   phoenixd/*.db         instantanés VACUUM INTO des bases SQLite (historique)
+#
+# Lightning : restaurer d'abord la GRAINE seule sur un phoenixd neuf. Ne remettre
+# une ancienne base de canaux que sur avis d'ACINQ : un état de canal périmé
+# publié peut coûter le canal (même avertissement que la doc amont pour LND).
+{% endif %}
+#
+# La destination n'offre pas de shell : la clé est liée à la passerelle
+# `backup-gate` (rôle backup-setup), confinée au répertoire de cette instance
+# (verbes : free-kb, last-success, put, commit, abort, list, get).
+#
+# RESTAURATION (en root sur une machine BTCPay déployée par deploy-btcpay.yml,
+# instance arrêtée : `{{ btcpay_cli }} stop`). `list` donne les archives, la plus
+# récente en tête :
+#   set -o pipefail
+#   G=(ssh -n -p {{ btcpay_backup_dest_port }} -i {{ btcpay_backup_ssh_key }} -o IdentitiesOnly=yes {{ btcpay_backup_dest_user }}@{{ btcpay_backup_dest_addr }})
+#   "${G[@]}" list
+#   read -rs AGE_KEY   # AGE-SECRET-KEY-1… collée sur l'entrée standard, jamais écrite
+#   mkdir -m 700 /root/restore && "${G[@]}" get <archive>.tar.gz.age \
+#     | age -d -i <(printf '%s\n' "$AGE_KEY") | tar -xz -C /root/restore && echo EXTRACTION-OK; unset AGE_KEY
+#   # seulement après « EXTRACTION-OK » :
+#   {{ btcpay_cli }} up -d postgres
+#   {{ btcpay_cli }} exec -T postgres psql -U postgres < /root/restore/postgres.sql
+#   {{ btcpay_cli }} up -d
+# (`pg_dumpall -c` recrée les bases : à rejouer sur le PostgreSQL de l'instance, pas
+# sur celui de l'autre instance de la machine.)
+#
+# Généré par Ansible (rôle btcpay-backup-install) — NE PAS ÉDITER À LA MAIN.
+set -euo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+BACKUP_NAME="{{ btcpay_backup_name }}"
+CLI="{{ btcpay_cli }}"
+PROJECT="{{ btcpay_project }}"
+LIGHTNING="{{ btcpay_lightning }}"
+MIN_FREE_GB="{{ btcpay_backup_min_free_gb }}"
+RECIPIENT="{{ btcpay_backup_encrypt_recipient }}"
+SUFFIX=".tar.gz.age"
+METRIC_FILE="{{ node_exporter_textfile_dir }}/backup_{{ btcpay_backup_name }}.prom"
+LOCK="/run/lock/btcpay-backup-{{ btcpay_instance }}.lock"
+
+SSH_KEY="{{ btcpay_backup_ssh_key }}"
+KNOWN_HOSTS="{{ btcpay_backup_known_hosts }}"
+DEST="{{ btcpay_backup_dest_user }}@{{ btcpay_backup_dest_addr }}"
+DEST_PORT="{{ btcpay_backup_dest_port }}"
+SSH_OPTS=(-p "${DEST_PORT}" -i "${SSH_KEY}" -o IdentitiesOnly=yes -o BatchMode=yes \
+          -o UserKnownHostsFile="${KNOWN_HOSTS}" -o ServerAliveInterval=60 -o ServerAliveCountMax=10)
+
+log() { echo "$(date -Iseconds) [${BACKUP_NAME}] $*"; }
+gate() { ssh -n "${SSH_OPTS[@]}" "${DEST}" "$@"; }
+gate_put() { ssh "${SSH_OPTS[@]}" "${DEST}" put "$1"; }
+
+write_metrics() {
+  local status="$1" duration="$2" size="$3" ts="$4"
+  local tmp="${METRIC_FILE}.$$"
+  cat > "${tmp}" <<EOT
+# HELP backup_last_status Résultat de la dernière exécution (1 = succès, 0 = échec).
+# TYPE backup_last_status gauge
+backup_last_status{backup="${BACKUP_NAME}"} ${status}
+# HELP backup_last_success_timestamp_seconds Date de la dernière sauvegarde réussie.
+# TYPE backup_last_success_timestamp_seconds gauge
+backup_last_success_timestamp_seconds{backup="${BACKUP_NAME}"} ${ts}
+# HELP backup_last_duration_seconds Durée de la dernière exécution.
+# TYPE backup_last_duration_seconds gauge
+backup_last_duration_seconds{backup="${BACKUP_NAME}"} ${duration}
+# HELP backup_last_size_bytes Taille de la dernière archive.
+# TYPE backup_last_size_bytes gauge
+backup_last_size_bytes{backup="${BACKUP_NAME}"} ${size}
+EOT
+  chmod 0644 "${tmp}"
+  mv "${tmp}" "${METRIC_FILE}"
+}
+
+last_success_ts() {
+  local ts
+  ts="$(gate last-success 2>/dev/null)" || ts=0
+  case "${ts}" in ''|*[!0-9]*) ts=0 ;; esac
+  echo "${ts}"
+}
+
+START=$(date +%s)
+STAGE=""
+cleanup() { [ -n "${STAGE}" ] && rm -rf "${STAGE}"; return 0; }
+trap cleanup EXIT
+
+fail() {
+  log "[ERROR] $*"
+  write_metrics 0 "$(( $(date +%s) - START ))" 0 "$(last_success_ts)"
+  exit 1
+}
+
+# Point de montage d'un volume du projet (vide s'il n'existe pas).
+volume_dir() {
+  docker volume inspect "${PROJECT}_$1" 2>/dev/null | jq -r '.[0].Mountpoint // empty'
+}
+
+exec 9>"${LOCK}"
+if ! flock -n 9; then
+  log "Déjà en cours (verrou ${LOCK}) — abandon."
+  exit 0
+fi
+
+# Instance jamais déployée ou retirée : rien à sauvegarder, et surtout pas un échec.
+if [ ! -x "${CLI}" ]; then
+  log "Instance absente (${CLI}) — rien à sauvegarder."
+  exit 0
+fi
+
+command -v age >/dev/null 2>&1 || fail "age introuvable : chiffrement exigé, aucune archive en clair."
+[ -n "${RECIPIENT}" ] || fail "Aucun destinataire age : chiffrement exigé, aucune archive en clair."
+
+FREE_KB="$(gate free-kb)" || fail "Destination injoignable ou passerelle en refus."
+case "${FREE_KB}" in ''|*[!0-9]*) fail "Espace libre illisible sur la destination (« ${FREE_KB} »)." ;; esac
+if [ "${FREE_KB}" -lt $(( MIN_FREE_GB * 1024 * 1024 )) ]; then
+  fail "Place insuffisante : $(( FREE_KB / 1024 / 1024 )) Go libres, ${MIN_FREE_GB} Go requis."
+fi
+
+STAGE="$(mktemp -d /var/tmp/btcpay-backup-{{ btcpay_instance }}.XXXXXX)"
+chmod 0700 "${STAGE}"
+
+# ── PostgreSQL (bases btcpayserver et nbxplorer) ────────────────────────────
+log "pg_dumpall"
+"${CLI}" exec -T postgres pg_dumpall -c -U postgres > "${STAGE}/postgres.sql" \
+  || fail "pg_dumpall a échoué."
+tail -n 5 "${STAGE}/postgres.sql" | grep -q 'PostgreSQL database cluster dump complete' \
+  || fail "Dump PostgreSQL incomplet (marqueur de fin absent)."
+
+# ── Volume de données de BTCPay ─────────────────────────────────────────────
+BTCPAY_VOL="$(volume_dir btcpay_datadir)"
+[ -n "${BTCPAY_VOL}" ] || fail "Volume ${PROJECT}_btcpay_datadir introuvable."
+tar -cf "${STAGE}/btcpay_datadir.tar" -C "${BTCPAY_VOL}" --exclude='./Logs' --exclude='./host_*' . \
+  || fail "Archive du volume btcpay_datadir impossible."
+
+# ── phoenixd : graine, configuration, instantanés SQLite ────────────────────
+if [ "${LIGHTNING}" = "phoenixd" ]; then
+  PHX_VOL="$(volume_dir phoenixd_datadir)"
+  [ -n "${PHX_VOL}" ] || fail "Volume ${PROJECT}_phoenixd_datadir introuvable."
+  [ -s "${PHX_VOL}/seed.dat" ] || fail "seed.dat absent ou vide dans ${PHX_VOL} : graine introuvable."
+  mkdir -m 0700 "${STAGE}/phoenixd"
+  cp -p "${PHX_VOL}/seed.dat" "${STAGE}/phoenixd/"
+  [ -f "${PHX_VOL}/phoenix.conf" ] && cp -p "${PHX_VOL}/phoenix.conf" "${STAGE}/phoenixd/"
+  # VACUUM INTO en lecture seule, par root : /var/lib/docker (0710 root) n'est pas
+  # traversable par l'uid de l'image. phoenixd tournant, ses fichiers -shm/-wal
+  # existent déjà (à son uid) : une ouverture `-readonly` n'en crée aucun.
+  while IFS= read -r -d '' DB; do
+    NAME="$(basename "${DB}")"
+    sqlite3 -readonly -cmd ".timeout 30000" "${DB}" "VACUUM INTO '${STAGE}/phoenixd/${NAME}'" \
+      || fail "VACUUM INTO de ${NAME} a échoué."
+    CHECK="$(sqlite3 -readonly "${STAGE}/phoenixd/${NAME}" "PRAGMA integrity_check" 2>&1 || true)"
+    [ "${CHECK}" = "ok" ] || fail "Instantané ${NAME} corrompu (integrity_check : ${CHECK})."
+  done < <(find "${PHX_VOL}" -maxdepth 1 -type f -name '*.db' -print0)
+fi
+
+# ── Archive chiffrée, streamée vers la destination ──────────────────────────
+STAMP="$(date +%Y-%m-%dT%H%M%S)"
+OUT="${BACKUP_NAME}-${STAMP}${SUFFIX}"
+log "Archive → ${OUT}"
+if ! tar -czf - -C "${STAGE}" . | age -r "${RECIPIENT}" | gate_put "${OUT}"; then
+  gate abort "${OUT}" || true
+  fail "Échec du transfert."
+fi
+
+SIZE_BYTES="$(gate commit "${OUT}")" \
+  || { gate abort "${OUT}" || true; fail "Archive refusée par la destination."; }
+case "${SIZE_BYTES}" in ''|*[!0-9]*) SIZE_BYTES=0 ;; esac
+
+LISTING="$(gate list)" || fail "Liste des archives illisible après le dépôt."
+printf '%s\n' "${LISTING}" | awk -F'\t' -v n="${OUT}" '$1 == n { found = 1 } END { exit !found }' \
+  || fail "${OUT} absente de la destination après l'élagage."
+
+END=$(date +%s)
+write_metrics 1 "$(( END - START ))" "${SIZE_BYTES}" "${END}"
+log "Terminé en $(( END - START )) s — $(( SIZE_BYTES / 1024 )) Kio (chiffrée)."

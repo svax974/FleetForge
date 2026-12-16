@@ -1,0 +1,7 @@
+---
+# Dupliqué depuis btcpay-install/defaults (voir btcpay-remove/defaults). À tenir identique.
+btcpay_lightning: none
+btcpay_root: /opt/btcpay
+btcpay_base_dir: "{{ btcpay_root }}/{{ btcpay_instance }}"
+btcpay_project: "btcpay-{{ btcpay_instance }}"
+btcpay_hostname: "{{ proxy_hostname }}"

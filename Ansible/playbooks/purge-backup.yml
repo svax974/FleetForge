@@ -10,6 +10,7 @@
 #   ./play.sh papanglabs purge-backup.yml -e confirm=yes
 #   ./play.sh web3c purge-backup.yml -e confirm=yes
 #
+# Les archives BTCPay (play final) exigent en plus -e btcpay_purge_confirm=yes.
 # Les archives SQLite des serveurs de synchro ne sont pas concernées : leur
 # purge passe par purge-sync-server.yml (voir remove-backup.yml).
 
@@ -42,3 +43,11 @@
   remote_user: "{{ remote_username }}"
   roles:
     - postgres-backup-purge
+
+# BTCPay : archives chiffrées de chaque instance (bases, graine Lightning). Même
+# garde-fou que purge-btcpay.yml : -e btcpay_purge_confirm=yes.
+- name: Purge de la sauvegarde BTCPay
+  hosts: btcpay_servers
+  remote_user: "{{ remote_username }}"
+  roles:
+    - btcpay-backup-purge

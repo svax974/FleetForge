@@ -44,3 +44,13 @@
 #    port: "{{ proxy_port_btcd }}"
 #  with_items:
 #    "{{ whitelist }}"
+
+# ── Clients BTCPay (NBXplorer) : RPC et P2P depuis leur seule adresse ─────────
+# Fermé par défaut (`rpcbtc_btcpay_access`), additif et soustractif : voir
+# tasks/btcpay.yml.
+- name: BTCPay clients of this node
+  ansible.builtin.include_tasks:
+    file: btcpay.yml
+    apply:
+      tags: [node-access]
+  tags: [node-access]

@@ -1,0 +1,27 @@
+# Généré par Ansible (btcpay-install) — NE PAS ÉDITER SUR L'HÔTE, réécrit à
+# chaque déploiement de l'instance « {{ btcpay_instance }} ».
+#
+# Fragment `bitcoin.custom` de la doc amont « Use an Existing Bitcoin Core Node »
+# (btcpayserver-docker, docs/customization.md) : NBXplorer se connecte au nœud
+# EXTERNE {{ btcpay_bitcoin_node }} au lieu du bitcoind embarqué (fragments
+# `bitcoin` et `bitcoincore` exclus). Le suffixe `.custom.yml` est ignoré par
+# git en amont : un changement de `btcpay_docker_ref` ne l'écrase pas.
+#
+# Les identifiants ne sont PAS écrits ici : ce sont des références à
+# l'environnement d'exécution (runtime.env, 0600 root), interpolées par Docker
+# Compose au lancement. Le fichier généré ne contient donc aucun secret.
+services:
+  btcpayserver:
+    environment:
+      BTCPAY_CHAINS: "btc"
+      BTCPAY_BTCEXPLORERURL: http://nbxplorer:32838/
+  nbxplorer:
+    environment:
+      NBXPLORER_CHAINS: "btc"
+      NBXPLORER_BTCRPCURL: "http://${BTCPAY_NODE_ADDRESS}:${BTCPAY_NODE_RPC_PORT}/"
+      NBXPLORER_BTCRPCUSER: "${BTCPAY_NODE_RPC_USER}"
+      NBXPLORER_BTCRPCPASSWORD: "${BTCPAY_NODE_RPC_PASSWORD}"
+      NBXPLORER_BTCNODEENDPOINT: "${BTCPAY_NODE_ADDRESS}:${BTCPAY_NODE_P2P_PORT}"
+
+required:
+  - nbxplorer

@@ -1,0 +1,33 @@
+---
+# Désinstalle le dispositif de sauvegarde de l'instance sur la SOURCE (cron,
+# script, rotation, métrique). Les archives de la destination sont CONSERVÉES ;
+# pour les supprimer aussi : btcpay-backup-purge.
+
+- name: Remove the backup cron job
+  ansible.builtin.cron:
+    name: "{{ btcpay_backup_name }} backup"
+    user: root
+    state: absent
+  become: true
+
+- name: Remove the backup script and its logrotate configuration
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ btcpay_backup_script }}"
+    - "/etc/logrotate.d/btcpay-backup-{{ btcpay_instance }}"
+  become: true
+
+# Retirée : la laisser ferait sonner BackupStale sur une sauvegarde volontairement arrêtée.
+- name: Remove the Prometheus textfile metric
+  ansible.builtin.file:
+    path: "{{ node_exporter_textfile_dir }}/backup_{{ btcpay_backup_name }}.prom"
+    state: absent
+  become: true
+
+- name: Notice — destination archives are kept
+  ansible.builtin.debug:
+    msg: >-
+      Sauvegarde de {{ btcpay_instance }} arrêtée. Les archives chiffrées de la destination
+      sont conservées (et ne sont plus élaguées). btcpay-backup-purge les supprime.

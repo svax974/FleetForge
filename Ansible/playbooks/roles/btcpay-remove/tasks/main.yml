@@ -1,0 +1,61 @@
+---
+# Arrête et retire UNE instance BTCPay : conteneurs et réseau du projet, sonde,
+# lanceur. CONSERVE les données (volumes Docker : base PostgreSQL, NBXplorer,
+# graine et canaux phoenixd, chaîne du bitcoind embarqué), le clone amont et la
+# configuration générée ({{ btcpay_base_dir }}), le CNAME, le vhost et
+# docker_ports_rules. Rejouer deploy-btcpay.yml remet l'instance en service
+# telle qu'elle était. Jamais l'autre instance de la machine : autre projet.
+
+- name: Fail early without an instance name
+  ansible.builtin.assert:
+    that: btcpay_instance is defined and btcpay_instance is match('^[a-z][a-z0-9]{0,15}(?!(?s:.))')
+    fail_msg: "{{ inventory_hostname }} : `btcpay_instance` absent ou invalide."
+    quiet: true
+  tags: [always]
+
+- name: Look for the instance launcher
+  ansible.builtin.stat:
+    path: "{{ btcpay_cli }}"
+  become: true
+  register: btcpay_cli_stat
+
+# `down` SANS `-v` : les volumes (et donc la graine Lightning) restent.
+- name: Stop and remove the containers of the project
+  ansible.builtin.command:
+    argv: ["{{ btcpay_cli }}", down, --remove-orphans]
+  become: true
+  register: btcpay_down
+  changed_when: btcpay_down.stderr is search('(Stopp|Remov)(ed|ing)')
+  when: btcpay_cli_stat.stat.exists
+
+- name: Remove the probe of this instance and the launcher
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ svcprobe_checks_dir }}/{{ btcpay_mon_service }}.json"
+    - "{{ btcpay_cli }}"
+  become: true
+
+# Le collecteur est partagé par les instances de la machine : retiré seulement
+# quand plus aucune sonde BTCPay ne l'appelle.
+- name: Look for other BTCPay probes on the machine
+  ansible.builtin.find:
+    paths: "{{ svcprobe_checks_dir }}"
+    patterns: "btcpay-*.json"
+  become: true
+  register: btcpay_other_probes
+
+- name: Remove the shared collector when no instance uses it any more
+  ansible.builtin.file:
+    path: "{{ svcprobe_lib_dir }}/btcpay-metrics.sh"
+    state: absent
+  become: true
+  when: btcpay_other_probes.matched == 0
+
+- name: Remind the operator what remove leaves in place
+  ansible.builtin.debug:
+    msg: >-
+      Instance {{ btcpay_instance }} arrêtée. Conservés : volumes Docker {{ btcpay_project }}_*
+      (base, graine phoenixd), {{ btcpay_base_dir }}, CNAME, vhost, règles DOCKER-USER et
+      sauvegardes. Suppression définitive : purge-btcpay.yml (avec confirmation).

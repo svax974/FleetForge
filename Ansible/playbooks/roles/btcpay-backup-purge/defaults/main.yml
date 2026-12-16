@@ -1,0 +1,9 @@
+---
+# Dupliqué depuis btcpay-backup-install/defaults (voir btcpay-backup-remove). À tenir identique.
+backup_account: dbbackup
+backup_account_root: "/home/{{ backup_account }}/backups"
+btcpay_backup_name: "btcpay-{{ btcpay_instance }}"
+btcpay_backup_dest_host: backup-btcpay
+btcpay_backup_dest_dir: "{{ backup_account_root }}/{{ btcpay_backup_name }}"
+btcpay_backup_ssh_key: "/root/.ssh/id_ed25519_{{ btcpay_backup_name }}"
+btcpay_backup_log: "/var/log/btcpay-backup-{{ btcpay_instance }}.log"

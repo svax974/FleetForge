@@ -130,6 +130,18 @@ archives ; retirer EN MÊME TEMPS l'entrée d'inventaire ou son `proxy_hostname`
   destination : `deploy-backup.yml --tags retarget --limit sync_servers` (`retarget-backups-web3c.yml` ne couvre
   que les bases PostgreSQL : tradekong, ctdapi, passerelle MCP).
 
+# BTCPay Server (famille `btcpay`, papanglabs)
+
+Deux instances isolées (prod mainnet sur le nœud externe `rpcbtc2` + Lightning phoenixd ; préprod signet avec bitcoind
+embarqué élagué, sans Lightning) sur une machine dédiée `btcpay1`, chacune dans son projet Compose
+`btcpay-<instance>` (btcpayserver-docker officiel épinglé, généré sans `btcpay-setup.sh`). Accès au nœud fermé par
+défaut (`rpcbtc_btcpay_access`), bitcoind jamais redémarré sans `-e rpcbtc_btcpay_restart=true`. Sauvegarde
+CHIFFRÉE obligatoire (graine Lightning). Architecture, ordre du premier déploiement et gestes manuels (administrateur,
+xpubs de la multisig, graine phoenixd) : [docs/btcpay.md](docs/btcpay.md).
+
+    ./play.sh papanglabs deploy-btcpay.yml
+    ./play.sh papanglabs deploy-btcpay.yml --tags node-access -e rpcbtc_btcpay_restart=true
+
 # Sauvegardes (famille `backup`)
 
 `deploy-backup.yml` (retrait `remove-backup.yml`, purge `purge-backup.yml -e confirm=yes`, repointage

@@ -97,3 +97,13 @@
     regexp: '^#?zmqpubrawblock=.*'
     line: "zmqpubrawblock=tcp://127.0.0.1:{{ zmq_port_rawblock }}"
   notify: restart bitcoind
+
+# ── Clients BTCPay (NBXplorer) ───────────────────────────────────────────────
+# Fermé par défaut (`rpcbtc_btcpay_access`), additif, sans redémarrage implicite :
+# voir tasks/btcpay.yml.
+- name: BTCPay clients of this node
+  ansible.builtin.include_tasks:
+    file: btcpay.yml
+    apply:
+      tags: [node-access]
+  tags: [node-access]

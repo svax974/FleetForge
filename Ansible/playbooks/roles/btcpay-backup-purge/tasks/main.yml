@@ -1,0 +1,49 @@
+---
+# Purge complète de la sauvegarde d'une instance : tout ce que fait `-remove`,
+# PLUS les archives sur la destination, la clé SSH dédiée (et son autorisation
+# côté destination) et le journal. DESTRUCTIF : après la purge de l'instance, ces
+# archives sont la dernière copie de ses données — et de la graine Lightning.
+
+- name: Refuse to purge without explicit confirmation
+  ansible.builtin.assert:
+    that: (btcpay_purge_confirm | default('')) == 'yes'
+    fail_msg: >-
+      Purge refusée. Cette opération SUPPRIME les archives de {{ btcpay_instance }}
+      sur {{ btcpay_backup_dest_host }} ({{ btcpay_backup_dest_dir }}). Relancer avec
+      -e btcpay_purge_confirm=yes en connaissance de cause.
+    quiet: true
+  tags: [always]
+
+- name: Read the backup public key (to revoke it on the destination)
+  ansible.builtin.slurp:
+    src: "{{ btcpay_backup_ssh_key }}.pub"
+  become: true
+  register: btcpay_backup_pubkey
+  failed_when: false
+
+# AVANT de supprimer la clé de la source : révoquée sur la destination par son
+# contenu et son commentaire ; seul le répertoire de CETTE instance est supprimé.
+- name: Revoke the key and remove the archives on the destination host
+  ansible.builtin.import_role:
+    name: backup-setup
+    tasks_from: revoke
+  vars:
+    bk_dest_host: "{{ btcpay_backup_dest_host }}"
+    bk_pubkey: "{{ (btcpay_backup_pubkey.content | b64decode | trim) if btcpay_backup_pubkey.content is defined else '' }}"
+    bk_comment: "{{ inventory_hostname }}-{{ btcpay_backup_name }}-backup"
+    bk_name: "{{ btcpay_backup_name }}"
+    bk_remove_data: true
+
+- name: Remove the backup cron job, script and metric
+  ansible.builtin.include_role:
+    name: btcpay-backup-remove
+
+- name: Remove the backup journal and the dedicated SSH key pair
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ btcpay_backup_log }}"
+    - "{{ btcpay_backup_ssh_key }}"
+    - "{{ btcpay_backup_ssh_key }}.pub"
+  become: true

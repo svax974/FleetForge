@@ -1,0 +1,88 @@
+---
+# Joué sur l'entrée CANONIQUE de la machine (`btcpay1`), pas sur les entrées
+# d'instance — voir defaults/main.yml. Modèle : sync-server-security.
+
+- name: Fail when no BTCPay instance lives on this machine
+  ansible.builtin.assert:
+    that: btcpay_security_ports | length > 0
+    fail_msg: >-
+      Aucune entrée du groupe `btcpay_servers` n'a l'adresse {{ ansible_host }} de
+      {{ inventory_hostname }} : il n'y a aucun port à filtrer. Ce rôle se joue
+      sur l'entrée canonique de la machine des instances.
+    quiet: true
+  tags: [always]
+
+- name: Fail when a BTCPay port is not declared in docker_ports_rules
+  ansible.builtin.assert:
+    that:
+      - btcpay_rule | length > 0
+      - btcpay_rule[0].published_remap | default(false) | bool
+    fail_msg: >-
+      Le port {{ item }} (BTCPay) est publié par Docker mais absent de
+      `docker_ports_rules` (host_vars/{{ inventory_hostname }}.yml), ou sans
+      `published_remap: true` (le conteneur écoute sur 49392) : il serait
+      joignable depuis Internet sans filtre, et ufw n'y peut rien.
+    success_msg: "Port {{ item }} déclaré dans docker_ports_rules (published_remap)."
+    quiet: true
+  vars:
+    btcpay_rule: "{{ docker_ports_rules | default([]) | selectattr('port', 'equalto', item | int) | list }}"
+  loop: "{{ btcpay_security_ports }}"
+
+- name: Apply the machine's Docker port rules
+  ansible.builtin.include_role:
+    name: docker-ports-security
+
+# `docker-ports-security` rend la main une fois la chaîne reconstituée : la
+# lecture porte sur l'état réel. `published_remap` → la règle matche par
+# conntrack (`--ctorigdstport`), pas par `--dport`.
+- name: Read back the DOCKER-USER chain
+  ansible.builtin.command: iptables -S DOCKER-USER
+  become: true
+  register: btcpay_chain
+  changed_when: false
+  check_mode: false
+
+- name: Verify every BTCPay port is really dropped by default
+  ansible.builtin.assert:
+    that:
+      - btcpay_chain.stdout is search('--ctorigdstport ' ~ item ~ ' .*-j DROP')
+    fail_msg: >-
+      Le port {{ item }} est publié sur 0.0.0.0 mais aucun DROP ne le protège dans
+      DOCKER-USER : BTCPay serait joignable sans passer par les proxies, avec des
+      en-têtes X-Forwarded-* forgés. Vérifier `systemctl status docker-ports-firewall`
+      et `iptables -S DOCKER-USER` sur {{ inventory_hostname }}.
+    success_msg: "Port {{ item }} filtré dans DOCKER-USER (DROP par défaut)."
+    quiet: true
+  loop: "{{ btcpay_security_ports }}"
+  when: not ansible_check_mode
+
+- name: Read back the IPv6 DOCKER-USER chain
+  ansible.builtin.command: ip6tables -S DOCKER-USER
+  become: true
+  register: btcpay_chain6
+  changed_when: false
+  check_mode: false
+  failed_when: false
+
+- name: Verify every BTCPay port is dropped in IPv6 too
+  ansible.builtin.assert:
+    that:
+      - btcpay_chain6.stdout is search('--ctorigdstport ' ~ item ~ ' .*-j DROP')
+    fail_msg: >-
+      Port {{ item }} non protégé en IPv6 : la chaîne ip6tables DOCKER-USER existe
+      mais ne porte aucun DROP. Vérifier `ip6tables -S DOCKER-USER` sur
+      {{ inventory_hostname }}.
+    success_msg: "Port {{ item }} filtré aussi en IPv6."
+    quiet: true
+  loop: "{{ btcpay_security_ports }}"
+  when:
+    - not ansible_check_mode
+    - btcpay_chain6.rc == 0
+
+- name: Report the exposure
+  ansible.builtin.debug:
+    msg: >-
+      Ports BTCPay {{ btcpay_security_ports | join('/') }} filtrés dans DOCKER-USER sur
+      {{ ansible_host }}. Contrôle depuis une machine tierce (hors proxies, VPN,
+      Prometheus et whitelist) : `nc -zv -w5 {{ ansible_host }} <port>` doit échouer
+      pour CHACUN de ces ports — une IP de la whitelist ne prouve rien.

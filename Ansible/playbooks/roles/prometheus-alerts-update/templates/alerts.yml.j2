@@ -1732,6 +1732,50 @@ groups:
             `./play.sh <parc> deploy-tradekong.yml --tags monitoring`.
 
 {% endif %}
+{% if 'btcpay' in prom_alert_groups %}
+
+  # ── BTCPay Server ──────────────────────────────────────────────────────────
+  # Séries du collecteur `btcpay-metrics.sh` (rôle btcpay-monitoring), servies
+  # par svcprobe, label `btcpay_instance` (prod, test). Une instance arrêtée ou
+  # injoignable est couverte par `ServiceDown` (groupe services, sonde
+  # `btcpay-<instance>`), une sauvegarde absente ou ancienne par BackupStale
+  # (groupe backups, `backup="btcpay-<instance>"`).
+  # Contrôle après déploiement : `count(btcpay_synchronized{job="svcprobe"})` doit
+  # valoir le nombre d'instances, sinon ces règles sont décoratives.
+  - name: btcpay
+    rules:
+      # BTCPay répond, mais NBXplorer ou le nœud ne sont pas synchronisés : les
+      # factures on-chain ne seraient pas vues payées. Long délai : un premier
+      # démarrage (indexation NBXplorer, synchro du bitcoind embarqué) passe par là.
+      - alert: BTCPayNotSynchronized
+        expr: btcpay_synchronized{job="svcprobe"} == 0
+        for: {{ prom_alert_btcpay_sync_for | default('30m') }}
+        keep_firing_for: {{ prom_alert_flap_grace }}
+        labels:
+          severity: critical
+        annotations:
+          summary: "BTCPay {{ '{{' }} $labels.btcpay_instance {{ '}}' }} non synchronisé"
+          description: >-
+            /api/v1/health renvoie synchronized=false depuis
+            {{ prom_alert_btcpay_sync_for | default('30m') }} : les paiements on-chain ne
+            sont plus suivis. Sur {{ '{{' }} $labels.instance {{ '}}' }} :
+            `btcpay-{{ '{{' }} $labels.btcpay_instance {{ '}}' }} logs --tail 200 nbxplorer` (nœud
+            externe : accès RPC/P2P à rpcbtc2, ufw, bloc btcpay de bitcoin.conf actif ?).
+
+      # phoenixd ne répond plus à `getinfo` : les factures Lightning échouent.
+      - alert: BTCPayLightningDown
+        expr: btcpay_lightning_up{job="svcprobe"} == 0
+        for: {{ prom_alert_btcpay_ln_for | default('15m') }}
+        keep_firing_for: {{ prom_alert_flap_grace }}
+        labels:
+          severity: critical
+        annotations:
+          summary: "Lightning (phoenixd) arrêté sur BTCPay {{ '{{' }} $labels.btcpay_instance {{ '}}' }}"
+          description: >-
+            `phoenix-cli getinfo` échoue depuis {{ prom_alert_btcpay_ln_for | default('15m') }} :
+            plus de paiement Lightning. Sur {{ '{{' }} $labels.instance {{ '}}' }} :
+            `btcpay-{{ '{{' }} $labels.btcpay_instance {{ '}}' }} logs --tail 200 phoenixd`.
+{% endif %}
 {% if 'services' in prom_alert_groups %}
 
   # ── Sondes de service (svcprobe) ───────────────────────────────────────────

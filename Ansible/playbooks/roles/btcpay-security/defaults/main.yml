@@ -1,0 +1,26 @@
+---
+# Restriction réseau des instances BTCPay. Le port HTTP de chaque instance est
+# PUBLIÉ PAR DOCKER (fragment btcpayserver-noreverseproxy, `<app_port>:49392`) :
+# invisible pour ufw (CLAUDE.md, « Ports publiés par Docker »). Les règles vivent
+# dans `docker_ports_rules` (host_vars/<entrée canonique>.yml, `btcpay1` — une
+# liste par MACHINE) et s'appliquent en jouant ce rôle sur l'entrée canonique
+# (deploy-btcpay.yml) : joué sur `btcpay`, qui n'a pas de host_vars, ce serait
+# un no-op silencieux.
+#
+# Les DEUX instances écoutent sur 49392 DANS leur conteneur : `published_remap:
+# true` est OBLIGATOIRE (DOCKER-USER voit le port du conteneur après le DNAT ;
+# un DROP écrit pour app_port ne matcherait jamais et laisserait le port ouvert).
+#
+# Pourquoi c'est aussi une question d'INTÉGRITÉ et pas seulement d'exposition :
+# BTCPay fait confiance aux en-têtes X-Forwarded-* de N'IMPORTE QUELLE source
+# (Startup.cs : KnownIPNetworks/KnownProxies vidés, ForwardedHeaders.All). Un
+# client qui joint le port directement choisit l'adresse et le schéma que
+# BTCPay croit voir. Seuls les proxies (et le profil « service exposé ») doivent
+# l'atteindre.
+#
+# Ports déduits de l'inventaire : les entrées `btcpay_servers` dont
+# `ansible_host` est celui de la machine jouée.
+btcpay_security_ports: >-
+  {{ groups['btcpay_servers'] | default([])
+     | map('extract', hostvars) | selectattr('ansible_host', 'equalto', ansible_host)
+     | map(attribute='app_port') | map('int') | list }}

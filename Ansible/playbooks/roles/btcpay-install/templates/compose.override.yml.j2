@@ -1,0 +1,15 @@
+# Généré par Ansible (btcpay-install) — NE PAS ÉDITER SUR L'HÔTE.
+#
+# Retire les `container_name` figés par les fragments amont
+# ({{ btcpay_override_services | join(', ') }}) : noms GLOBAUX au démon Docker, ils
+# empêcheraient une seconde instance sur la machine. Sans eux, Compose nomme
+# les conteneurs `{{ btcpay_project }}-<service>-1`. Liste lue dans le fichier
+# généré à chaque déploiement : un service ajouté par l'amont y entre tout seul.
+#
+# `!reset` : étiquette YAML de fusion de Compose (≥ 2.24.4), qui ramène
+# l'attribut à sa valeur par défaut au lieu de le fusionner.
+services:
+{% for svc in btcpay_override_services %}
+  {{ svc }}:
+    container_name: !reset null
+{% endfor %}
