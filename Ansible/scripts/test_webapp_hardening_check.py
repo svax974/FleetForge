@@ -5904,8 +5904,9 @@ class GatewayBackupInDeployFleetforgeTests(unittest.TestCase):
         code, out = run_local_play(None, self.inventory(), playbook=os.path.join(PLAYBOOKS, "deploy-backup.yml"), args=["--list-tasks"])
         self.assertEqual(code, 0, out[-3000:])
         self.assertEqual(re.findall(r"play #\d+ \(([^)]*)\)", out),
-                         ["fleetforge_gateways", "brk1:timescale1", "tradekong:ctdapi:sync_servers", "brk1", "timescale1",
-                          "tradekong:ctdapi", "fleetforge_gateways_backup", "fleetforge_gateways_backup", "sync_servers", "backups",
+                         ["fleetforge_gateways", "brk1:timescale1", "tradekong:ctdapi:sync_servers:btcpay_servers", "brk1", "timescale1",
+                          "tradekong:ctdapi", "fleetforge_gateways_backup", "fleetforge_gateways_backup", "sync_servers", "btcpay_servers",
+                          "backups",
                           "brk1:timescale1", "prometheus1:monitor"])
 
 
