@@ -3,6 +3,9 @@
 # Généré par le rôle `btc-migrate-data` — ne pas éditer sur l'hôte.
 #
 #   ~/btc-migrate.sh            # exécute la migration (passe chaude + froide)
+#   ~/btc-migrate.sh --hot-only # passe chaude SEULE : lecture pure de la source,
+#                               # aucune coupure ; la froide est laissée à un
+#                               # second lancement, au moment choisi
 #   ~/btc-migrate.sh --check    # état seul, aucun transfert
 #
 # Deux passes, sur le modèle éprouvé de brk-backup :
@@ -15,6 +18,10 @@
 #     réconcilie chainstate + blocks/index + delta des derniers blocs, puis on
 #     relance la source. La fenêtre d'arrêt se compte en minutes.
 set -euo pipefail
+
+# `systemctl --user` local (arrêt/démarrage de bitcoind sur CETTE machine) exige
+# XDG_RUNTIME_DIR ; une session SSH le pose, pas une unité systemd transitoire.
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 
 SRC_ADDR="{{ btc_migrate_src_addr }}"
 SRC_USER="{{ btc_migrate_src_user }}"
@@ -135,6 +142,15 @@ cold_reconcile() {
   return "${rc}"
 }
 
+HOT_ONLY=no
+for arg in "$@"; do
+  case "${arg}" in
+    --check)    ;;
+    --hot-only) HOT_ONLY=yes ;;
+    *) echo "Option inconnue : ${arg}" >&2; exit 2 ;;
+  esac
+done
+
 if [ "${1:-}" = "--check" ]; then
   echo "=== Migration bitcoind (lecture seule) ==="
   echo "Source : ${SRC_USER}@${SRC_ADDR}:${SRC_PORT}  ${SRC_DATA}"
@@ -153,6 +169,15 @@ log "=== Migration bitcoind : ${SRC_ADDR} → cet hôte ==="
 systemctl --user stop bitcoind 2>/dev/null || true
 
 hot_blocks   || { log "[ERROR] passe chaude en échec."; exit 1; }
+
+if [ "${HOT_ONLY}" = "yes" ]; then
+  END="$(date +%s)"
+  log "=== Passe chaude terminée en $(( END - START )) s (--hot-only) : la source n'a PAS été arrêtée."
+  log "    Passe froide NON lancée, bitcoind cible reste arrêté. Pour finir : relancer sans --hot-only"
+  log "    (rattrapage chaud court, puis passe froide source arrêtée quelques minutes)."
+  exit 0
+fi
+
 cold_reconcile || { log "[ERROR] passe froide en échec (source relancée par le trap)."; exit 1; }
 
 log "Démarrage de bitcoind sur la cible."

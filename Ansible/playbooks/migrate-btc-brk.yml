@@ -5,6 +5,12 @@
 #
 #   # 1. nœud Bitcoin (chaîne), puis ATTENDRE que le nœud cible soit à jour :
 #   ./play.sh papanglabs migrate-btc-brk.yml -e "src_host=rpcbtc1 dst_host=rpcbtc2" --tags node
+#   #    en deux temps, la source n'étant arrêtée qu'à l'heure choisie :
+#   #    a) passe chaude seule (lecture pure, 6 à 8 h, aucune coupure) :
+#   ./play.sh papanglabs migrate-btc-brk.yml -e "src_host=rpcbtc1 dst_host=rpcbtc2 btc_hot_only=true" --tags node
+#   #    b) une fois a) terminée (journalctl/btc-migrate.log), même commande SANS
+#   #       btc_hot_only : rattrapage chaud court, puis passe froide (bitcoind
+#   #       source ARRÊTÉ quelques minutes — et BRK / l'ETL PapangMetrics avec).
 #   # 2. BRK (installation + copie directe du magasin vivant de la source) :
 #   ./play.sh papanglabs migrate-btc-brk.yml -e "src_host=brk1 dst_host=brk2" --tags brk
 #   # variantes : bitcoind_seed=ibd (chaîne par P2P) ; brk_seed=restore (magasin
@@ -102,9 +108,15 @@
 # ── 2. Amorçage de la chaîne bitcoind (rsync source→cible, ou IBD) ──────────
 # Le rôle rend la cible capable de tirer depuis la source (clé, pare-feu,
 # tcpwrappers, known_hosts) puis dépose le script. Le transfert lui-même —
-# ~887 Go, plusieurs heures — est lancé en tâche de fond : un `poll` classique
-# romprait la connexion Ansible bien avant la fin, laissant le nœud source
-# arrêté au milieu d'un rsync.
+# ~922 Go, 6 à 8 h — est lancé dans une unité systemd TRANSITOIRE `btc-migrate`
+# (et non async + poll) : il ne dépend d'aucun terminal ni d'aucune connexion
+# Ansible, et rejouer le playbook pendant la copie ne lance PAS un second
+# processus.
+#
+# `-e btc_hot_only=true` : passe CHAUDE seule (lecture pure de la source, aucune
+# coupure). La passe froide — qui ARRÊTE bitcoind sur la source quelques minutes,
+# donc aussi BRK et l'ETL PapangMetrics, co-localisés — est alors laissée à un
+# second lancement du même playbook (sans `btc_hot_only`), à l'heure choisie.
 - name: Amorçage de la chaîne bitcoind
   hosts: "{{ dst_host }}"
   remote_user: "{{ remote_username }}"
@@ -112,22 +124,32 @@
   roles:
     - btc-migrate-data
   tasks:
-    - name: Lancer la migration de la chaîne (rsync, tâche de fond)
-      ansible.builtin.shell: >-
-        /home/{{ remote_username | quote }}/btc-migrate.sh
-        >> /home/{{ remote_username | quote }}/btc-migrate.log 2>&1
-      async: 172800
-      poll: 0
-      changed_when: true
+    - name: Lancer la migration de la chaîne (unité systemd transitoire btc-migrate)
+      ansible.builtin.shell: |
+        set -e
+        if systemctl is-active --quiet btc-migrate; then echo already-running; exit 0; fi
+        systemctl reset-failed btc-migrate 2>/dev/null || true
+        systemd-run --unit=btc-migrate --uid={{ remote_username | quote }} \
+          --property=StandardOutput=append:/home/{{ remote_username | quote }}/btc-migrate.log \
+          --property=StandardError=append:/home/{{ remote_username | quote }}/btc-migrate.log \
+          /home/{{ remote_username | quote }}/btc-migrate.sh {{ '--hot-only' if (btc_hot_only | default(false) | bool) else '' }}
+      become: true
+      register: btc_migrate_launch
+      changed_when: "'already-running' not in btc_migrate_launch.stdout"
       when: (bitcoind_seed | default('rsync')) == 'rsync'
 
     - name: Suivi
       ansible.builtin.debug:
         msg: >-
-          {{ 'Amorçage rsync lancé en tâche de fond (plusieurs heures). Suivi : '
-             ~ 'tail -f ~/btc-migrate.log — puis bitcoin-cli getblockchaininfo.'
+          {{ ('Une migration est DÉJÀ en cours (unité btc-migrate) : rien relancé. '
+              if 'already-running' in (btc_migrate_launch.stdout | default(''))
+              else ('Passe chaude SEULE lancée en tâche de fond (6 à 8 h, source jamais arrêtée). '
+                    if (btc_hot_only | default(false) | bool)
+                    else 'Migration rsync lancée en tâche de fond (passe chaude puis froide, la source est arrêtée quelques minutes à la fin). '))
              if (bitcoind_seed | default('rsync')) == 'rsync'
-             else 'Mode IBD : le nœud se resynchronise depuis le réseau P2P (~1 j).' }}
+             else 'Mode IBD : le nœud se resynchronise depuis le réseau P2P (~1 j). ' }}
+          Suivi : tail -f ~/btc-migrate.log ; systemctl status btc-migrate ;
+          puis bitcoin-cli getblockchaininfo.
 
 # ── 3. BRK — binaires, pare-feu, amorçage du magasin ────────────────────────
 # `brk-install` refuse un nœud non synchronisé — d'où l'ordre après l'amorçage de
