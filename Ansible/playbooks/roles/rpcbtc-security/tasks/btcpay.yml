@@ -1,97 +1,43 @@
 ---
-# Ouvertures ufw du nœud pour ses clients BTCPay (NBXplorer) : RPC et P2P, depuis
-# l'adresse de chaque client SEULEMENT. Inclus par tasks/main.yml (donc rejoué par
-# update-ufw-all.yml et update-security-rpcbtc.yml) et joué seul par
-# deploy-btcpay.yml (tag node-access).
+# Garde « une machine, un décideur » de l'accès BTCPay au nœud.
 #
-# Fermé par défaut (`rpcbtc_btcpay_access`, inventaire du nœud) et dérivé de
-# l'inventaire — mêmes règles que rpcbtc-setup/tasks/btcpay.yml.
+# Une même MACHINE porte plusieurs entrées d'inventaire du groupe rpcsbtc
+# (papanglabs : `rpcbtc2` et `esplora2`, 146.59.110.137). Le fichier de
+# configuration de bitcoind et les règles ufw sont ceux de la machine, pas de
+# l'entrée : une entrée SANS `rpcbtc_btcpay_access` retirait (« plus voulu »)
+# ce que l'entrée qui l'a venait de poser. Constaté le 16/12/2026 au premier
+# deploy-btcpay : les règles RPC/P2P de 10.77.0.1 posées par `rpcbtc2` ont été
+# supprimées dans la même tâche par `esplora2` ; le bloc bitcoin.conf, lui, n'a
+# survécu que par l'ordre d'exécution (blockinfile `absent` en parallèle).
 #
-# Additif ET soustractif (CLAUDE.md, « Règles ufw ») : pose les ouvertures voulues,
-# retire celles dont le COMMENTAIRE est le sien (`btcpay-nbxplorer …`) et dont la
-# SOURCE n'est plus voulue (client retiré, adresse changée, accès coupé). Jamais
-# `ufw reset` : SSH, BRK, esplora et les règles des proxies restent.
-# Modèle : fleetforge-security/tasks/prune.yml.
-#
-# P2P : `proxy_port_btcd` est déjà ouvert à tous par tasks/main.yml (contrôles
-# bitnodes.io). La règle par client reste posée : elle garde le lien BTCPay → nœud
-# le jour où cette ouverture générale est retirée.
-
-- name: Work out the BTCPay clients of this node
+# Décide donc l'entrée de la machine (même `ansible_host`) qui porte
+# `rpcbtc_btcpay_access: true` — la première par nom s'il y en a plusieurs ;
+# les autres entrées ne font rien. Sans aucune entrée autorisée sur la machine,
+# chaque entrée décide pour elle-même (et retire ce qui reste : accès coupé).
+- name: Find the inventory entry that decides the BTCPay access of this machine
   ansible.builtin.set_fact:
-    rpcbtc_btcpay_sec_clients: >-
-      {{ (groups['btcpay_servers'] | default([])
-          | map('extract', hostvars)
-          | selectattr('btcpay_bitcoin_node', 'defined')
-          | selectattr('btcpay_bitcoin_node', 'equalto', inventory_hostname)
-          | map(attribute='inventory_hostname') | list)
-         if (rpcbtc_btcpay_access | default(false) | bool) else [] }}
-    rpcbtc_btcpay_sources: []
+    rpcbtc_btcpay_decider: >-
+      {{ (groups['all'] | map('extract', hostvars)
+          | selectattr('ansible_host', 'defined')
+          | selectattr('ansible_host', 'equalto', ansible_host)
+          | selectattr('rpcbtc_btcpay_access', 'defined')
+          | selectattr('rpcbtc_btcpay_access', 'truthy')
+          | map(attribute='inventory_hostname') | sort | first)
+         | default(inventory_hostname, true) }}
   tags: [node-access]
 
-- name: Collect the address of each client
-  ansible.builtin.set_fact:
-    rpcbtc_btcpay_sources: >-
-      {{ (rpcbtc_btcpay_sources + [hostvars[item].btcpay_node_client_address | default(hostvars[item].ansible_host)]) | unique }}
-  loop: "{{ rpcbtc_btcpay_sec_clients }}"
+- name: BTCPay access of this machine
+  ansible.builtin.include_tasks:
+    file: btcpay_access.yml
+    apply:
+      tags: [node-access]
+  when: rpcbtc_btcpay_decider == inventory_hostname
   tags: [node-access]
 
-- name: Check the client addresses are literal IPv4 addresses
-  ansible.builtin.assert:
-    that: item is match('^[0-9]{1,3}([.][0-9]{1,3}){3}(?!(?s:.))')
-    fail_msg: "Adresse de client BTCPay « {{ item }} » : IPv4 littérale attendue (règle ufw)."
-    quiet: true
-  loop: "{{ rpcbtc_btcpay_sources }}"
-  tags: [node-access]
-
-- name: Allow the BTCPay clients on the node ports
-  community.general.ufw:
-    rule: allow
-    proto: tcp
-    from_ip: "{{ item.0 }}"
-    port: "{{ item.1.port | string }}"
-    comment: "btcpay-nbxplorer {{ item.1.kind }}"
-  loop: "{{ rpcbtc_btcpay_sources | product(rpcbtc_btcpay_ports) | list }}"
-  loop_control:
-    label: "{{ item.0 }} → {{ item.1.port }} ({{ item.1.kind }})"
-  vars:
-    rpcbtc_btcpay_ports:
-      - { port: "{{ proxy_port_rpc_btc }}", kind: rpc }
-      - { port: "{{ proxy_port_btcd }}", kind: p2p }
-  tags: [node-access]
-
-# `ufw show added` : règles sous forme de commandes, commentaire compris, ufw
-# actif ou non. Candidates : les SEULES règles commentées `btcpay-nbxplorer`.
-- name: Read the user rules ufw holds
-  ansible.builtin.command: ufw show added
-  register: rpcbtc_btcpay_ufw
-  changed_when: false
-  check_mode: false
-  tags: [node-access]
-
-- name: Work out the BTCPay rules no longer wanted
-  ansible.builtin.set_fact:
-    rpcbtc_btcpay_stale: >-
-      {{ rpcbtc_btcpay_ufw.stdout_lines
-         | select('match', '^ufw allow from [^ ]+ to any port [0-9]+ .*comment .btcpay-nbxplorer ')
-         | reject('match', '^ufw allow from (' ~ (rpcbtc_btcpay_sources | map('regex_escape') | join('|') or '(?!)') ~ ')(/32)? ')
-         | list }}
-  tags: [node-access]
-
-- name: Remove the stale BTCPay rules
-  community.general.ufw:
-    rule: allow
-    proto: tcp
-    from_ip: "{{ item.split(' ')[3] }}"
-    port: "{{ item.split(' ')[7] }}"
-    delete: true
-  loop: "{{ rpcbtc_btcpay_stale }}"
-  tags: [node-access]
-
-- name: Report the BTCPay access of this node
+- name: Note that another entry decides for this machine
   ansible.builtin.debug:
     msg: >-
-      {{ inventory_hostname }} : RPC {{ proxy_port_rpc_btc }} et P2P {{ proxy_port_btcd }}
-      ouverts à {{ rpcbtc_btcpay_sources | join(', ') if rpcbtc_btcpay_sources | length > 0 else 'aucun client BTCPay' }}
-      {{- (' ; retirées : ' ~ (rpcbtc_btcpay_stale | length) ~ ' règle(s) périmée(s)') if rpcbtc_btcpay_stale | length > 0 else '' }}.
+      {{ inventory_hostname }} : accès BTCPay de {{ ansible_host }} décidé par
+      l'entrée {{ rpcbtc_btcpay_decider }} (même machine) — rien fait ici.
+  when: rpcbtc_btcpay_decider != inventory_hostname
   tags: [node-access]

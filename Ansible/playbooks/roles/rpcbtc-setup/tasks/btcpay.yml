@@ -1,155 +1,43 @@
 ---
-# Clients BTCPay (NBXplorer) de CE nœud : compte RPC dédié (rpcauth), rpcallowip
-# et liste blanche P2P pour l'adresse de chaque client. Inclus par tasks/main.yml
-# et joué seul par deploy-btcpay.yml (play « Accès au nœud », tag node-access).
+# Garde « une machine, un décideur » de l'accès BTCPay au nœud.
 #
-# FERMÉ PAR DÉFAUT : rien n'est posé tant que l'hôte ne porte pas
-# `rpcbtc_btcpay_access: true` (inventaire). Les clients sont DÉRIVÉS de
-# l'inventaire : entrées du groupe `btcpay_servers` dont `btcpay_bitcoin_node`
-# nomme ce nœud. Adresse d'un client : `btcpay_node_client_address` de son entrée
-# (adresse privée/VPN si les machines en partagent une), sinon son `ansible_host`.
+# Une même MACHINE porte plusieurs entrées d'inventaire du groupe rpcsbtc
+# (papanglabs : `rpcbtc2` et `esplora2`, 146.59.110.137). Le fichier de
+# configuration de bitcoind et les règles ufw sont ceux de la machine, pas de
+# l'entrée : une entrée SANS `rpcbtc_btcpay_access` retirait (« plus voulu »)
+# ce que l'entrée qui l'a venait de poser. Constaté le 16/12/2026 au premier
+# deploy-btcpay : les règles RPC/P2P de 10.77.0.1 posées par `rpcbtc2` ont été
+# supprimées dans la même tâche par `esplora2` ; le bloc bitcoin.conf, lui, n'a
+# survécu que par l'ordre d'exécution (blockinfile `absent` en parallèle).
 #
-# Strictement ADDITIF pour les autres consommateurs du nœud (BRK, ETL
-# PapangMetrics, esplora) : un bloc balisé, en TÊTE du fichier (section globale,
-# avant toute section [main]/[test]), ni ligne existante modifiée, ni compte
-# existant touché. Soustractif pour lui-même : un client retiré de l'inventaire
-# (ou l'accès coupé) retire ses lignes au passage suivant.
-#
-# bitcoind ne relit pas sa configuration à chaud : un changement n'agit qu'au
-# REDÉMARRAGE, qui coupe aussi BRK, l'ETL et esplora quelques minutes. Il n'est
-# donc fait que sur demande explicite (`-e rpcbtc_btcpay_restart=true`), à l'heure
-# choisie ; sinon le rôle le dit et s'arrête là.
-
-- name: Work out the BTCPay clients of this node
+# Décide donc l'entrée de la machine (même `ansible_host`) qui porte
+# `rpcbtc_btcpay_access: true` — la première par nom s'il y en a plusieurs ;
+# les autres entrées ne font rien. Sans aucune entrée autorisée sur la machine,
+# chaque entrée décide pour elle-même (et retire ce qui reste : accès coupé).
+- name: Find the inventory entry that decides the BTCPay access of this machine
   ansible.builtin.set_fact:
-    rpcbtc_btcpay_clients: >-
-      {{ (groups['btcpay_servers'] | default([])
-          | map('extract', hostvars)
-          | selectattr('btcpay_bitcoin_node', 'defined')
-          | selectattr('btcpay_bitcoin_node', 'equalto', inventory_hostname)
-          | map(attribute='inventory_hostname') | list)
-         if (rpcbtc_btcpay_access | default(false) | bool) else [] }}
+    rpcbtc_btcpay_decider: >-
+      {{ (groups['all'] | map('extract', hostvars)
+          | selectattr('ansible_host', 'defined')
+          | selectattr('ansible_host', 'equalto', ansible_host)
+          | selectattr('rpcbtc_btcpay_access', 'defined')
+          | selectattr('rpcbtc_btcpay_access', 'truthy')
+          | map(attribute='inventory_hostname') | sort | first)
+         | default(inventory_hostname, true) }}
   tags: [node-access]
 
-- name: Check each client has an instance name and a literal address
-  ansible.builtin.assert:
-    that:
-      - hostvars[item].btcpay_instance is defined
-      - hostvars[item].btcpay_instance is match('^[a-z][a-z0-9]{0,15}(?!(?s:.))')
-      - (hostvars[item].btcpay_node_client_address | default(hostvars[item].ansible_host))
-        is match('^[0-9]{1,3}([.][0-9]{1,3}){3}(?!(?s:.))')
-    fail_msg: >-
-      Client BTCPay {{ item }} : `btcpay_instance` absent/invalide, ou adresse
-      ({{ hostvars[item].btcpay_node_client_address | default(hostvars[item].ansible_host | default('?')) }})
-      qui n'est pas une IPv4 littérale — elle va dans bitcoin.conf (rpcallowip,
-      whitelist) et dans ufw, un nom n'y serait pas résolu.
-    quiet: true
-  loop: "{{ rpcbtc_btcpay_clients }}"
+- name: BTCPay access of this machine
+  ansible.builtin.include_tasks:
+    file: btcpay_access.yml
+    apply:
+      tags: [node-access]
+  when: rpcbtc_btcpay_decider == inventory_hostname
   tags: [node-access]
 
-# Mot de passe en clair de chaque compte : celui tiré par le play « Secrets » de
-# deploy-btcpay.yml (fait de l'hôte client, valeur pas encore relue du coffre
-# dans ce passage), sinon la valeur du coffre du parc.
-- name: Collect the RPC password of each client
-  ansible.builtin.set_fact:
-    rpcbtc_btcpay_passwords: >-
-      {{ rpcbtc_btcpay_passwords | default({}) | combine({item:
-           hostvars[item].btcpay_node_rpc_password_effective
-           | default(lookup('ansible.builtin.vars', 'btcpay_' ~ hostvars[item].btcpay_instance ~ '_nbxplorer_rpc_password', default=''), true)}) }}
-  loop: "{{ rpcbtc_btcpay_clients }}"
-  no_log: true
-  tags: [node-access]
-
-- name: Fail when a client has no RPC password yet
-  ansible.builtin.assert:
-    that: (rpcbtc_btcpay_passwords | default({}))[item] | default('') | length >= 24
-    fail_msg: >-
-      Aucun mot de passe RPC pour le client {{ item }} (coffre :
-      btcpay_{{ hostvars[item].btcpay_instance }}_nbxplorer_rpc_password). Jouer
-      deploy-btcpay.yml en entier : son play « Secrets » le tire avant celui-ci.
-    quiet: true
-  loop: "{{ rpcbtc_btcpay_clients }}"
-  no_log: true
-  when: not ansible_check_mode
-  tags: [node-access]
-
-# `whitelist` : permissions explicites (relay, mempool, download pour la
-# découverte des transactions et blocs par NBXplorer ; noban pour qu'un
-# comportement inhabituel ne coupe pas le pair). Mêmes droits que la liste
-# blanche du bitcoind embarqué de l'amont, réduits à la seule adresse du client.
-# `rpcallowip` : redondant tant que rpcbtc-rpcauth pose `rpcallowip=0.0.0.0/0`
-# (ufw fait alors le filtre), il reste la limite voulue si cette ouverture
-# générale est un jour retirée.
-- name: Write the BTCPay block of bitcoin.conf
-  ansible.builtin.blockinfile:
-    path: "~/bitcoin/bitcoin.conf"
-    marker: "# {mark} btcpay — posé par rpcbtc-setup/tasks/btcpay.yml (deploy-btcpay.yml)"
-    insertbefore: BOF
-    state: "{{ 'present' if rpcbtc_btcpay_clients | length > 0 else 'absent' }}"
-    block: |
-      {% for c in rpcbtc_btcpay_clients %}
-      {% set addr = hostvars[c].btcpay_node_client_address | default(hostvars[c].ansible_host) %}
-      # NBXplorer de {{ c }} (instance {{ hostvars[c].btcpay_instance }}), depuis {{ addr }}
-      rpcauth={{ (rpcbtc_btcpay_passwords | default({}))[c] | default('') | rpcauth('nbxplorer_' ~ hostvars[c].btcpay_instance) }}
-      rpcallowip={{ addr }}/32
-      whitelist=noban,relay,mempool,download@{{ addr }}/32
-      {% endfor %}
-  register: rpcbtc_btcpay_conf
-  no_log: true
-  when: not ansible_check_mode or rpcbtc_btcpay_clients | length == 0
-  tags: [node-access]
-
-# Même garde-fou que tasks/main.yml (bitcoind lancé hors de son unité) : joué seul
-# par deploy-btcpay.yml, ce fichier ne passe pas par celui de main.yml.
-- name: Check bitcoind runs under its unit before restarting it
-  ansible.builtin.shell: |
-    set -o pipefail
-    export XDG_RUNTIME_DIR=/run/user/$(id -u)
-    systemctl --user is-active bitcoind || true
-  args:
-    executable: /bin/bash
-  register: rpcbtc_btcpay_unit
-  changed_when: false
-  check_mode: false
-  when:
-    - rpcbtc_btcpay_conf is changed
-    - rpcbtc_btcpay_restart | default(false) | bool
-    - not (allow_unmanaged_bitcoind | default(false) | bool)
-  tags: [node-access]
-
-- name: Fail when bitcoind is not under its unit
-  ansible.builtin.fail:
-    msg: >-
-      L'unité utilisateur `bitcoind` de {{ inventory_hostname }} est
-      « {{ rpcbtc_btcpay_unit.stdout | trim }} » : la redémarrer laisserait le nœud
-      à l'arrêt si un bitcoind tourne à la main (voir rpcbtc-setup/tasks/main.yml).
-      Réconcilier d'abord, puis rejouer.
-  when:
-    - rpcbtc_btcpay_unit.stdout is defined
-    - rpcbtc_btcpay_unit.stdout | trim != 'active'
-  tags: [node-access]
-
-- name: Restart bitcoind for the BTCPay block (explicitly requested)
-  ansible.builtin.service:
-    name: bitcoind
-    scope: user
-    state: restarted
-  when:
-    - rpcbtc_btcpay_conf is changed
-    - rpcbtc_btcpay_restart | default(false) | bool
-    - not (allow_unmanaged_bitcoind | default(false) | bool)
-  tags: [node-access]
-
-- name: Say that the change waits for a bitcoind restart
+- name: Note that another entry decides for this machine
   ansible.builtin.debug:
     msg: >-
-      bitcoin.conf de {{ inventory_hostname }} : bloc BTCPay modifié
-      ({{ rpcbtc_btcpay_clients | length }} client(s) : {{ rpcbtc_btcpay_clients | join(', ') or 'aucun' }}),
-      PAS encore actif — bitcoind ne relit sa configuration qu'au redémarrage, qui
-      coupe BRK, l'ETL PapangMetrics et esplora quelques minutes. À l'heure choisie :
-      ./play.sh {{ parc_name | default('<parc>') }} deploy-btcpay.yml --tags node-access -e rpcbtc_btcpay_restart=true
-      (NBXplorer réessaie seul et se connectera dès le redémarrage).
-  when:
-    - rpcbtc_btcpay_conf is changed
-    - not (rpcbtc_btcpay_restart | default(false) | bool) or (allow_unmanaged_bitcoind | default(false) | bool)
+      {{ inventory_hostname }} : accès BTCPay de {{ ansible_host }} décidé par
+      l'entrée {{ rpcbtc_btcpay_decider }} (même machine) — rien fait ici.
+  when: rpcbtc_btcpay_decider != inventory_hostname
   tags: [node-access]
