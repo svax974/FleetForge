@@ -1,0 +1,34 @@
+---
+# Liens posés par ce rôle (`wglink_marker`) et retirés de `wglink_links` :
+# interface arrêtée et désactivée, configuration supprimée. La clé est CONSERVÉE
+# (redéclarer le lien le rétablit sans changer de clé) ; wglink-purge la supprime.
+
+- name: Find the WireGuard configurations of this machine
+  ansible.builtin.find:
+    paths: "{{ wglink_conf_dir }}"
+    patterns: "wg-*.conf"
+    contains: "^{{ wglink_marker | regex_escape }}$"
+  register: wglink_found
+  become: true
+
+- name: Work out the managed links no longer declared
+  ansible.builtin.set_fact:
+    wglink_stale: >-
+      {{ wglink_found.files | map(attribute='path') | map('basename') | map('regex_replace', '[.]conf$', '')
+         | reject('in', wglink_mine | map(attribute='iface') | list) | list }}
+
+- name: Stop the links no longer declared
+  ansible.builtin.systemd:
+    name: "wg-quick@{{ item }}"
+    state: stopped
+    enabled: false
+  loop: "{{ wglink_stale }}"
+  failed_when: false
+  become: true
+
+- name: Remove their configuration
+  ansible.builtin.file:
+    path: "{{ wglink_conf_dir }}/{{ item }}.conf"
+    state: absent
+  loop: "{{ wglink_stale }}"
+  become: true

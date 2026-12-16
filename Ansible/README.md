@@ -142,6 +142,15 @@ xpubs de la multisig, graine phoenixd) : [docs/btcpay.md](docs/btcpay.md).
     ./play.sh papanglabs deploy-btcpay.yml
     ./play.sh papanglabs deploy-btcpay.yml --tags node-access -e rpcbtc_btcpay_restart=true
 
+# Liens WireGuard (famille `wglink`)
+
+Liens point à point entre deux machines du parc, pour chiffrer un protocole sans TLS (RPC Bitcoin Core de NBXplorer,
+BTCPay → `rpcbtc2`). Déclarés une fois dans `wglink_links` (group_vars du parc), machines dans le groupe
+`wglink_hosts` ; clé privée générée sur chaque machine, port UDP ouvert au seul pair. À jouer avant `deploy-btcpay.yml`.
+Détail : [docs/wglink.md](docs/wglink.md).
+
+    ./play.sh papanglabs deploy-wglink.yml
+
 # Sauvegardes (famille `backup`)
 
 `deploy-backup.yml` (retrait `remove-backup.yml`, purge `purge-backup.yml -e confirm=yes`, repointage

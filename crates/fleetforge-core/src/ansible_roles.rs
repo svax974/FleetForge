@@ -460,6 +460,11 @@ fn get_role_metadata(name: &str) -> (String, String) {
         "btcpay-backup-install" => ("Sauvegarde BTCPay".into(), "Sauvegarde quotidienne d'une instance (pg_dumpall, volume de données, graine et instantanés SQLite de phoenixd) vers `backup-btcpay` en SSH par le compte dédié et la passerelle `backup-gate`, chiffrée age OBLIGATOIREMENT (refus sans destinataire), rétention 14 générations, métrique backup_last_success_timestamp_seconds.".into()),
         "btcpay-backup-remove" => ("Suppression sauvegarde BTCPay".into(), "Arrête la sauvegarde d'une instance (cron, script, métrique). Conserve les archives de la destination.".into()),
         "btcpay-backup-purge" => ("Purge sauvegarde BTCPay".into(), "Supprime le dispositif ET les archives de l'instance sur la destination, clé SSH comprise. Destructif — exige -e btcpay_purge_confirm=yes.".into()),
+        "wglink-install" => ("Installation lien WireGuard".into(), "Pose les liens WireGuard POINT À POINT de la machine déclarés dans `wglink_links` (group_vars du parc, machines du groupe `wglink_hosts`) : wireguard-tools, clé privée générée SUR la machine (jamais au coffre), échange des clés publiques en faits (les deux extrémités dans le même run), wg-quick@wg-<nom>, ping à travers le tunnel. Retire les liens marqués qui ne sont plus déclarés (clé conservée).".into()),
+        "wglink-security" => ("Sécurité lien WireGuard".into(), "Ouvre dans ufw le port UDP de chaque lien au SEUL pair (adresse publique), commentaire `wglink <nom>`, et retire les règles de ce commentaire qui ne sont plus voulues. Les services joints à travers le tunnel s'ouvrent dans leur propre rôle -security.".into()),
+        "wglink-monitoring" => ("Supervision lien WireGuard".into(), "Sonde svcprobe par lien (`wglink-<nom>`, up = poignée de main de moins de wglink_handshake_max_age s → ServiceDown) et collecteur wglink_handshake_age_seconds, wglink_rx_bytes, wglink_tx_bytes (ni clé ni adresse de pair).".into()),
+        "wglink-remove" => ("Suppression lien WireGuard".into(), "Arrête et désactive les interfaces des liens de la machine et retire leurs sondes. Conserve configuration, clés et règles ufw.".into()),
+        "wglink-purge" => ("Purge lien WireGuard".into(), "Supprime les liens de la machine : interfaces, configuration, CLÉS privées, règles ufw, sondes (collecteur s'il ne sert plus). Exige -e wglink_purge_confirm=yes.".into()),
 
         // IA / opencode
         "opencode-install" => ("Installation opencode".into(), "Pose le binaire opencode pour la machine (/usr/local/bin) depuis la release GitHub, variante -baseline détectée pour les x86 sans AVX2, puis la configuration globale de chaque compte pointant sur le modèle gratuit MiMo V2.5 de OpenCode Zen. Aucune clé d'API : les modèles gratuits de Zen répondent sans authentification. Termine par un appel réel au modèle — le seul contrôle qui distingue « binaire posé » de « agent fonctionnel ». Variables : opencode_version (défaut : latest), opencode_users, opencode_model, opencode_smoke_test.".into()),
@@ -555,7 +560,7 @@ fn categorize(name: &str) -> String {
         "Base de données".to_string()
     } else if name.starts_with("proxy-") || name.starts_with("nginx-") || name.starts_with("cert-") {
         "Proxy".to_string()
-    } else if name.starts_with("vpn-") {
+    } else if name.starts_with("vpn-") || name.starts_with("wglink-") {
         "VPN".to_string()
     } else if name.starts_with("mail") {
         "Mail".to_string()

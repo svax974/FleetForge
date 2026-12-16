@@ -83,21 +83,23 @@ Côté `rpcbtc2`, **fermé par défaut** (`rpcbtc_btcpay_access: true` dans son 
 - **bitcoind n'est pas redémarré** sans `-e rpcbtc_btcpay_restart=true` (le redémarrage coupe BRK, l'ETL PapangMetrics
   et esplora quelques minutes). NBXplorer réessaie seul.
 
-Limite : RPC Bitcoin Core = HTTP basique sans TLS. Entre deux machines sans lien privé, l'identifiant `nbxplorer_prod`
-circule en clair sur Internet (filtré par ufw à la seule adresse de BTCPay, compte dédié révocable). Un lien privé
-(WireGuard, réseau privé de l'hébergeur) se déclare par `btcpay_node_client_address`.
+RPC Bitcoin Core = HTTP basique sans TLS : il passe par le lien WireGuard `btcpay-node` (famille `wglink`,
+[wglink.md](wglink.md)), déclaré sur l'entrée `btcpay` par `btcpay_node_address: 10.77.0.2` (nœud vu de BTCPay) et
+`btcpay_node_client_address: 10.77.0.1` (source autorisée côté nœud). Sans ces deux variables, repli sur les adresses
+publiques : l'identifiant `nbxplorer_prod` circulerait alors en clair (filtré par ufw à la seule adresse de BTCPay).
 
 ## Premier déploiement — ordre
 
-1. Provisionner la machine ; décommenter le bloc BTCPay de l'inventaire papanglabs (`btcpay1`, `btcpay`,
-   `btcpay-test`, `backup-btcpay`) avec les vraies adresses ; lien `playbooks/host_vars/btcpay1.yml` →
-   `.private/playbooks/host_vars/btcpay1.yml` (présent sur le poste d'origine). `./play.sh papanglabs setup-server.yml
-   --limit btcpay1` puis Docker (`install-docker`).
+1. Inventaire papanglabs : bloc BTCPay décommenté le 2026-12-16 (`btcpay1` 75.119.133.94, `btcpay`, `btcpay-test`,
+   `backup-btcpay` = timescale1, `wglink_hosts`, `rpcbtc_btcpay_access: true` sur `rpcbtc2`) ; lien
+   `playbooks/host_vars/btcpay1.yml` → `.private/playbooks/host_vars/btcpay1.yml`. `./play.sh papanglabs
+   setup-server.yml --limit btcpay1` puis Docker (`install-docker`), puis le lien WireGuard
+   (`./play.sh papanglabs deploy-wglink.yml`, [wglink.md](wglink.md)).
 2. Certificat (papanglabs n'est PAS wildcard) : sur chaque proxy, `certbot certonly --expand … -d <liste existante>,
    btcpay.papanglabs.com,btcpay-test.papanglabs.com` AVANT le vhost.
-3. `group_vars/papanglabs.yml` : ajouter `btcpay` à `prom_alert_groups` ; poser `backup_encrypt_recipient` (clé
-   PUBLIQUE age, voir Ansible/README.md « Clé de l'opérateur ») — la sauvegarde BTCPay refuse de partir en clair.
-4. `rpcbtc2` : `rpcbtc_btcpay_access: true`.
+3. `group_vars/papanglabs.yml` : `btcpay` est dans `prom_alert_groups`, `backup_encrypt_recipient` = la clé PUBLIQUE age
+   de l'opérateur (la même que web3c ; Ansible/README.md « Clé de l'opérateur ») — fait le 2026-12-16.
+4. `rpcbtc2` : `rpcbtc_btcpay_access: true` (fait).
 5. `./play.sh papanglabs deploy-btcpay.yml` — tire le mot de passe RPC (COMMITTER `group_vars/papanglabs.yml` dans le
    dépôt privé ensuite), pose l'accès au nœud, DOCKER-USER, les deux instances, le vhost, la supervision, les alertes.
 6. À l'heure choisie : `./play.sh papanglabs deploy-btcpay.yml --tags node-access -e rpcbtc_btcpay_restart=true`

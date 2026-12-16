@@ -1,0 +1,61 @@
+---
+# Ouvre le port UDP de chaque lien WireGuard de cette machine à la SEULE adresse
+# publique de son pair. Additif ET soustractif (CLAUDE.md, « Règles ufw ») : retire
+# les règles dont le commentaire est `wglink <nom>` et qui ne sont plus voulues
+# (lien retiré, pair déplacé, port changé). Jamais `ufw reset`.
+# Les services joints À TRAVERS le tunnel s'ouvrent dans leur propre rôle -security,
+# depuis l'adresse de tunnel du client (ex. rpcbtc-security/tasks/btcpay.yml).
+
+- name: Work out the links of this machine
+  ansible.builtin.include_role:
+    name: wglink-install
+    tasks_from: links
+    public: true
+
+- name: Allow each peer on its link port
+  community.general.ufw:
+    rule: allow
+    proto: udp
+    from_ip: "{{ item.peer_endpoint }}"
+    port: "{{ item.port | string }}"
+    comment: "wglink {{ item.name }}"
+  loop: "{{ wglink_mine }}"
+  loop_control:
+    label: "{{ item.peer }} ({{ item.peer_endpoint }}) → udp/{{ item.port }}"
+  become: true
+
+- name: Read the user rules ufw holds
+  ansible.builtin.command: ufw show added
+  register: wglink_ufw
+  changed_when: false
+  check_mode: false
+  become: true
+
+# Une règle voulue = même source ET même port qu'un lien déclaré.
+- name: Work out the WireGuard rules no longer wanted
+  ansible.builtin.set_fact:
+    wglink_ufw_stale: >-
+      {%- set wanted = [] -%}
+      {%- for l in wglink_mine -%}{%- set _ = wanted.append(l.peer_endpoint ~ ' ' ~ l.port) -%}{%- endfor -%}
+      {%- set stale = [] -%}
+      {%- for line in wglink_ufw.stdout_lines if line is match('^ufw allow from [^ ]+ to any port [0-9]+ proto udp .*comment .wglink ') -%}
+      {%- set key = line.split(' ')[3] ~ ' ' ~ line.split(' ')[7] -%}
+      {%- if key not in wanted -%}{%- set _ = stale.append(key) -%}{%- endif -%}
+      {%- endfor -%}
+      {{ stale }}
+
+- name: Remove the stale WireGuard rules
+  community.general.ufw:
+    rule: allow
+    proto: udp
+    from_ip: "{{ item.split(' ')[0] }}"
+    port: "{{ item.split(' ')[1] }}"
+    delete: true
+  loop: "{{ wglink_ufw_stale }}"
+  become: true
+
+- name: Report the WireGuard openings
+  ansible.builtin.debug:
+    msg: >-
+      {{ inventory_hostname }} : {{ wglink_mine | map(attribute='name') | join(', ') if wglink_mine | length > 0 else 'aucun lien' }}
+      {{- (' ; retirées : ' ~ (wglink_ufw_stale | length) ~ ' règle(s) périmée(s)') if wglink_ufw_stale | length > 0 else '' }}.

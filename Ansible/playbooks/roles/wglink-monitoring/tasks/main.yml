@@ -1,0 +1,93 @@
+---
+# Convention `<service>-monitoring` (CLAUDE.md) : une sonde svcprobe par lien
+# (`wglink-<nom>`, up = poignée de main récente → ServiceDown), collecteur partagé
+# (âge de la poignée de main, octets). Rien à redémarrer : svcprobe relit son
+# répertoire à chaque scrape.
+
+- name: Work out the links of this machine
+  ansible.builtin.include_role:
+    name: wglink-install
+    tasks_from: links
+    public: true
+  tags: [monitoring]
+
+- name: Know where the probes live, even without any link here
+  ansible.builtin.set_fact:
+    wglink_checks_dir: "{{ svcprobe_checks_dir | default('/etc/svcprobe/checks.d') }}"
+  tags: [monitoring]
+
+- name: Ensure the shared probe is installed
+  ansible.builtin.include_role:
+    name: svcprobe-install
+    public: true
+  tags: [monitoring]
+  when: wglink_mine | length > 0
+
+- name: Use the probe directory of svcprobe
+  ansible.builtin.set_fact:
+    wglink_checks_dir: "{{ svcprobe_checks_dir | default(wglink_checks_dir) }}"
+  tags: [monitoring]
+
+- name: Deploy the WireGuard collector
+  ansible.builtin.copy:
+    src: wglink-metrics.sh
+    dest: "{{ svcprobe_lib_dir }}/wglink-metrics.sh"
+    owner: root
+    group: root
+    mode: '0755'
+  become: true
+  tags: [monitoring]
+  when: wglink_mine | length > 0
+
+- name: Deploy the probe of each link
+  ansible.builtin.template:
+    src: check.json.j2
+    dest: "{{ wglink_checks_dir }}/wglink-{{ link.name }}.json"
+    owner: root
+    group: root
+    mode: '0644'
+  loop: "{{ wglink_mine }}"
+  loop_control:
+    loop_var: link
+    label: "{{ link.name }}"
+  become: true
+  tags: [monitoring]
+
+# Probes of links no longer declared: removed (svcprobe would report them down).
+- name: Find the WireGuard probes of this machine
+  ansible.builtin.find:
+    paths: "{{ wglink_checks_dir }}"
+    patterns: "wglink-*.json"
+  register: wglink_probes
+  become: true
+  tags: [monitoring]
+
+- name: Remove the probes of links no longer declared
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: >-
+    {%- set wanted = [] -%}
+    {%- for l in wglink_mine -%}{%- set _ = wanted.append(wglink_checks_dir ~ '/wglink-' ~ l.name ~ '.json') -%}{%- endfor -%}
+    {{ wglink_probes.files | map(attribute='path') | reject('in', wanted) | list }}
+  become: true
+  tags: [monitoring]
+
+# Contrôle immédiat : une sonde déposée mais muette, ou à 0 alors que le lien vient
+# d'être prouvé par ping, est une sonde mal écrite.
+- name: Verify the probe answers for each link
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ svcprobe_listen_port }}/metrics"
+    return_content: true
+  register: wglink_probe
+  retries: 6
+  delay: 5
+  until: >-
+    wglink_probe.status | default(0) == 200
+    and wglink_probe.content is search('service_up[{]service="wglink-' ~ item.name ~ '"[}] 1')
+  changed_when: false
+  loop: "{{ wglink_mine }}"
+  loop_control:
+    label: "{{ item.name }}"
+  tags: [monitoring]
+  when: not ansible_check_mode

@@ -195,6 +195,15 @@
   roles:
     - btcpay-security
 
+# Liens WireGuard (wglink_links, group_vars) : UDP de chaque lien ouvert au seul
+# pair, règles périmées retirées. Groupe absent d'un inventaire : play ignoré.
+- name: WireGuard links
+  hosts: wglink_hosts
+  remote_user: "{{ remote_username }}"
+  become: true
+  roles:
+    - wglink-security
+
 - name: Alertmanager host
   hosts: alertmanager1
   remote_user: "{{ remote_username }}"

@@ -1,0 +1,51 @@
+---
+# Supprime les liens WireGuard de cette machine : tout ce que fait wglink-remove,
+# PLUS la configuration, la CLÉ PRIVÉE (un lien recréé aura une nouvelle clé ; le pair
+# l'apprend au rejeu de deploy-wglink.yml sur les deux extrémités), les règles ufw
+# `wglink <nom>` et le collecteur s'il ne sert plus. Le paquet wireguard-tools reste
+# (outil générique). Garde-fou : -e wglink_purge_confirm=yes.
+
+- name: Refuse without explicit confirmation
+  ansible.builtin.assert:
+    that: (wglink_purge_confirm | default('no')) == 'yes'
+    fail_msg: "Purge des liens WireGuard : ajouter -e wglink_purge_confirm=yes (clés supprimées, liens à recréer)."
+    quiet: true
+
+- name: Stop the links first
+  ansible.builtin.include_role:
+    name: wglink-remove
+
+- name: Remove the configuration and keys of each link
+  ansible.builtin.file:
+    path: "{{ wglink_conf_dir }}/{{ item.0.iface }}.{{ item.1 }}"
+    state: absent
+  loop: "{{ wglink_mine | product(['conf', 'key', 'key.tmp']) | list }}"
+  loop_control:
+    label: "{{ item.0.iface }}.{{ item.1 }}"
+  become: true
+
+- name: Remove the firewall opening of each link
+  community.general.ufw:
+    rule: allow
+    proto: udp
+    from_ip: "{{ item.peer_endpoint }}"
+    port: "{{ item.port | string }}"
+    delete: true
+  loop: "{{ wglink_mine }}"
+  loop_control:
+    label: "{{ item.name }}"
+  become: true
+
+- name: Find the WireGuard probes still present
+  ansible.builtin.find:
+    paths: "{{ svcprobe_checks_dir | default('/etc/svcprobe/checks.d') }}"
+    patterns: "wglink-*.json"
+  register: wglink_left
+  become: true
+
+- name: Remove the collector when no link is probed any more
+  ansible.builtin.file:
+    path: "{{ svcprobe_lib_dir | default('/usr/local/lib/svcprobe') }}/wglink-metrics.sh"
+    state: absent
+  become: true
+  when: wglink_left.matched == 0

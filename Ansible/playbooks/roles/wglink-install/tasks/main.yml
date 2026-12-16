@@ -1,0 +1,128 @@
+---
+# Pose les liens WireGuard de cette machine (`wglink_links`, group_vars du parc) :
+# paquet, clé propre à la machine, configuration wg-quick, service, puis preuve
+# que le pair répond À TRAVERS le tunnel. Les DEUX extrémités d'un lien doivent
+# être dans le même run (la configuration de l'une porte la clé publique de
+# l'autre, lue en faits). Retire aussi les liens marqués `wglink_marker` qui ne
+# sont plus déclarés. Pare-feu : wglink-security ; supervision : wglink-monitoring.
+
+- name: Work out the links of this machine
+  ansible.builtin.include_tasks: links.yml
+  tags: [always]
+
+- name: Install the WireGuard tools
+  ansible.builtin.apt:
+    name: wireguard-tools
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  become: true
+  when: wglink_mine | length > 0
+
+- name: Ensure the WireGuard directory is private
+  ansible.builtin.file:
+    path: "{{ wglink_conf_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+  become: true
+  when: wglink_mine | length > 0
+
+# La clé privée naît sur la machine et n'en sort jamais. `creates` : jamais
+# régénérée (une nouvelle clé couperait le lien jusqu'au rejeu de l'autre côté).
+- name: Generate the private key of each link
+  ansible.builtin.shell: |
+    set -eu
+    umask 077
+    wg genkey > {{ wglink_conf_dir }}/{{ item.iface }}.key.tmp
+    mv {{ wglink_conf_dir }}/{{ item.iface }}.key.tmp {{ wglink_conf_dir }}/{{ item.iface }}.key
+  args:
+    creates: "{{ wglink_conf_dir }}/{{ item.iface }}.key"
+  loop: "{{ wglink_mine }}"
+  loop_control:
+    label: "{{ item.iface }}"
+  become: true
+
+- name: Read the public key of each link
+  ansible.builtin.shell: "wg pubkey < {{ wglink_conf_dir }}/{{ item.iface }}.key"
+  register: wglink_pub
+  changed_when: false
+  check_mode: false
+  failed_when: wglink_pub.rc != 0 and not ansible_check_mode
+  loop: "{{ wglink_mine }}"
+  loop_control:
+    label: "{{ item.iface }}"
+  become: true
+
+- name: Publish the public keys of this machine
+  ansible.builtin.set_fact:
+    wglink_pubkeys: "{{ dict(wglink_pub.results | map(attribute='item.name') | zip(wglink_pub.results | map(attribute='stdout'))) }}"
+  tags: [always]
+
+- name: Check each peer is part of this run
+  ansible.builtin.assert:
+    that:
+      - hostvars[item.peer].wglink_pubkeys is defined
+      - hostvars[item.peer].wglink_pubkeys[item.name] | default('') | length > 0
+    fail_msg: >-
+      Clé publique de {{ item.peer }} inconnue pour le lien {{ item.name }} : les DEUX
+      extrémités doivent être jouées ensemble (--limit {{ inventory_hostname }}:{{ item.peer }}).
+    quiet: true
+  loop: "{{ wglink_mine }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: not ansible_check_mode
+
+- name: Write the configuration of each link
+  ansible.builtin.template:
+    src: wg.conf.j2
+    dest: "{{ wglink_conf_dir }}/{{ link.iface }}.conf"
+    owner: root
+    group: root
+    mode: '0600'
+  loop: "{{ wglink_mine }}"
+  loop_control:
+    loop_var: link
+    label: "{{ link.iface }}"
+  register: wglink_conf
+  become: true
+  when: not ansible_check_mode
+
+- name: Remember the links to restart
+  ansible.builtin.set_fact:
+    wglink_restart: "{{ wglink_conf.results | default([]) | selectattr('changed', 'defined') | selectattr('changed') | map(attribute='link.iface') | list }}"
+  changed_when: wglink_restart | length > 0
+  notify: Restart changed WireGuard links
+
+- name: Enable and start each link
+  ansible.builtin.systemd:
+    name: "wg-quick@{{ item.iface }}"
+    enabled: true
+    state: started
+  loop: "{{ wglink_mine }}"
+  loop_control:
+    label: "{{ item.iface }}"
+  become: true
+  when: not ansible_check_mode
+
+- name: Apply configuration changes now
+  ansible.builtin.meta: flush_handlers
+
+- name: Prune the links no longer declared
+  ansible.builtin.include_tasks: prune.yml
+
+# Preuve de bout en bout : la configuration posée ne dit rien du chemin réseau
+# (UDP filtré chez l'hébergeur, mauvaise clé de l'autre côté). Les deux extrémités
+# sont configurées avant cette tâche (stratégie linéaire).
+- name: Reach the peer through each tunnel
+  ansible.builtin.command: "ping -c 2 -W 2 -I {{ item.iface }} {{ item.peer_address }}"
+  register: wglink_ping
+  retries: 10
+  delay: 3
+  until: wglink_ping.rc == 0
+  changed_when: false
+  loop: "{{ wglink_mine }}"
+  loop_control:
+    label: "{{ item.iface }} → {{ item.peer }} ({{ item.peer_address }})"
+  when: not ansible_check_mode

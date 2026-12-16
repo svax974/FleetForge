@@ -1,0 +1,60 @@
+---
+# Liens de CETTE machine, dérivés de `wglink_links` (group_vars du parc), et
+# contrôles de cohérence — sans connexion. Inclus par tous les rôles `wglink-*`
+# (`include_role: tasks_from: links`, `public: true`).
+
+- name: Check the declared WireGuard links
+  ansible.builtin.assert:
+    that:
+      - item.name is match('^[a-z0-9][a-z0-9-]{0,11}(?!(?s:.))')
+      - item.port | int > 0 and item.port | int < 65536
+      - item.peers | length == 2
+      - item.peers | map(attribute='host') | unique | length == 2
+      - item.peers | map(attribute='address') | unique | length == 2
+      - item.peers | map(attribute='host') | reject('in', groups['all']) | list | length == 0
+      - item.peers | map(attribute='address') | reject('match', '^[0-9]{1,3}([.][0-9]{1,3}){3}(?!(?s:.))') | list | length == 0
+    fail_msg: >-
+      Lien WireGuard « {{ item.name | default('?') }} » mal déclaré : nom en [a-z0-9-] de
+      12 caractères au plus (interface wg-<nom>), port UDP, exactement DEUX extrémités
+      (hôtes d'inventaire distincts, adresses de tunnel IPv4 distinctes).
+    quiet: true
+  loop: "{{ wglink_links }}"
+  loop_control:
+    label: "{{ item.name | default('?') }}"
+  tags: [always]
+
+- name: Check link names are unique
+  ansible.builtin.assert:
+    that: wglink_links | map(attribute='name') | unique | length == wglink_links | length
+    fail_msg: "Deux liens WireGuard portent le même nom dans wglink_links."
+    quiet: true
+  tags: [always]
+
+- name: Work out the WireGuard links of this machine
+  ansible.builtin.set_fact:
+    wglink_mine: >-
+      {%- set out = [] -%}
+      {%- for link in wglink_links if inventory_hostname in (link.peers | map(attribute='host') | list) -%}
+      {%- set me = link.peers | selectattr('host', 'equalto', inventory_hostname) | first -%}
+      {%- set other = link.peers | rejectattr('host', 'equalto', inventory_hostname) | first -%}
+      {%- set _ = out.append({
+           'name': link.name,
+           'iface': 'wg-' ~ link.name,
+           'port': link.port | int,
+           'address': me.address,
+           'peer': other.host,
+           'peer_address': other.address,
+           'peer_endpoint': hostvars[other.host].ansible_host }) -%}
+      {%- endfor -%}
+      {{ out }}
+  tags: [always]
+
+- name: Check the peer endpoints are literal IPv4 addresses
+  ansible.builtin.assert:
+    that: item.peer_endpoint is match('^[0-9]{1,3}([.][0-9]{1,3}){3}(?!(?s:.))')
+    fail_msg: "Extrémité « {{ item.peer }} » du lien {{ item.name }} : ansible_host IPv4 littérale attendue (Endpoint, règle ufw)."
+    quiet: true
+  loop: "{{ wglink_mine }}"
+  loop_control:
+    label: "{{ item.name }}"
+  tags: [always]

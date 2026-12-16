@@ -1,0 +1,54 @@
+---
+# Liens WireGuard POINT À POINT entre machines du parc (famille `wglink`) : chiffre
+# un protocole sans TLS entre deux machines (RPC Bitcoin Core de NBXplorer, BTCPay
+# → rpcbtc2) au lieu de le laisser circuler en clair. Liens déclarés UNE fois dans
+# `wglink_links` (group_vars du parc), machines dans le groupe `wglink_hosts`.
+# Mode d'emploi : Ansible/docs/wglink.md.
+#
+#   ./play.sh papanglabs deploy-wglink.yml
+#   ./play.sh papanglabs deploy-wglink.yml --limit btcpay1:rpcbtc2      # un lien : LES DEUX extrémités
+#   ./play.sh papanglabs deploy-wglink.yml --tags monitoring            # supervision seule
+#
+# Ordre : contrôle préalable → pare-feu (UDP du lien ouvert au seul pair) →
+# interfaces (clé générée sur la machine, échange des clés publiques en faits,
+# wg-quick, ping À TRAVERS le tunnel) → supervision (sonde par lien → ServiceDown).
+# Les services joints par le tunnel s'ouvrent dans LEUR rôle -security, depuis
+# l'adresse de tunnel du client (BTCPay : btcpay_node_client_address).
+
+- name: Liens WireGuard déclarés
+  hosts: localhost
+  gather_facts: false
+  tags: [always]
+  tasks:
+    - name: Say when no link is declared
+      ansible.builtin.debug:
+        msg: >-
+          Aucun lien dans `wglink_links` ou aucune machine dans `wglink_hosts` : rien à
+          déployer (Ansible/docs/wglink.md).
+      when: groups['wglink_hosts'] | default([]) | length == 0
+
+# ── Contrôle préalable (OBLIGATOIRE, voir CLAUDE.md) ───────────────────────
+- name: Contrôle préalable
+  hosts: wglink_hosts
+  remote_user: "{{ remote_username }}"
+  roles:
+    - role: host-preflight
+
+- name: Pare-feu des liens
+  hosts: wglink_hosts
+  remote_user: "{{ remote_username }}"
+  roles:
+    - wglink-security
+
+- name: Interfaces des liens
+  hosts: wglink_hosts
+  remote_user: "{{ remote_username }}"
+  roles:
+    - wglink-install
+
+# ── Supervision (OBLIGATOIRE, voir CLAUDE.md) ──────────────────────────────
+- name: Supervision des liens
+  hosts: wglink_hosts
+  remote_user: "{{ remote_username }}"
+  roles:
+    - wglink-monitoring

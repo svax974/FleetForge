@@ -1,0 +1,15 @@
+{{ wglink_marker }}
+# Lien WireGuard « {{ link.name }} » : {{ inventory_hostname }} ({{ link.address }}) ↔ {{ link.peer }} ({{ link.peer_address }}).
+# Déployé par Ansible (wglink-install) — NE PAS ÉDITER SUR L'HÔTE.
+# La clé privée n'est PAS dans ce fichier : lue par PostUp dans {{ wglink_conf_dir }}/{{ link.iface }}.key (0600 root).
+[Interface]
+Address = {{ link.address }}/32
+ListenPort = {{ link.port }}
+PostUp = wg set %i private-key {{ wglink_conf_dir }}/{{ link.iface }}.key
+
+[Peer]
+# {{ link.peer }}
+PublicKey = {{ hostvars[link.peer].wglink_pubkeys[link.name] }}
+Endpoint = {{ link.peer_endpoint }}:{{ link.port }}
+AllowedIPs = {{ link.peer_address }}/32
+PersistentKeepalive = {{ wglink_keepalive }}

@@ -1,0 +1,11 @@
+---
+# Supprime les liens WireGuard : interfaces, configuration, CLÉS, règles ufw, sondes.
+# Retirer ENSUITE le lien de `wglink_links` et ses machines de `wglink_hosts` (sinon
+# deploy-wglink.yml le recrée, avec de nouvelles clés).
+#
+#   ./play.sh papanglabs purge-wglink.yml --limit btcpay1:rpcbtc2 -e wglink_purge_confirm=yes
+- name: Purge the WireGuard links
+  hosts: wglink_hosts
+  remote_user: "{{ remote_username }}"
+  roles:
+    - wglink-purge

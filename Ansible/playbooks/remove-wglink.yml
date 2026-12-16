@@ -1,0 +1,11 @@
+---
+# Arrête les liens WireGuard (interfaces, sondes). CONSERVE configuration, clés et
+# règles ufw : deploy-wglink.yml les rétablit. Un service joint à travers un lien
+# devient injoignable (BTCPay prod ne voit plus rpcbtc2).
+#
+#   ./play.sh papanglabs remove-wglink.yml --limit btcpay1:rpcbtc2
+- name: Remove the WireGuard links
+  hosts: wglink_hosts
+  remote_user: "{{ remote_username }}"
+  roles:
+    - wglink-remove

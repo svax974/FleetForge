@@ -1,0 +1,38 @@
+---
+# Arrête les liens WireGuard de cette machine : interfaces arrêtées et désactivées,
+# sondes retirées. CONSERVE la configuration, les clés et les règles ufw : rejouer
+# deploy-wglink.yml rétablit les liens à l'identique. Un service joint à travers un
+# lien (RPC de rpcbtc2 pour NBXplorer) devient injoignable tant qu'il est arrêté.
+# Cible : les liens DÉCLARÉS (wglink_links) de la machine.
+
+- name: Work out the links of this machine
+  ansible.builtin.include_role:
+    name: wglink-install
+    tasks_from: links
+    public: true
+
+- name: Stop and disable each link
+  ansible.builtin.systemd:
+    name: "wg-quick@{{ item.iface }}"
+    state: stopped
+    enabled: false
+  loop: "{{ wglink_mine }}"
+  loop_control:
+    label: "{{ item.iface }}"
+  failed_when: false
+  become: true
+
+- name: Remove the probe of each link
+  ansible.builtin.file:
+    path: "{{ svcprobe_checks_dir | default('/etc/svcprobe/checks.d') }}/wglink-{{ item.name }}.json"
+    state: absent
+  loop: "{{ wglink_mine }}"
+  loop_control:
+    label: "{{ item.name }}"
+  become: true
+
+- name: Say what is kept
+  ansible.builtin.debug:
+    msg: >-
+      {{ inventory_hostname }} : liens arrêtés ({{ wglink_mine | map(attribute='iface') | join(', ') or 'aucun' }}).
+      Conservés : configuration, clés, règles ufw. Suppression complète : purge-wglink.yml.

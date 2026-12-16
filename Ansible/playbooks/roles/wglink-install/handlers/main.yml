@@ -1,0 +1,7 @@
+---
+- name: Restart changed WireGuard links
+  ansible.builtin.systemd:
+    name: "wg-quick@{{ item }}"
+    state: restarted
+  loop: "{{ wglink_restart | default([]) }}"
+  become: true

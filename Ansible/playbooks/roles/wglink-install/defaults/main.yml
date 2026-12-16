@@ -1,0 +1,32 @@
+---
+# Liens WireGuard POINT À POINT entre deux machines du parc (famille `wglink`).
+# Usage : chiffrer un protocole qui n'a pas de TLS (RPC Bitcoin Core de NBXplorer
+# vers `rpcbtc2`) au lieu de le laisser circuler en clair sur Internet.
+#
+# Les liens se déclarent UNE fois, au niveau du parc (group_vars) : un lien concerne
+# deux machines, le déclarer sur chacune serait le décrire deux fois.
+#
+#   wglink_links:
+#     - name: btcpay-node            # interface `wg-<name>` (15 caractères max au total)
+#       port: 51820                  # UDP, les deux côtés (registre des ports)
+#       peers:
+#         - { host: btcpay1, address: 10.77.0.1 }   # entrée CANONIQUE de la machine
+#         - { host: rpcbtc2, address: 10.77.0.2 }
+#
+# Chaque machine d'un lien figure aussi dans le groupe d'inventaire `wglink_hosts`.
+# L'extrémité joignable est l'`ansible_host` de l'entrée (adresse publique).
+# Clés : générées SUR chaque machine (`/etc/wireguard/wg-<name>.key`, 0600 root),
+# jamais au coffre ni sur le poste ; seule la clé PUBLIQUE circule (faits Ansible).
+# Une machine reconstruite reçoit une nouvelle clé : rejouer deploy-wglink.yml sur
+# les DEUX extrémités met l'autre à jour.
+wglink_links: []
+wglink_conf_dir: /etc/wireguard
+# Relance d'une poignée de main toutes les 25 s, même sans trafic : le lien reste
+# établi derrière un NAT/un pare-feu à états, et la supervision peut juger son âge.
+wglink_keepalive: 25
+# Âge maximal de la dernière poignée de main avant de déclarer le lien tombé
+# (WireGuard renégocie toutes les 2 min avec du trafic ; keepalive ci-dessus).
+wglink_handshake_max_age: 300
+# Marqueur des fichiers posés par ce rôle : seuls ceux-là sont retirés quand un lien
+# disparaît de l'inventaire (une interface WireGuard posée à la main reste intacte).
+wglink_marker: "# managed-by: wglink-install"

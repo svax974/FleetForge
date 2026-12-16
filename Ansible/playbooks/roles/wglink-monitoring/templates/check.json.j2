@@ -1,0 +1,6 @@
+{
+  "service": "wglink-{{ link.name }}",
+  "up": {"kind": "command", "argv": ["{{ svcprobe_lib_dir }}/wglink-metrics.sh", "check", "{{ link.name }}", "{{ link.iface }}", "{{ wglink_handshake_max_age }}"], "timeout": 5},
+  "metrics_command": ["{{ svcprobe_lib_dir }}/wglink-metrics.sh", "metrics", "{{ link.name }}", "{{ link.iface }}", "{{ wglink_handshake_max_age }}"],
+  "metrics_timeout": 5
+}
