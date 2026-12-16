@@ -25,6 +25,12 @@
 # ce qui manque. La purge du magasin « neuf » laissé par brk-install n'a lieu
 # qu'au PREMIER lancement.
 #
+# Mesures (2026-12-16, OVH → Contabo) : le magasin tient en 5 fichiers creux
+# géants (~283 Go réels sur 384) + ~221 000 petits ; le lien plafonne vers
+# 300-360 Mbit/s sans gain au-delà de 2 flux sur les gros fichiers ; la lecture
+# de la source donne ~170 Mo/s. La passe froide relit les géants BRK arrêté
+# (~30-45 min attendues), d'où un garde-fou à 2 h.
+#
 # `config.toml` et `logs/` ne sont jamais copiés : le premier porte les
 # identifiants RPC du bitcoind DE CETTE machine.
 set -euo pipefail
@@ -96,7 +102,11 @@ rsync_retry() {
 parallel_sync() {
   local label="$1" wd_timeout="${2:-0}"
   local list; list="$(mktemp /tmp/brk-migrate-list.XXXXXX)"
-  if ! ssh_src "cd '${SRC_DIR}' && find . ${FIND_PRUNE} -type f -printf '%P\\n'" > "${list}"; then
+  # Liste triée par taille RÉELLE décroissante puis distribuée en tourniquet : les
+  # fichiers géants (vecs/data ~189 Go, 4 autres de 9 à 40 Go) tombent chacun sur
+  # un flux DIFFÉRENT. Sans tri, deux géants dans le même flux se relisent l'un
+  # après l'autre (passe froide, source arrêtée : le coût est la relecture).
+  if ! ssh_src "cd '${SRC_DIR}' && find . ${FIND_PRUNE} -type f -printf '%b %P\\n'" | LC_ALL=C sort -rn > "${list}"; then
     log "[ERROR] ${label} : liste des fichiers de la source impossible."
     rm -f "${list}"; return 1
   fi
@@ -110,7 +120,7 @@ parallel_sync() {
   local pids=() k part
   for (( k=0; k<STREAMS; k++ )); do
     part="${list}.part${k}"
-    awk -v n="${STREAMS}" -v k="${k}" 'NR % n == k' "${list}" > "${part}"
+    awk -v n="${STREAMS}" -v k="${k}" 'NR % n == k { sub(/^[0-9]+ /, ""); print }' "${list}" > "${part}"
     rsync_retry -a --sparse --numeric-ids --partial-dir=.brk-partial \
       --files-from="${part}" "${SRC_SPEC}/" "${DST_DIR}/" &
     pids+=("$!")
@@ -180,7 +190,7 @@ if [ "${CHECK_ONLY}" = "yes" ]; then
   du -sh "${DST_DIR}" 2>/dev/null || echo "(rien)"
   [ -e "${FLAG_RUN}" ] && echo "Migration interrompue détectée (reprise possible)."
   [ -e "${FLAG_DONE}" ] && echo "Migration déjà terminée : $(cat "${FLAG_DONE}")"
-  df -h "${DST_DIR}" | tail -n1
+  df -h "$(dirname "${DST_DIR}")" | tail -n1
   exit 0
 fi
 
@@ -243,8 +253,12 @@ fi
 SRC_BYTES="$(ssh_src "du -sB1 --exclude=logs --exclude=config.toml '${SRC_DIR}' | cut -f1")"
 DST_BYTES="$(du -sB1 --exclude=config.toml --exclude=logs --exclude=.migrate-in-progress "${DST_DIR}" | cut -f1)"
 AVAIL="$(df -B1 --output=avail "${DST_DIR}" | tail -n1 | tr -d ' ')"
-NEED=$(( SRC_BYTES - DST_BYTES + MARGIN_GB * 1024 * 1024 * 1024 ))
-log "Magasin source : $(( SRC_BYTES / 1024 / 1024 / 1024 )) Go réels ; libre sur la cible : $(( AVAIL / 1024 / 1024 / 1024 )) Go ; requis : $(( NEED / 1024 / 1024 / 1024 )) Go."
+# Un delta rsync écrit le fichier dans un TEMPORAIRE puis le renomme (`--inplace`
+# est INTERDIT avec `--sparse` : corruption silencieuse constatée en test) : les
+# gros fichiers (> 1 Go) demandent donc, en pic, leur taille réelle en plus.
+BIG_BYTES="$(ssh_src "find '${SRC_DIR}' -type f -size +1G -printf '%b\\n' | awk '{s+=\$1*512} END{print s+0}'")"
+NEED=$(( SRC_BYTES - DST_BYTES + BIG_BYTES + MARGIN_GB * 1024 * 1024 * 1024 ))
+log "Magasin source : $(( SRC_BYTES / 1024 / 1024 / 1024 )) Go réels (dont $(( BIG_BYTES / 1024 / 1024 / 1024 )) Go en gros fichiers) ; libre sur la cible : $(( AVAIL / 1024 / 1024 / 1024 )) Go ; requis : $(( NEED / 1024 / 1024 / 1024 )) Go."
 if [ "${AVAIL}" -lt "${NEED}" ]; then
   log "[ERROR] Espace insuffisant sur la cible."
   exit 1

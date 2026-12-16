@@ -42,10 +42,13 @@ brk_migrate_streams: 8
 brk_migrate_stream_retries: 5
 
 # Plafond dur sur la passe froide : si les flux s'enlisent source arrêtée, BRK
-# source repart malgré tout et la migration échoue (le service prime).
-brk_migrate_cold_timeout: 3600      # 1 h
+# source repart malgré tout et la migration échoue (le service prime). La passe
+# relit les 5 fichiers creux géants (~283 Go réels) des deux côtés : ~30-45 min
+# attendues, 2 h de plafond.
+brk_migrate_cold_timeout: 7200      # 2 h
 
-# Marge exigée sur le disque de la cible, au-delà de la taille réelle du magasin.
+# Marge exigée sur le disque de la cible, au-delà de la taille réelle du magasin
+# ET des fichiers temporaires des gros fichiers (calculés par le script).
 brk_migrate_min_margin_gb: 20
 
 # Un magasin déjà présent sur la cible au-delà de ce volume n'est JAMAIS purgé
