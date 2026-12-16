@@ -14,7 +14,7 @@
 # que la machine du registre, qui garde les couches en cache local, ne voit rien. Après chaque ramasse-miettes ce script retire donc
 # les liens sans données, puis compte les images dont une couche manque (docker_repo_broken_images, alerte
 # `RegistryBrokenImages`). `--repair` supprime en plus ces tags inutilisables (le prochain déploiement repousse l'image).
-import base64, json, os, subprocess, sys, time, urllib.error, urllib.request
+import base64, http.client, json, os, subprocess, sys, time, urllib.error, urllib.request
 
 URL = "http://127.0.0.1:{{ docker_repo_port }}"
 KEEP = {{ docker_repo_keep_tags }}
@@ -109,21 +109,35 @@ def created_of(repo, tag):
     return json.loads(cfg).get("created", ""), headers.get("Docker-Content-Digest")
 
 
-pruned = images = 0
+def pushed_at(repo, tag):
+    """Date du dernier push du tag (0 si inconnue)."""
+    try:
+        return os.path.getmtime("%s/repositories/%s/_manifests/tags/%s/current/link" % (V2, repo, tag))
+    except OSError:
+        return 0
+
+
+pruned = images = unreadable = 0
 for repo in repos():
     tags = (json.loads(call("/v2/%s/tags/list" % repo)[2]).get("tags")) or []
     info = []
     for tag in tags:
         try:
             created, digest = created_of(repo, tag)
-        except urllib.error.HTTPError as e:
-            print("WARN %s:%s illisible (%s), conservé" % (repo, tag, e.code))
+        except (urllib.error.HTTPError, http.client.IncompleteRead, ValueError, KeyError, StopIteration) as e:
+            # UNE image illisible ne doit jamais arrêter le passage : du 20/11 au 16/12/2026, une configuration sans données (200
+            # annonçant 5814 octets, aucun envoyé : IncompleteRead) a empêché la fin du passage, donc le ramasse-miettes, chaque nuit.
+            # Un registre injoignable (URLError) reste une erreur fatale.
+            print("WARN %s:%s illisible (%s), conservé" % (repo, tag, e.code if isinstance(e, urllib.error.HTTPError) else repr(e)))
+            unreadable += 1
             continue
-        info.append((created, tag, digest))
+        info.append((created, pushed_at(repo, tag), tag, digest))
+    # Deux images construites depuis le même cache ont la même date `created` : c'est alors la dernière poussée qui est la plus récente
+    # (le nom d'un tag, un sha, ne dit rien), sinon l'image en service pourrait être supprimée.
     info.sort(reverse=True)
     images += len(info)
-    kept_digests = {d for _, _, d in info[:KEEP]}
-    for created, tag, digest in info[KEEP:]:
+    kept_digests = {d for _, _, _, d in info[:KEEP]}
+    for created, _, tag, digest in info[KEEP:]:
         if digest in kept_digests:
             continue
         print("%s %s:%s (%s)" % ("DRY-RUN supprimerait" if DRY else "supprime", repo, tag, created))
@@ -163,4 +177,7 @@ if not DRY:
                 "# TYPE docker_repo_broken_images gauge\ndocker_repo_broken_images %d\n"
                 % (time.time(), images - pruned, pruned, len(broken)))
     os.replace("{{ docker_repo_textfile_dir }}/docker_repo_prune.prom.tmp", "{{ docker_repo_textfile_dir }}/docker_repo_prune.prom")
-print("%d image(s) conservée(s), %d supprimée(s)%s" % (images - pruned, pruned, " (simulation)" if DRY else ""))
+else:
+    for repo, tag, _, _, missing in broken_images():
+        print("IMAGE INCOMPLÈTE %s:%s (%d couche(s) absente(s) du stockage)" % (repo, tag, len(missing)))
+print("%d image(s) conservée(s), %d supprimée(s), %d illisible(s) conservée(s)%s" % (images - pruned, pruned, unreadable, " (simulation)" if DRY else ""))
