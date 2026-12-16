@@ -31,10 +31,14 @@ btc_migrate_dst_datadir: "/home/{{ remote_username }}/bitcoin/data"
 # la clé d'administration comme pour brk-backup/brk-restore.
 btc_migrate_ssh_key_path: "/home/{{ remote_username }}/.ssh/id_ed25519_btcmigrate"
 
-# Flux rsync concurrents pour la passe chaude des fichiers de blocs. Sur un lien
-# à forte perte (cf. le contexte papanglabs), l'agrégat parallèle capte la bande
-# passante qu'un flux unique laisserait au sol. 1 = flux unique.
-btc_migrate_streams: 8
+# Flux rsync concurrents pour la passe chaude des fichiers de blocs. MESURÉ le
+# 2026-12-16 (OVH rpcbtc2 tirant depuis Contabo rpcbtc1, source en service) :
+# 8 flux = 49-116 Mbit/s (les lecteurs concurrents se gênent sur le disque de la
+# source, déjà sollicité par BRK et l'ETL), 2 flux = 284, 3 flux = 323 Mbit/s.
+# Plus n'est PAS mieux ; à remesurer si la source ou le lien changent (le défaut
+# de 8 venait d'un lien à forte perte, où l'agrégat parallèle aidait). 1 = flux
+# unique.
+btc_migrate_streams: 3
 
 # Reprises d'un flux sur erreur transitoire (coupure ssh, code réseau hors
 # 23/24). Un transfert de plusieurs heures voit toujours passer un blip.

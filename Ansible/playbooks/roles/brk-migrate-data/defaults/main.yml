@@ -35,8 +35,10 @@ brk_migrate_dst_dir: "/home/{{ remote_username }}/.brk"
 # d'administration et de celle de la sauvegarde.
 brk_migrate_ssh_key_path: "/home/{{ remote_username }}/.ssh/id_ed25519_brkmigrate"
 
-# Flux rsync concurrents (passes chaudes ET passe froide).
-brk_migrate_streams: 8
+# Flux rsync concurrents (passes chaudes ET passe froide). Mesuré le 2026-12-16
+# sur ce même lien et la même source : au-delà de 3 flux le débit s'effondre
+# (voir `btc_migrate_streams`) ; 3 ici aussi, à confirmer sur la copie réelle.
+brk_migrate_streams: 3
 
 # Reprises d'un flux sur erreur transitoire (coupure ssh, code réseau hors 23/24).
 brk_migrate_stream_retries: 5
