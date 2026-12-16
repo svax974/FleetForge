@@ -3,8 +3,16 @@
 # machine CIBLE (typiquement un nouveau fournisseur), avec binaires, données et
 # règles de sécurité adaptées.
 #
-#   ./play.sh papanglabs migrate-btc-brk.yml -e "src_host=rpcbtc1 dst_host=brk2"
-#   ./play.sh papanglabs migrate-btc-brk.yml -e "src_host=rpcbtc1 dst_host=brk2 bitcoind_seed=ibd"
+#   # 1. nœud Bitcoin (chaîne), puis ATTENDRE que le nœud cible soit à jour :
+#   ./play.sh papanglabs migrate-btc-brk.yml -e "src_host=rpcbtc1 dst_host=rpcbtc2" --tags node
+#   # 2. BRK (installation + copie directe du magasin vivant de la source) :
+#   ./play.sh papanglabs migrate-btc-brk.yml -e "src_host=brk1 dst_host=brk2" --tags brk
+#   # variantes : bitcoind_seed=ibd (chaîne par P2P) ; brk_seed=restore (magasin
+#   # restauré depuis `backup-brk` au lieu d'être copié depuis la source).
+#
+# Une même machine porte plusieurs noms d'inventaire (rpcbtc1/brk1, rpcbtc2/brk2) :
+# `dst_host` désigne celui du groupe de la phase jouée (`rpcsbtc` pour le nœud,
+# `brks` pour BRK), `src_host` celui de la source dans le même groupe.
 #
 # ── Prérequis (comme deploy-btc-pipeline) ──────────────────────────────────
 #   1. La CIBLE existe dans l'inventaire (nouveau fournisseur = nouvelle IP,
@@ -14,21 +22,26 @@
 #      devenir source de sauvegarde (via `retarget-backups.yml` ensuite).
 #   2. La CIBLE est bootstrapée UNE fois : `./play.sh papanglabs setup-server.yml
 #      --limit <cible>` (root@22 → port du parc, utilisateur de service).
-#   3. Une sauvegarde BRK récente existe sur `backup-brk` : c'est d'elle que le
-#      magasin est restauré (choix verrouillé — voir plus bas).
+#   3. `brk_seed=copy` (défaut) : rien de plus, le magasin est copié depuis le BRK
+#      vivant de la source. `brk_seed=restore` : une sauvegarde BRK récente et
+#      JOIGNABLE existe sur `backup-brk` (c'est d'elle que le magasin est alors
+#      restauré).
 #
 # ── Ce que fait ce playbook ────────────────────────────────────────────────
 #   • installe bitcoind + BRK (binaires, config, unités systemd) sur la cible ;
 #   • adapte la sécurité (pare-feu du nœud et de BRK, dérivée de l'inventaire) ;
 #   • amorce la chaîne bitcoind : rsync chaud+froid depuis la source (défaut) ou
 #     resynchronisation P2P (`bitcoind_seed=ibd`) ;
-#   • restaure le magasin BRK depuis `backup-brk` (rôle `brk-restore`) — zéro
-#     charge sur le BRK source ;
+#   • amorce le magasin BRK : copie directe depuis le BRK vivant de la source
+#     (rôle `brk-migrate-data`, défaut : 2 passes à chaud puis une passe froide,
+#     BRK source arrêté quelques minutes, ~375 Go réels / ~860 Go apparents —
+#     magasin creux) ou restauration depuis `backup-brk` (`brk_seed=restore`,
+#     rôle `brk-restore`, zéro charge sur la source) ;
 #   • repose la supervision et contrôle la reprise.
 #
 # ── Tags ───────────────────────────────────────────────────────────────────
 #   --tags node   : nœud Bitcoin seul (binaires + amorçage chaîne).
-#   --tags brk    : BRK seul (binaires + restauration du magasin).
+#   --tags brk    : BRK seul (binaires + amorçage du magasin).
 #   En mode `ibd`, la chaîne met ~1 j à se synchroniser et `brk-install` refuse
 #   un nœud non synchronisé : jouer d'abord `--tags node`, ATTENDRE la synchro
 #   (bitcoin-cli getblockchaininfo), puis `--tags brk`.
@@ -50,6 +63,11 @@
       ansible.builtin.assert:
         that: remote_username is match('^[a-z_][a-z0-9_-]*(?!(?s:.))')
         fail_msg: "remote_username : nom de compte simple attendu."
+        quiet: true
+    - name: Stratégie d'amorçage du magasin BRK
+      ansible.builtin.assert:
+        that: (brk_seed | default('copy')) in ['copy', 'restore']
+        fail_msg: "brk_seed : copy (copie directe depuis la source) ou restore (depuis backup-brk)."
         quiet: true
   roles:
     - role: host-preflight
@@ -111,12 +129,13 @@
              if (bitcoind_seed | default('rsync')) == 'rsync'
              else 'Mode IBD : le nœud se resynchronise depuis le réseau P2P (~1 j).' }}
 
-# ── 3. BRK — binaires, pare-feu, restauration du magasin ────────────────────
-# `brk-restore` (et non `brk-backup-install`) : il rend un hôte MÊME VIERGE
-# capable de tirer le magasin depuis `backup-brk`, sans poser le cron de
-# sauvegarde. `brk-install` refuse un nœud non synchronisé — d'où l'ordre après
-# l'amorçage de la chaîne (en rsync, la chaîne est déjà là ; en IBD, jouer cette
-# section plus tard via `--tags brk`).
+# ── 3. BRK — binaires, pare-feu, amorçage du magasin ────────────────────────
+# `brk-install` refuse un nœud non synchronisé — d'où l'ordre après l'amorçage de
+# la chaîne (en rsync, la chaîne est déjà là et le nœud n'a que quelques minutes
+# de rattrapage ; en IBD, jouer cette section plus tard via `--tags brk`).
+# `brk-install` démarre BRK sur la cible : le script de migration l'arrête avant
+# de remplacer le magasin (le magasin neuf de quelques Mo est purgé au premier
+# lancement ; `config.toml`, propre à la cible, n'est jamais écrasé).
 - name: BRK — installation et pare-feu
   hosts: "{{ dst_host }}"
   remote_user: "{{ remote_username }}"
@@ -125,36 +144,96 @@
     - brk-install
     - brk-security
 
+# ── 3a. Magasin BRK : copie directe depuis le BRK vivant de la source ────────
+# `brk_seed=copy` (défaut). Source = `src_host` (groupe `brks`). Le BRK source
+# n'est arrêté que quelques minutes (passe froide), et relancé quoi qu'il arrive.
+# La copie dure des heures : unité systemd TRANSITOIRE `brk-migrate` (et non
+# async + poll) — le déploiement ne dépend pas d'un terminal ouvert, et rejouer
+# le playbook pendant la copie ne lance PAS un second processus.
+- name: BRK — copie directe du magasin depuis la source
+  hosts: "{{ dst_host }}"
+  remote_user: "{{ remote_username }}"
+  tags: [brk]
+  roles:
+    - role: brk-migrate-data
+      when: (brk_seed | default('copy')) == 'copy'
+  tasks:
+    - name: Copie directe du magasin BRK
+      when: (brk_seed | default('copy')) == 'copy'
+      block:
+        # Aussi un contrôle de connectivité : une source injoignable (clé, ufw,
+        # tcpwrappers) se voit ICI, pas des heures plus tard dans un journal.
+        - name: État de la source et de la cible
+          ansible.builtin.command: "/home/{{ remote_username | quote }}/brk-migrate.sh --check"
+          changed_when: false
+          register: brk_migrate_check
+          failed_when: "'(source injoignable)' in brk_migrate_check.stdout"
+
+        - name: Afficher l'état
+          ansible.builtin.debug:
+            var: brk_migrate_check.stdout_lines
+
+        - name: Lancer la copie (unité systemd transitoire brk-migrate)
+          ansible.builtin.shell: |
+            set -e
+            if systemctl is-active --quiet brk-migrate; then echo already-running; exit 0; fi
+            systemctl reset-failed brk-migrate 2>/dev/null || true
+            systemd-run --unit=brk-migrate --uid={{ remote_username | quote }} \
+              --property=StandardOutput=append:/home/{{ remote_username | quote }}/brk-migrate.log \
+              --property=StandardError=append:/home/{{ remote_username | quote }}/brk-migrate.log \
+              /home/{{ remote_username | quote }}/brk-migrate.sh --yes
+          become: true
+          register: brk_migrate_launch
+          changed_when: "'already-running' not in brk_migrate_launch.stdout"
+
+        - name: Suivi
+          ansible.builtin.debug:
+            msg: >-
+              {{ 'Une copie est DÉJÀ en cours (unité brk-migrate) : rien relancé.'
+                 if 'already-running' in brk_migrate_launch.stdout
+                 else 'Copie du magasin BRK lancée (plusieurs heures).' }}
+              Suivi : tail -f ~/brk-migrate.log ; systemctl status brk-migrate.
+              Terminée = ~/.brk-migrated présent et BRK démarré ici
+              (journalctl -u brk -f).
+
+# ── 3b. Magasin BRK : restauration depuis `backup-brk` ───────────────────────
+# `brk_seed=restore`. `brk-restore` (et non `brk-backup-install`) : il rend un
+# hôte MÊME VIERGE capable de tirer le magasin depuis `backup-brk`, sans poser le
+# cron de sauvegarde. Exige une sauvegarde JOIGNABLE et récente.
 - name: BRK — capacité de restauration + restauration du magasin
   hosts: "{{ dst_host }}"
   remote_user: "{{ remote_username }}"
   tags: [brk]
   roles:
-    - brk-restore
+    - role: brk-restore
+      when: (brk_seed | default('copy')) == 'restore'
   tasks:
-    - name: État des sauvegardes BRK disponibles
-      ansible.builtin.command: "/home/{{ remote_username | quote }}/brk-restore.sh --check"
-      changed_when: false
-      register: brk_restore_check
+    - name: Restauration du magasin BRK depuis backup-brk
+      when: (brk_seed | default('copy')) == 'restore'
+      block:
+        - name: État des sauvegardes BRK disponibles
+          ansible.builtin.command: "/home/{{ remote_username | quote }}/brk-restore.sh --check"
+          changed_when: false
+          register: brk_restore_check
 
-    - name: Afficher l'état
-      ansible.builtin.debug:
-        var: brk_restore_check.stdout_lines
+        - name: Afficher l'état
+          ansible.builtin.debug:
+            var: brk_restore_check.stdout_lines
 
-    # Async : la restauration transfère jusqu'à ~349 Go et dure des heures.
-    - name: Restaurer le magasin BRK (tâche de fond)
-      ansible.builtin.shell: >-
-        /home/{{ remote_username | quote }}/brk-restore.sh --yes
-        >> /home/{{ remote_username | quote }}/brk-restore.log 2>&1
-      async: 172800
-      poll: 0
-      changed_when: true
+        # Async : la restauration transfère jusqu'à ~349 Go et dure des heures.
+        - name: Restaurer le magasin BRK (tâche de fond)
+          ansible.builtin.shell: >-
+            /home/{{ remote_username | quote }}/brk-restore.sh --yes
+            >> /home/{{ remote_username | quote }}/brk-restore.log 2>&1
+          async: 172800
+          poll: 0
+          changed_when: true
 
-    - name: Suivi
-      ansible.builtin.debug:
-        msg: >-
-          Restauration du magasin BRK lancée en tâche de fond. Suivi :
-          tail -f ~/brk-restore.log — puis journalctl -u brk -f.
+        - name: Suivi
+          ansible.builtin.debug:
+            msg: >-
+              Restauration du magasin BRK lancée en tâche de fond. Suivi :
+              tail -f ~/brk-restore.log — puis journalctl -u brk -f.
 
 # ── 4. Supervision ──────────────────────────────────────────────────────────
 - name: Supervision (nœud + BRK)

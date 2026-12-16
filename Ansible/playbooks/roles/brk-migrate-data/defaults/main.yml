@@ -1,0 +1,61 @@
+---
+# Amorce le magasin BRK d'un hôte CIBLE en le TIRANT directement depuis le
+# magasin VIVANT d'un hôte SOURCE, pour une migration de serveur. Remplace
+# `brk-restore` quand aucune sauvegarde exploitable n'existe (`brk_seed=copy`,
+# défaut de `migrate-btc-brk.yml`). Le rôle ne transfère rien tant que le script
+# n'est pas lancé explicitement par le playbook.
+#
+# Modèle : `brk-backup.sh` (seed parallèle, `--sparse`, rattrapage à chaud, passe
+# froide bornée) et `btc-migrate-data` (la cible tire, clé dédiée, ufw ET
+# tcpwrappers côté source). Trois passes :
+#   • CHAUDE  — source EN MARCHE, 8 flux : le gros du volume (~375 Go réels pour
+#               ~860 Go apparents : le magasin est CREUX, `--sparse` obligatoire).
+#   • RATTRAPAGE à chaud — absorbe le « résidu churny » (BRK réécrit ses
+#               keyspaces en continu) pour que la passe froide soit minime.
+#   • FROIDE  — BRK de la source arrêté quelques minutes, dernier delta, puis
+#               suppression des fichiers orphelins de la cible et relance.
+
+# Stratégie d'amorçage du magasin : copy (copie directe, défaut) | restore
+# (depuis `backup-brk`, rôle `brk-restore`).
+brk_seed: copy
+
+# ── Source (hôte d'inventaire d'où l'on tire le magasin) ────────────────────
+# Nom d'INVENTAIRE, pas une IP. Fourni par le playbook (`-e src_host=…`).
+brk_migrate_src_host: "{{ src_host | default('brk1') }}"
+brk_migrate_src_addr: "{{ hostvars[brk_migrate_src_host]['ansible_host'] }}"
+brk_migrate_src_user: "{{ remote_username }}"
+brk_migrate_src_port: "{{ ssh_custom_port }}"
+
+# Emplacements — identiques source et cible (posés par `brk-install`).
+brk_migrate_home: "/home/{{ remote_username }}"
+brk_migrate_src_dir: "/home/{{ remote_username }}/.brk"
+brk_migrate_dst_dir: "/home/{{ remote_username }}/.brk"
+
+# Clé SSH dédiée : la cible TIRE depuis la source, distincte de la clé
+# d'administration et de celle de la sauvegarde.
+brk_migrate_ssh_key_path: "/home/{{ remote_username }}/.ssh/id_ed25519_brkmigrate"
+
+# Flux rsync concurrents (passes chaudes ET passe froide).
+brk_migrate_streams: 8
+
+# Reprises d'un flux sur erreur transitoire (coupure ssh, code réseau hors 23/24).
+brk_migrate_stream_retries: 5
+
+# Plafond dur sur la passe froide : si les flux s'enlisent source arrêtée, BRK
+# source repart malgré tout et la migration échoue (le service prime).
+brk_migrate_cold_timeout: 3600      # 1 h
+
+# Marge exigée sur le disque de la cible, au-delà de la taille réelle du magasin.
+brk_migrate_min_margin_gb: 20
+
+# Un magasin déjà présent sur la cible au-delà de ce volume n'est JAMAIS purgé
+# sans `--force` (le premier lancement remplace le magasin neuf laissé par
+# `brk-install`, de quelques Mo).
+brk_migrate_purge_guard_gb: 20
+
+# Chemins (relatifs au magasin) jamais copiés : journaux de la machine, et
+# `config.toml` — rendu par `brk-install` avec les identifiants RPC du bitcoind
+# DE LA CIBLE, on ne recopie jamais celui de la source.
+brk_migrate_excludes:
+  - "logs/"
+  - "config.toml"

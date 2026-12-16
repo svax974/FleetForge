@@ -1,0 +1,93 @@
+---
+# Rend l'hôte CIBLE capable de tirer le magasin BRK depuis la SOURCE, puis dépose
+# le script de migration. Le transfert lui-même (plusieurs heures) est lancé par
+# le playbook, dans une unité systemd transitoire (jamais async + poll).
+
+- name: Fail if the source host is not in the inventory
+  ansible.builtin.fail:
+    msg: >-
+      La source `{{ brk_migrate_src_host }}` est absente de l'inventaire.
+      Passe `-e src_host=<hôte>` pointant un membre du parc.
+  when: brk_migrate_src_host not in hostvars
+
+# Garde-fou : tirer une machine depuis elle-même remplacerait son magasin par
+# lui-même (et arrêterait son BRK pour rien). Deux noms d'inventaire peuvent
+# désigner la même machine (rpcbtc1 / brk1) : on compare les ADRESSES.
+- name: Fail if source and target are the same machine
+  ansible.builtin.fail:
+    msg: >-
+      Source `{{ brk_migrate_src_host }}` et cible `{{ inventory_hostname }}`
+      partagent l'adresse {{ ansible_host }} : refus.
+  when: brk_migrate_src_addr == ansible_host
+
+- name: Ensure rsync is installed
+  ansible.builtin.apt:
+    name: rsync
+    state: present
+  become: true
+
+# ── Clé SSH dédiée (générée si absente) ────────────────────────────────────
+- name: Generate the dedicated migration SSH key
+  community.crypto.openssh_keypair:
+    path: "{{ brk_migrate_ssh_key_path }}"
+    type: ed25519
+    comment: "{{ inventory_hostname }}-brk-migrate-from-{{ brk_migrate_src_host }}"
+    owner: "{{ remote_username }}"
+    group: "{{ remote_username }}"
+  become: true
+  register: brk_migrate_key
+
+# ── Accès à la source (autorisation clé + pare-feu + tcpwrappers) ───────────
+# La migration TIRE depuis la source : c'est la cible qui s'y connecte. Il faut
+# donc l'autoriser côté source sur les DEUX couches — ufw ET tcpwrappers
+# (`/etc/hosts.deny` y porte `sshd: ALL`) — sinon sshd refuse la connexion avant
+# l'authentification. Même piège que brk-backup/brk-restore/btc-migrate-data.
+- name: Authorize the migration key on the source host
+  ansible.posix.authorized_key:
+    user: "{{ brk_migrate_src_user }}"
+    state: present
+    key: "{{ brk_migrate_key.public_key }}"
+    comment: "{{ inventory_hostname }}-brk-migrate"
+  delegate_to: "{{ brk_migrate_src_host if brk_migrate_src_host in groups['all'] else undef(hint='brk_migrate_src_host: not an inventory host') }}"
+  become: true
+
+- name: Open SSH on the source host for this host
+  community.general.ufw:
+    rule: allow
+    proto: tcp
+    from_ip: "{{ ansible_host }}"
+    port: "{{ ssh_custom_port }}"
+    comment: "brk migrate target {{ inventory_hostname }} - ssh pull"
+  delegate_to: "{{ brk_migrate_src_host if brk_migrate_src_host in groups['all'] else undef(hint='brk_migrate_src_host: not an inventory host') }}"
+  become: true
+
+- name: Allow this host through tcpwrappers on the source host (sshd)
+  ansible.builtin.lineinfile:
+    path: /etc/hosts.allow
+    line: "sshd: {{ ansible_host }}"
+    regexp: "^sshd: {{ ansible_host | regex_escape }}$"
+    create: true
+    owner: root
+    group: root
+    mode: '0644'
+  delegate_to: "{{ brk_migrate_src_host if brk_migrate_src_host in groups['all'] else undef(hint='brk_migrate_src_host: not an inventory host') }}"
+  become: true
+
+- name: Refresh the source host key in known_hosts
+  ansible.builtin.known_hosts:
+    path: "/home/{{ remote_username }}/.ssh/known_hosts"
+    name: "[{{ brk_migrate_src_addr }}]:{{ brk_migrate_src_port }}"
+    key: "{{ lookup('pipe', 'ssh-keyscan -p ' ~ (brk_migrate_src_port | quote) ~ ' -t ed25519 ' ~ (brk_migrate_src_addr | quote) ~ ' 2>/dev/null | grep -v \"^#\"') }}"
+    state: present
+  become: true
+  become_user: "{{ remote_username }}"
+
+# ── Script de migration ────────────────────────────────────────────────────
+- name: Deploy the BRK migration script
+  ansible.builtin.template:
+    src: brk-migrate.sh.j2
+    dest: "/home/{{ remote_username }}/brk-migrate.sh"
+    owner: "{{ remote_username }}"
+    group: "{{ remote_username }}"
+    mode: '0750'
+  become: true
