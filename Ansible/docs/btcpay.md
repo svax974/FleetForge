@@ -93,10 +93,13 @@ publiques : l'identifiant `nbxplorer_prod` circulerait alors en clair (filtré p
 1. Inventaire papanglabs : bloc BTCPay décommenté le 2026-12-16 (`btcpay1` 75.119.133.94, `btcpay`, `btcpay-test`,
    `backup-btcpay` = timescale1, `wglink_hosts`, `rpcbtc_btcpay_access: true` sur `rpcbtc2`) ; lien
    `playbooks/host_vars/btcpay1.yml` → `.private/playbooks/host_vars/btcpay1.yml`. `./play.sh papanglabs
-   setup-server.yml --limit btcpay1` puis Docker (`install-docker`), puis le lien WireGuard
+   setup-server.yml --limit btcpay1` (le nom de la MACHINE : `--limit btcpay` nomme la machine d'après l'instance
+   prod ; Docker est posé par le bootstrap ; root joignable seulement par mot de passe → `initial_ssh_pass`, la
+   bascule est automatique et le run revient à la clé pour `srvc`), puis le lien WireGuard
    (`./play.sh papanglabs deploy-wglink.yml`, [wglink.md](wglink.md)).
-2. Certificat (papanglabs n'est PAS wildcard) : sur chaque proxy, `certbot certonly --expand … -d <liste existante>,
-   btcpay.papanglabs.com,btcpay-test.papanglabs.com` AVANT le vhost.
+2. Certificat : rien à faire — les proxies portent le wildcard `*.papanglabs.com` (rôle `cert-install`, DNS-01 ;
+   vérifié le 2026-12-16 sur proxy1 et proxy2), qui couvre `btcpay` et `btcpay-test`. Les CNAME de ces deux noms vers
+   `proxy.papanglabs.com` sont publiés par `deploy-btcpay.yml` lui-même (`cloudflare-dns-update`, `cnames`).
 3. `group_vars/papanglabs.yml` : `btcpay` est dans `prom_alert_groups`, `backup_encrypt_recipient` = la clé PUBLIQUE age
    de l'opérateur (la même que web3c ; Ansible/README.md « Clé de l'opérateur ») — fait le 2026-12-16.
 4. `rpcbtc2` : `rpcbtc_btcpay_access: true` (fait).
