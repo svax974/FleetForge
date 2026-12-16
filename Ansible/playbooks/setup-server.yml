@@ -55,6 +55,16 @@
     bootstrap_users:
       ovh: ubuntu
       oracle: ubuntu
+    # Ces fournisseurs ne posent QUE la clé choisie à l'installation de l'OS
+    # (`bootstrap_ssh_key`, group_vars du parc). Sans `IdentitiesOnly`, ssh
+    # propose d'abord toutes les clés de l'agent et le serveur coupe au 6e refus
+    # (`MaxAuthTries`) : « Too many authentication failures » (constaté le
+    # 16/12/2026, rpcbtc2, clé en 7e position). Posé ici et non dans l'inventaire :
+    # ne vaut que pour ce premier passage, et seulement si le fichier existe sur
+    # le poste qui joue (sinon rien n'est forcé : l'agent reste utilisé).
+    bootstrap_key_file: "{{ (bootstrap_ssh_key | default('') | expanduser) if (provider | default('')) in bootstrap_users else '' }}"
+    ansible_ssh_private_key_file: "{{ bootstrap_key_file if bootstrap_key_file is file else '' }}"
+    ansible_ssh_extra_args: "{{ '-o IdentitiesOnly=yes' if ansible_ssh_private_key_file else '' }}"
 
   # `become` est porté par les RÔLES, pas par le play : se connecter en root ne
   # décide de rien (le compte d'image peut être `ubuntu`), et surtout
