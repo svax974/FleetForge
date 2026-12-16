@@ -14,7 +14,7 @@
 # que la machine du registre, qui garde les couches en cache local, ne voit rien. Après chaque ramasse-miettes ce script retire donc
 # les liens sans données, puis compte les images dont une couche manque (docker_repo_broken_images, alerte
 # `RegistryBrokenImages`). `--repair` supprime en plus ces tags inutilisables (le prochain déploiement repousse l'image).
-import base64, http.client, json, os, subprocess, sys, time, urllib.error, urllib.request
+import base64, glob, http.client, json, os, subprocess, sys, time, urllib.error, urllib.request
 
 URL = "http://127.0.0.1:{{ docker_repo_port }}"
 KEEP = {{ docker_repo_keep_tags }}
@@ -65,8 +65,9 @@ def stale_links():
 def broken_images():
     """(dépôt, tag, répertoire du tag, couches manquantes) de chaque tag dont une couche n'est plus stockée."""
     out = []
-    for tag_dir in sorted(__import__("glob").glob(V2 + "/repositories/*/*/_manifests/tags/*")):
-        repo = "/".join(tag_dir.split("/")[-5:-3])
+    # Un dépôt a un nom de n'importe quelle profondeur : `cloudflare-ddns`, `agenthub/back`…
+    for tag_dir in sorted(glob.glob(V2 + "/repositories/**/_manifests/tags/*", recursive=True)):
+        repo = tag_dir[len(V2 + "/repositories/"):].rsplit("/_manifests/", 1)[0]
         try:
             digest = open(tag_dir + "/current/link").read().strip()
         except OSError:
