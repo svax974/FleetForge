@@ -176,7 +176,8 @@ attestation BuildKit (un index OCI perd ses enfants au ramasse-miettes de `regis
 DONNÉES d'un blob mais laisse son LIEN (`_layers/sha256/<d>/link`) dans les dépôts** : un push suivant croit la couche présente (HEAD ou montage
 inter-dépôts), ne l'envoie pas, et l'image publiée est incomplète. Un `docker pull` sur la machine du registre réussit (cache local des couches)
 alors qu'il échoue ailleurs (`short read … unexpected EOF`, le registre répondant 200 sans octet) : **un pull ne se valide JAMAIS depuis la
-machine du registre**. `docker-repo-prune.py` retire désormais les liens sans données après le ramasse-miettes, publie
+machine du registre**. `docker-repo-prune.py` retire désormais les liens sans données après le ramasse-miettes, redémarre le registre (son
+cache en mémoire annonce encore les couches supprimées : 596 le 16/12/2026), publie
 `docker_repo_broken_images` (alerte `RegistryBrokenImages`) et, avec `--repair`, supprime les tags incomplets (redéployer l'application les
 repousse).
 

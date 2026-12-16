@@ -159,6 +159,11 @@ if not DRY:
         for name in os.listdir(link_dir):
             os.remove(os.path.join(link_dir, name))
         os.rmdir(link_dir)
+    # Le registre garde en MÉMOIRE la description des blobs (`blobdescriptor: inmemory`) et le ramasse-miettes tourne dans un autre
+    # processus : sans redémarrage il répond encore 200 pour les couches supprimées (596 le 16/12/2026), le push suivant ne les envoie
+    # pas et l'image publiée est incomplète.
+    if has_repos:
+        subprocess.run(["docker", "restart", "docker-repo-registry"], check=True)
     broken = broken_images()
     for repo, tag, tag_dir, digest, missing in broken:
         print("IMAGE INCOMPLÈTE %s:%s (%d couche(s) absente(s) du stockage)%s" % (repo, tag, len(missing), " — supprimée" if REPAIR else ""))
