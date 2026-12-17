@@ -101,32 +101,51 @@
 
 # Même garde-fou que tasks/main.yml (bitcoind lancé hors de son unité) : joué seul
 # par deploy-btcpay.yml, ce fichier ne passe pas par celui de main.yml.
-- name: Check bitcoind runs under its unit before restarting it
+# Ligne 1 : état de l'unité. Ligne 2 : `pending` si bitcoin.conf est plus récent
+# que le bitcoind en cours — bloc posé par un run ANTÉRIEUR sans redémarrage. Sans
+# cette ligne, le redémarrage demandé plus tard (`-e rpcbtc_btcpay_restart=true`,
+# la commande que le rôle affiche) ne faisait rien : le fichier, déjà à jour,
+# n'était plus « changed » (16/12/2026, rpcbtc2).
+- name: Check bitcoind runs under its unit and has read the current bitcoin.conf
   ansible.builtin.shell: |
     set -o pipefail
     export XDG_RUNTIME_DIR=/run/user/$(id -u)
     systemctl --user is-active bitcoind || true
+    pid=$(systemctl --user show -p MainPID --value bitcoind 2>/dev/null || echo 0)
+    if [ "${pid:-0}" -gt 0 ] && age=$(ps -o etimes= -p "$pid"); then
+      [ "$(stat -c %Y ~/bitcoin/bitcoin.conf)" -gt "$(( $(date +%s) - age ))" ] && echo pending || echo current
+    else
+      echo unknown
+    fi
   args:
     executable: /bin/bash
   register: rpcbtc_btcpay_unit
   changed_when: false
   check_mode: false
   when:
-    - rpcbtc_btcpay_conf is changed
-    - rpcbtc_btcpay_restart | default(false) | bool
+    - rpcbtc_btcpay_clients | length > 0 or rpcbtc_btcpay_conf is changed
     - not (allow_unmanaged_bitcoind | default(false) | bool)
+  tags: [node-access]
+
+- name: Work out whether bitcoind still runs an older bitcoin.conf
+  ansible.builtin.set_fact:
+    rpcbtc_btcpay_pending: >-
+      {{ rpcbtc_btcpay_conf is changed
+         or (rpcbtc_btcpay_unit.stdout_lines | default([]))[1:2] == ['pending'] }}
   tags: [node-access]
 
 - name: Fail when bitcoind is not under its unit
   ansible.builtin.fail:
     msg: >-
       L'unité utilisateur `bitcoind` de {{ inventory_hostname }} est
-      « {{ rpcbtc_btcpay_unit.stdout | trim }} » : la redémarrer laisserait le nœud
+      « {{ rpcbtc_btcpay_unit.stdout_lines | first | default('') | trim }} » : la redémarrer laisserait le nœud
       à l'arrêt si un bitcoind tourne à la main (voir rpcbtc-setup/tasks/main.yml).
       Réconcilier d'abord, puis rejouer.
   when:
-    - rpcbtc_btcpay_unit.stdout is defined
-    - rpcbtc_btcpay_unit.stdout | trim != 'active'
+    - rpcbtc_btcpay_restart | default(false) | bool
+    - rpcbtc_btcpay_pending | bool
+    - rpcbtc_btcpay_unit.stdout_lines is defined
+    - (rpcbtc_btcpay_unit.stdout_lines | first | default('')) | trim != 'active'
   tags: [node-access]
 
 - name: Restart bitcoind for the BTCPay block (explicitly requested)
@@ -135,7 +154,7 @@
     scope: user
     state: restarted
   when:
-    - rpcbtc_btcpay_conf is changed
+    - rpcbtc_btcpay_pending | bool
     - rpcbtc_btcpay_restart | default(false) | bool
     - not (allow_unmanaged_bitcoind | default(false) | bool)
   tags: [node-access]
@@ -150,6 +169,6 @@
       ./play.sh {{ parc_name | default('<parc>') }} deploy-btcpay.yml --tags node-access -e rpcbtc_btcpay_restart=true
       (NBXplorer réessaie seul et se connectera dès le redémarrage).
   when:
-    - rpcbtc_btcpay_conf is changed
+    - rpcbtc_btcpay_pending | bool
     - not (rpcbtc_btcpay_restart | default(false) | bool) or (allow_unmanaged_bitcoind | default(false) | bool)
   tags: [node-access]

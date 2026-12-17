@@ -81,7 +81,8 @@ Côté `rpcbtc2`, **fermé par défaut** (`rpcbtc_btcpay_access: true` dans son 
 - ufw : `allow from <btcpay1> to any port 13687` et `8333`, commentaire `btcpay-nbxplorer …`, les règles de ce
   commentaire dont la source n'est plus voulue sont retirées ;
 - **bitcoind n'est pas redémarré** sans `-e rpcbtc_btcpay_restart=true` (le redémarrage coupe BRK, l'ETL PapangMetrics
-  et esplora quelques minutes). NBXplorer réessaie seul.
+  et esplora quelques minutes). NBXplorer réessaie seul. Le rôle redémarre si le bloc vient de changer OU si
+  `bitcoin.conf` est plus récent que le bitcoind en cours (bloc posé par un run antérieur) ; sinon il ne fait rien.
 
 RPC Bitcoin Core = HTTP basique sans TLS : il passe par le lien WireGuard `btcpay-node` (famille `wglink`,
 [wglink.md](wglink.md)), déclaré sur l'entrée `btcpay` par `btcpay_node_address: 10.77.0.2` (nœud vu de BTCPay) et
