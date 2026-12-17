@@ -164,7 +164,8 @@
   tags: [brk]
   roles:
     - brk-install
-    - brk-security
+    # Rejouable seul : --tags brk-security (ouvre 3110 aux clients déclarés).
+    - { role: brk-security, tags: [brk, brk-security] }
 
 # ── 3a. Magasin BRK : copie directe depuis le BRK vivant de la source ────────
 # `brk_seed=copy` (défaut). Source = `src_host` (groupe `brks`). Le BRK source

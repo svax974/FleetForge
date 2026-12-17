@@ -27,7 +27,7 @@
   remote_user: "{{ remote_username }}"
   roles:
     - brk-install
-    - brk-security
+    - { role: brk-security, tags: [brk-security] }
 
 # ── Supervision (OBLIGATOIRE, voir CLAUDE.md) ──────────────────────────────
 # Sonde `service_up` + métriques du service, et enregistrement de la cible

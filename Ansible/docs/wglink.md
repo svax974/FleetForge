@@ -22,6 +22,11 @@ ses `ansible_roles`.
           - { host: btcpay1, address: 10.77.0.1 }
           - { host: rpcbtc2, address: 10.77.0.2 }
 
+Second lien, `brk-etl` : `papangmetrics1` (10.77.1.1, ETL + API PapangMetrics) ↔ `rpcbtc2` (10.77.1.2, UDP 51821). Il porte
+l'API HTTP de BRK (3110, sans TLS ni authentification) lue par l'ETL : `pm_brk_url` (group_vars) vise 10.77.1.2, et
+`brk-security` n'ouvre 3110 qu'aux adresses de `brk_allowed_clients` (entrée `brk2`, ici 10.77.1.1), avant le refus général.
+`rpcbtc2` portant les deux liens, `deploy-wglink.yml` se joue sur les TROIS machines (`btcpay1:rpcbtc2:papangmetrics1`).
+
 Extrémité joignable = `ansible_host` de l'entrée. Adresses de tunnel en /32, une route par pair (`AllowedIPs`) :
 aucun routage au-delà des deux machines, pas d'IP forwarding.
 

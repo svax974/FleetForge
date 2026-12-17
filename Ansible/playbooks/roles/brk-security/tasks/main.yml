@@ -1,6 +1,21 @@
 ---
-# BRK serves on localhost only; deny external access to its port as defense in
-# depth. The co-located ETL reaches it via localhost (not subject to UFW).
+# BRK écoute sur toutes les interfaces mais ne doit servir que ses clients
+# déclarés (`brk_allowed_clients`, adresses de tunnel) ; tout le reste est refusé
+# par ufw, en défense en profondeur. L'ETL co-localisé passe par localhost, que
+# ufw ne filtre pas.
+
+# Les autorisations passent AVANT le refus général : ufw applique la première
+# règle qui correspond, d'où `insert: 1`.
+- name: Allow the declared BRK clients (tunnel addresses)
+  community.general.ufw:
+    rule: allow
+    port: "{{ brk_port }}"
+    proto: tcp
+    from_ip: "{{ item }}"
+    insert: 1
+    comment: "BRK API - client {{ item }}"
+  loop: "{{ brk_allowed_clients }}"
+  become: true
 
 - name: Deny external access to the BRK API port
   community.general.ufw:

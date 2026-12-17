@@ -1,2 +1,9 @@
 ---
 brk_port: 3110
+
+# Clients de l'API BRK (HTTP sans TLS ni authentification), par adresse SOURCE.
+# Vide : BRK n'est joignable qu'en local (cas de brk1, où l'ETL est co-localisé).
+# Pour un client distant, passer par un lien WireGuard (famille `wglink`,
+# docs/wglink.md) et lister ici l'adresse de TUNNEL du client, jamais une IP
+# publique : le trafic ne traverserait Internet qu'en clair.
+brk_allowed_clients: []
