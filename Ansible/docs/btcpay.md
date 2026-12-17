@@ -123,7 +123,9 @@ publiques : l'identifiant `nbxplorer_prod` circulerait alors en clair (filtré p
   `sudo btcpay-prod exec phoenixd cat /phoenix/.phoenix/seed.dat` (12 mots) — puis vérifier qu'une archive de
   sauvegarde la contient (restauration à blanc). phoenixd ouvre ses canaux chez ACINQ (LSP) : premier paiement entrant
   avec frais d'ouverture.
-- **Clés API Greenfield / webhooks** de l'application : hors de ce dépôt.
+- **Store, wallet, clé API Greenfield, webhook et réglages de l'application** : guide de l'admin de l'application
+  (module `commerce` de vx-private, `react/commerce/docs/setup/btcpay.fr.md`, affiché dans l'admin, section
+  BTCPay Server). Préprod sans Lightning : montant minimum on-chain à 0 dans l'admin du site de préprod.
 
 ## Supervision
 
