@@ -354,6 +354,7 @@ ffg_required_denies:
   - "deploy-mailrelay*"
   - "deploy-mailserver*"
   - "deploy-monero*"
+  - "deploy-nodi*"
   - "deploy-*monitoring*"
   - "update-*monitoring*"
   - "deploy-openclaw*"

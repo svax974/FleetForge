@@ -7484,6 +7484,8 @@ EARLY_INVALID_TASK = "Fail early on an invalid or contradictory Authenticated Or
 PROOF_TASKS = ("Hash the origin-pull authority that enforced names must have been activated with",
                "Fail when Cloudflare has not been proven to present the certificate on an enforced name")
 AUTHORITY_TASK = "Fail when the origin-pull authority is missing, before anything is touched"
+EXEMPT_TASK = "Fail on an evidence exemption that would silence nothing, or a host outside the proxy group"
+EXEMPT_NOTE = "Say which enforced names this proxy is not required to prove (declared standby origin)"
 EVIDENCE_TASKS = ("Read, on the proxy, what the dedicated Authenticated Origin Pulls log says about each enforced name",
                   "Fail when the proxy holds no recent proof that Cloudflare presents the certificate on an enforced name")
 READ_INCLUDE = "Read the dedicated Authenticated Origin Pulls log of the proxy"
@@ -7568,8 +7570,9 @@ class AopRolloutSafetyTests(unittest.TestCase):
         self.assertEqual(early["when"], "proxy_update_cloudflare_edge | bool")
         self.assertIn("block", resync[1], "le bloc destructif vient APRÈS le contrôle, hors de son `rescue`")
         proof = role_tasks("proof.yml")
-        self.assertEqual([t["name"] for t in proof], [AUTHORITY_TASK, INVALID_TASK, *PROOF_TASKS, READ_INCLUDE, PROBE_INCLUDE, EVIDENCE_TASKS[1]],
-                         "l'autorité, la déclaration, le témoin, PUIS le journal du proxy, la sonde, le refus")
+        self.assertEqual([t["name"] for t in proof],
+                         [AUTHORITY_TASK, INVALID_TASK, EXEMPT_TASK, *PROOF_TASKS, READ_INCLUDE, PROBE_INCLUDE, EVIDENCE_TASKS[1], EXEMPT_NOTE],
+                         "l'autorité, la déclaration, l'exemption, le témoin, PUIS le journal du proxy, la sonde, le refus, la note")
 
     def test_the_witness_written_by_the_cloudflare_side_lets_the_enforced_name_through(self):
         inventory = aop_inventory()
@@ -8317,7 +8320,8 @@ class AopActiveProbeTests(unittest.TestCase):
         self.assertIs(defaults["cfopull_allow_unobserved"], False, "l'échappatoire reste fermée")
         # La relecture est le MÊME fichier que la première lecture : mêmes critères, rien de recopié.
         self.assertEqual(tasks[-1]["ansible.builtin.include_tasks"], "evidence.yml")
-        self.assertEqual(role_tasks("proof.yml")[-3]["ansible.builtin.include_tasks"], "evidence.yml")
+        read = next(t for t in role_tasks("proof.yml") if t.get("name") == READ_INCLUDE)
+        self.assertEqual(read["ansible.builtin.include_tasks"], "evidence.yml")
 
 
 def own_names(kind):

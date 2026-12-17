@@ -5,12 +5,12 @@
 - name: Refuse a floating reference or an inconsistent flag set
   ansible.builtin.assert:
     that:
-      - nodi_ref is match('^[0-9a-f]{40}$')
+      - nodi_ref is match('^[0-9a-f]{40}(?!(?s:.))')
       - nodi_mode in ['archive', 'pruned']
-      - nodi_prune_mib | string is match('^[0-9]*$')
+      - nodi_prune_mib | string is match('^[0-9]*(?!(?s:.))')
       - (nodi_prune_mib | string | length == 0) or nodi_mode == 'pruned'
       - not (nodi_miner | bool) or (nodi_miner_address | length > 0)
-      - nodi_port | string is match('^[0-9]+$')
+      - nodi_port | string is match('^[0-9]+(?!(?s:.))')
     fail_msg: >-
       `nodi_ref` doit être un commit complet (40 hex) ; `nodi_mode` archive|pruned ;
       `nodi_prune_mib` réservé à pruned ; `nodi_miner: true` exige `nodi_miner_address`.
