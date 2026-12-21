@@ -67,9 +67,11 @@
   ansible.builtin.getent:
     database: passwd
     key: "{{ openclaw_user }}"
+  tags: [always]
 - name: Set the XDG runtime dir fact
   ansible.builtin.set_fact:
     openclaw_xdg_runtime_dir: "/run/user/{{ ansible_facts.getent_passwd[openclaw_user][1] }}"
+  tags: [always]
 
 # Auto-suffisant : Node embarqué sous le préfixe, aucune dépendance au
 # Node/npm du système (à l'image de la préférence de ce dépôt pour des
@@ -85,6 +87,69 @@
   become_user: "{{ openclaw_user }}"
   environment:
     HOME: "{{ openclaw_home }}"
+
+# Runtime Node ÉPINGLÉ. L'installeur ci-dessus n'agit qu'à la première
+# installation (`creates:`) : sans ce bloc, le Node embarqué ne bougerait jamais
+# et un correctif de sécurité Node (ex. 24.24.0, CVE-2026-143945, 12/2026)
+# resterait inappliqué. `--runtime-only` installe le runtime ET le CLI sous le
+# nouveau `tools/node-v<version>` sans toucher au service ; l'unité systemd, elle,
+# nomme l'exécutable Node en dur : elle est réécrite ensuite (`gateway install
+# --force --runtime-path`, sans lequel l'unité garde l'ANCIEN binaire avec le
+# nouveau paquet) et contrôlée sur la ligne ExecStart exacte, pas sur un chemin
+# qui apparaîtrait ailleurs dans l'unité.
+- name: Look for the pinned Node runtime
+  ansible.builtin.stat:
+    path: "{{ openclaw_node_binary }}"
+  become: true
+  become_user: "{{ openclaw_user }}"
+  register: openclaw_node_pinned
+  tags: [node]
+
+- name: Install the pinned Node runtime and the CLI under it (official installer, service untouched)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    curl -fsSL https://openclaw.ai/install-cli.sh | bash -s -- --no-onboard --runtime-only --node-version {{ openclaw_node_version | quote }}
+  args:
+    executable: /bin/bash
+  become: true
+  become_user: "{{ openclaw_user }}"
+  environment:
+    HOME: "{{ openclaw_home }}"
+  when: not openclaw_node_pinned.stat.exists
+  tags: [node]
+
+- name: Check which Node runtime the gateway unit points at
+  ansible.builtin.shell: |
+    if systemctl --user cat openclaw-gateway >/dev/null 2>&1 \
+       && ! systemctl --user cat openclaw-gateway | grep -q "^ExecStart={{ openclaw_node_binary }} "; then
+      echo stale
+    else
+      echo ok
+    fi
+  args:
+    executable: /bin/bash
+  become: true
+  become_user: "{{ openclaw_user }}"
+  environment:
+    HOME: "{{ openclaw_home }}"
+    XDG_RUNTIME_DIR: "{{ openclaw_xdg_runtime_dir }}"
+  register: openclaw_unit_node
+  changed_when: false
+  check_mode: false  # read-only probe: its result decides the next task, also in --check
+  tags: [node]
+
+- name: Point the gateway unit at the pinned Node runtime (restarts the gateway)
+  ansible.builtin.command:
+    cmd: "{{ openclaw_binary | quote }} gateway install --force --runtime-path {{ openclaw_node_binary | quote }}"
+    chdir: "{{ openclaw_home }}"
+  become: true
+  become_user: "{{ openclaw_user }}"
+  environment:
+    HOME: "{{ openclaw_home }}"
+    XDG_RUNTIME_DIR: "{{ openclaw_xdg_runtime_dir }}"
+  changed_when: true
+  when: openclaw_unit_node.stdout | trim == 'stale'
+  tags: [node]
 
 # Généré UNE FOIS sur l'hôte, comme la clé secrète de searxng : le régénérer à
 # chaque exécution invaliderait silencieusement tout accès Control UI déjà

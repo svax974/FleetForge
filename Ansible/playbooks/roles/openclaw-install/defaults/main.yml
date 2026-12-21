@@ -16,6 +16,11 @@ openclaw_home: "/home/{{ openclaw_user }}"
 # comme OPENCLAW_HOME quand rien ne l'override.
 openclaw_prefix: "{{ openclaw_home }}/.openclaw"
 openclaw_binary: "{{ openclaw_prefix }}/bin/openclaw"
+# Node embarqué ÉPINGLÉ (24.x : 24.24.0 minimum, correctifs de sécurité Node du
+# 09/12/2026). Monter la valeur et rejouer `deploy-openclaw.yml --tags node`
+# installe le nouveau runtime, réécrit l'unité de la gateway et la redémarre.
+openclaw_node_version: "24.24.0"
+openclaw_node_binary: "{{ openclaw_prefix }}/tools/node-v{{ openclaw_node_version }}/bin/node"
 
 # Port sur lequel la gateway écoute DIRECTEMENT sur l'hôte (pas de publication
 # Docker ici) : ufw filtre donc réellement ce port (openclaw-security),
