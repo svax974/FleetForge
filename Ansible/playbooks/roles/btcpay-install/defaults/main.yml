@@ -53,13 +53,13 @@ btcpay_lightning: none
 btcpay_bitcoin_node: ""
 
 # ── Dépôt amont, épinglé ─────────────────────────────────────────────────────
-# Commit de `master` lu le 16/12/2026 (images : btcpayserver 2.5.0, nbxplorer
-# 2.6.27, postgres 18.7, phoenixd 0.9.3, bitcoin 32.1). Monter de version =
+# Commit de `master` lu le 21/12/2026 (images : btcpayserver 2.5.1, nbxplorer
+# 2.6.27, postgres 18.7, phoenixd 0.9.5, bitcoin 32.1). Monter de version =
 # changer cette valeur et rejouer deploy-btcpay.yml (sur la préprod d'abord :
 # `--limit btcpay-test:btcpay1`). Jamais `master` : un rejeu ferait une mise à
 # jour non décidée, éventuellement une migration de base.
 btcpay_docker_repo: https://github.com/btcpayserver/btcpayserver-docker
-btcpay_docker_ref: 7c1e41248314e0cd12693e4821d261e13a80ddcf
+btcpay_docker_ref: cc4dc3f39b565c7b8857bfbc3969772c06637a46
 
 # ── Chemins (un arbre par instance, rien de partagé) ─────────────────────────
 btcpay_root: /opt/btcpay
