@@ -27,12 +27,18 @@
     mode: "0750"
   become: true
 
+# Propriétaire = uid/gid 70, l'utilisateur `postgres` de l'image alpine (même
+# convention que db-install-master / timescaledb-install). Le conteneur se
+# l'approprie de toute façon au démarrage : poser root:root ici le défaisait à
+# chaque rejeu, et le postgres en cours (uid 70) perdait l'accès à ses fichiers
+# (« could not open file global/pg_filenode.map: Permission denied », Umami en
+# boucle de redémarrage — incident du 21/12/2026).
 - name: Create Umami Postgres data directory
   ansible.builtin.file:
     path: "{{ umami_data_dir }}/db"
     state: directory
-    owner: root
-    group: root
+    owner: "70"
+    group: "70"
     mode: "0700"
   become: true
 
