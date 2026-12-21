@@ -28,6 +28,7 @@
     executable: /bin/bash
   register: btc_process_state
   changed_when: false
+  check_mode: false  # read-only probe; without it --check fails on the next task (empty result)
 
 - name: Fail when bitcoind runs outside its unit
   ansible.builtin.fail:

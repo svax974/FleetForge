@@ -57,6 +57,10 @@
     set -e
     mkdir -p ~/bitcoin
     rm -rf ~/bitcoin/bin ~/bitcoin/lib ~/bitcoin/include ~/bitcoin/share
+    # Depuis la série 31 l'archive livre un `bitcoin.conf` d'exemple (714 lignes,
+    # tout commenté) à sa racine : le copier écrasait la configuration du nœud
+    # (incident du 21/12/2026 sur rpcbtc2 : ni rpcport, ni rpcauth, ni txindex).
+    rm -f ~/bitcoin-{{ bitcoin_core_version | quote }}/bitcoin.conf
     cp -a ~/bitcoin-{{ bitcoin_core_version | quote }}/. ~/bitcoin/
     rm -rf ~/bitcoin-{{ bitcoin_core_version | quote }}
     rm -f ~/bitcoin/.installed-*

@@ -35,6 +35,40 @@
     #   ./play.sh papanglabs deploy-rpcbtc.yml --tags monitoring
     - rpcbtc-monitoring
 
+# Binaires seuls, sur TOUS les nœuds du groupe (rpcbtc1 ET rpcbtc2) : n'écrit ni
+# bitcoin.conf ni identifiants et ne redémarre rien — contrairement au play
+# précédent, dont `rpcbtc-rpcauth` redémarre bitcoind à chaque rejeu. Le nouveau
+# binaire ne sert qu'au redémarrage suivant, que l'opérateur choisit : arrêter BRK
+# de la machine d'abord (sa tolérance est de 5 échecs en 30 min), arrêter bitcoind
+# proprement (`bitcoin-cli stop`, l'unité n'attend que 90 s), le relancer, attendre
+# le bloc de tête, relancer BRK.
+# N'a lieu qu'à la demande :
+#   ./play.sh papanglabs deploy-rpcbtc.yml --limit rpcbtc2 --tags binaries
+- name: Bitcoin Core binaries only (no configuration, no restart)
+  hosts: rpcsbtc:!esplora2
+  remote_user: "{{ remote_username }}"
+  become: false
+  tags: [never, binaries]
+  roles:
+    - rpcbtc-install
+
+# Configuration seule (bitcoin.conf + identifiants RPC + accès BTCPay), sans
+# redémarrer bitcoind : `allow_unmanaged_bitcoind` neutralise le redémarrage du
+# handler de rpcbtc-setup ET celui, inconditionnel, de rpcbtc-rpcauth. La
+# configuration ne prend effet qu'au prochain redémarrage voulu. Sert à
+# reconstruire un bitcoin.conf perdu ou à propager une option sans coupure.
+#   ./play.sh papanglabs deploy-rpcbtc.yml --limit rpcbtc2 --tags config
+- name: Bitcoin Core configuration only (no restart)
+  hosts: rpcsbtc:!esplora2
+  remote_user: "{{ remote_username }}"
+  become: false
+  tags: [never, config]
+  vars:
+    allow_unmanaged_bitcoind: true
+  roles:
+    - rpcbtc-setup
+    - rpcbtc-rpcauth
+
 - name: Updating proxies configuration
   hosts: proxies
   remote_user: "{{ remote_username }}"
