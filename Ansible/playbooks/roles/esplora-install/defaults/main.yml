@@ -15,13 +15,15 @@ esplora_home: "/home/{{ remote_username }}"
 # jamais `master`, sans quoi rejouer ce rôle embarquerait silencieusement
 # n'importe quel commit amont du jour.
 #
-# ATTENTION : ce tag n'a PAS été vérifié contre le dépôt distant au moment
-# d'écrire ce rôle (pas d'accès réseau sortant depuis ce poste). Avant le
-# PREMIER déploiement, confirmer qu'il existe bien :
-#   git ls-remote --tags https://github.com/mempool/electrs.git
-# et ajuster cette valeur si besoin — un tag absent fait échouer le clone
-# franchement (`ansible.builtin.git` avec `version:`), jamais silencieusement.
-esplora_version: "v0.5.0"
+# Tags réels du dépôt : v3.0.0 … v3.3.0 (vérifié le 21/12/2026 par
+# `git ls-remote --tags`). L'ancienne valeur v0.5.0 n'a jamais existé chez
+# mempool/electrs. Monter la valeur = changer ce tag et rejouer deploy-esplora.yml
+# (reconstruction ; un changement de majeur peut exiger de rebâtir l'index).
+# ATTENTION : mempool/electrs se configure UNIQUEMENT par options de ligne de
+# commande (clap : pas de `--conf`, pas de config.toml, pas de P2P) ; les options
+# du service ont été relues contre src/config.rs de ce tag. Vérifier les noms à
+# chaque montée de version.
+esplora_version: "v3.3.0"
 esplora_repo: "https://github.com/mempool/electrs.git"
 esplora_src_dir: "{{ esplora_home }}/electrs-src"
 esplora_bin: /usr/local/bin/electrs
@@ -46,13 +48,12 @@ esplora_db_dir: "{{ esplora_dir }}/db"
 esplora_bitcoin_home: "{{ esplora_home }}/bitcoin"
 esplora_daemon_dir: "{{ esplora_bitcoin_home }}/data"
 
-# Connexion RPC + P2P au nœud CO-LOCALISÉ, toujours en local : electrs n'a
+# Connexion RPC au nœud CO-LOCALISÉ (`--jsonrpc-import` : pas de P2P), toujours en local : electrs n'a
 # aucune raison de passer par l'IP publique ni par le proxy.
 # Le nœud utilise un port RPC et une authentification personnalisés
 # (group_vars/rpcsbtc.yml) : `cookie` (user:pass explicite) plutôt que le
 # fichier .cookie par défaut, exactement comme brk_rpcuser/brk_rpcpassword.
 esplora_daemon_rpc_addr: "127.0.0.1:{{ proxy_port_rpc_btc | default(8332) }}"
-esplora_daemon_p2p_addr: "127.0.0.1:{{ proxy_port_btcd | default(8333) }}"
 
 # ── Ports ──────────────────────────────────────────────────────────────────
 # API REST Esplora — port réservé au registre du CLAUDE.md. Doit rester

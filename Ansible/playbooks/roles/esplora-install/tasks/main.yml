@@ -134,13 +134,18 @@
     - "{{ esplora_db_dir }}"
   become: true
 
-- name: Deploy Esplora config.toml
+# Le mot de passe RPC n'a pas sa place dans l'unité (lisible par tous) : il vit dans
+# un fichier d'environnement 0600, que systemd substitue (`${ESPLORA_COOKIE}`) dans
+# la ligne de commande — mempool/electrs n'a ni fichier de configuration ni
+# variable d'environnement, seulement `--cookie`.
+- name: Deploy the Esplora RPC credentials file
   ansible.builtin.template:
-    src: config.toml
-    dest: "{{ esplora_dir }}/config.toml"
-    owner: "{{ esplora_user }}"
-    group: "{{ esplora_user }}"
-    mode: '0640'
+    src: esplora.env
+    dest: "{{ esplora_dir }}/esplora.env"
+    owner: root
+    group: root
+    mode: '0600'
+  no_log: true
   become: true
   notify: restart esplora
 

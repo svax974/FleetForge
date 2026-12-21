@@ -13,7 +13,16 @@ Type=simple
 User={{ esplora_user }}
 Group={{ esplora_user }}
 Environment=HOME={{ esplora_home }}
-ExecStart={{ esplora_bin }} --conf {{ esplora_dir }}/config.toml
+EnvironmentFile={{ esplora_dir }}/esplora.env
+ExecStart={{ esplora_bin }} --network mainnet --timestamp \
+  --daemon-dir {{ esplora_daemon_dir }} \
+  --daemon-rpc-addr {{ esplora_daemon_rpc_addr }} \
+  --cookie ${ESPLORA_COOKIE} \
+  --jsonrpc-import \
+  --db-dir {{ esplora_db_dir }} \
+  --http-addr {{ esplora_http_bind }}:{{ esplora_http_port }} \
+  --electrum-rpc-addr {{ esplora_electrum_addr }} \
+  --monitoring-addr {{ esplora_monitoring_bind }}:{{ esplora_monitoring_port }}
 Restart=always
 RestartSec=30
 # L'import initial (P2P + construction de l'index d'adresses) est lourd en
