@@ -141,7 +141,10 @@ chown "${UID_IMG}:${GID_IMG}" "${STAGE}"
 chmod 0700 "${STAGE}"
 
 log "Instantané de ${DB}"
-setpriv --reuid="${UID_IMG}" --regid="${GID_IMG}" --clear-groups \
+# Le home qui contient l'instance est en 0750 : sans son groupe, l'uid de l'image ne le traverse pas
+# (« unable to open database file »). Ce groupe est le seul ajouté, pour ce seul processus en lecture.
+HOME_GID="$(stat -c %g "$(dirname "$(dirname "${DATA_DIR}")")")"
+setpriv --reuid="${UID_IMG}" --regid="${GID_IMG}" --groups="${HOME_GID}" \
   sqlite3 -readonly -cmd ".timeout 30000" "${DB}" "VACUUM INTO '${STAGE}/sync.db'" \
   || fail "VACUUM INTO a échoué."
 
