@@ -1,11 +1,18 @@
 ---
 # Retire l'exporter DMARC (service, binaire, utilisateur système).
 # Conserve l'état accumulé, la configuration et la cible Prometheus.
+# Cible `all` et ne traite que les hôtes portant la famille `dmarc-exporter` (ansible_roles) ; `--limit` recommandé.
 - name: Remove DMARC aggregate report exporter
-  hosts: mail:mail1
+  hosts: all
   remote_user: "{{ remote_username }}"
   become: yes
-  gather_facts: yes
+  gather_facts: false
+  pre_tasks:
+    - name: Skip hosts that do not carry the dmarc-exporter family
+      ansible.builtin.meta: end_host
+      when: "'dmarc-exporter' not in ansible_roles | default([])"
+    - name: Gather facts on the hosts that carry it
+      ansible.builtin.setup:
 
   roles:
     - dmarc-exporter-remove

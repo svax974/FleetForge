@@ -237,11 +237,19 @@
   roles:
     - searxng-security
 
-# Même raison : le relais s'appelle `mail` sur papanglabs et `mail1` sur web3c.
+# Cible les hôtes portant la famille `mailrelay` (ansible_roles) : un motif de noms (`mail:mail1`) ne
+# matchait rien sur papanglabs, où le relais est sur umami1.
 - name: Mail relay
-  hosts: mail:mail1
+  hosts: all
   remote_user: "{{ remote_username }}"
   become: true
+  gather_facts: false
+  pre_tasks:
+    - name: Skip hosts that do not carry the mailrelay family
+      ansible.builtin.meta: end_host
+      when: "'mailrelay' not in ansible_roles | default([])"
+    - name: Gather facts on the hosts that carry it
+      ansible.builtin.setup:
   roles:
     - mailrelay-security
 
