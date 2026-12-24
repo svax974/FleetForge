@@ -65,6 +65,11 @@ pgb_remote_write_user: "{{ prometheus_user | default('') }}"
 pgb_remote_write_pass: "{{ prometheus_pass | default('') }}"
 
 # Sonde svcprobe.
+# Faux quand l'hôte déploie le back SANS conteneur worker (BACK_WORKER=off dans le .env de l'application :
+# `back` tourne seul avec NODE_ROLE=all). La sonde « worker » n'a alors rien à observer et échouerait en
+# permanence. À garder aligné sur BACK_WORKER de l'environnement déployé sur l'hôte.
+pgb_worker_enabled: true
+
 pgb_probe_service: papanglabs-back
 # Le répartiteur porte un `container_name:` fixe (${PROJECT_NAME}_back_lb) et
 # échappe donc au préfixe de projet, contrairement aux deux autres conteneurs.
