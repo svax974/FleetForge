@@ -1,7 +1,10 @@
 ---
 # TimescaleDB (self-hosted, Docker) for PapangMetrics indicators.
 # Alpine-based image -> postgres runs as uid 70 (same convention as db-install-master).
-tsdb_image: "timescale/timescaledb:latest-pg17"
+# Épinglée (jamais `latest-pg17` : un tag mouvant fait dériver les deux serveurs de la paire).
+# Les images 2.3x gardent les binaires des extensions 2.17→2.32 : changer d'image est réversible
+# tant que `ALTER EXTENSION timescaledb UPDATE` n'a pas été joué dans la base.
+tsdb_image: "timescale/timescaledb:2.32.3-pg17"
 
 tsdb_dir: "{{ ansible_env.HOME }}/papangmetrics-db"
 tsdb_db: "{{ papangmetrics_db | default('papangmetrics') }}"

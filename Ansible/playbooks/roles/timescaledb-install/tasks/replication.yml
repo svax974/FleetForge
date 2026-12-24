@@ -11,12 +11,14 @@
   retries: 60
   delay: 5
   changed_when: false
+  check_mode: false  # read-only: needed by the consistency check below under --check
 
 - name: Read the recovery state
   ansible.builtin.command:
     cmd: docker exec papangmetrics-timescaledb psql -U {{ tsdb_user | quote }} -d {{ tsdb_db | quote }} -tAc "SELECT pg_is_in_recovery()"
   register: tsdb_recovery
   changed_when: false
+  check_mode: false  # read-only: the consistency check below needs it under --check
 
 # Le garde-fou contre le split-brain. Un serveur INSCRIPTIBLE que l'inventaire ne désigne pas comme
 # primaire est l'ancien primaire d'une bascule : sa base a divergé, il ne doit surtout pas
