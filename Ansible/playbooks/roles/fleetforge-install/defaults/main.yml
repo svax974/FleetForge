@@ -347,6 +347,7 @@ ffg_required_denies:
   - "deploy-backup*"
   - "deploy-btc-pipeline*"
   - "deploy-btcpay*"
+  - "deploy-dmarc-exporter*"
   - "deploy-exporter-sys*"
   - "deploy-freellm*"
   - "deploy-grass*"

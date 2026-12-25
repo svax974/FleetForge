@@ -72,6 +72,7 @@
         argv:
           - grep
           - -rlE
+          - --
           - '"node": *"{{ item }}"|"instance": *"{{ item }}"'
           - "{{ prune_prometheus_home }}/prometheus-configs"
       loop: "{{ prune_disabled }}"

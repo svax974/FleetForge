@@ -56,7 +56,7 @@
     ddns_push_image: "localhost:{{ docker_repo_port }}/cloudflare-ddns:{{ ddns_source_tag }}-{{ ddns_platform }}"
 
 - name: Build and push on the inventory registry host
-  delegate_to: "{{ ddns_registry_host }}"
+  delegate_to: "{{ ddns_registry_host if ddns_registry_host in groups['all'] else undef(hint='ddns_registry_host: not an inventory host') }}"
   become: false
   when: not ansible_check_mode
   # Plusieurs cibles peuvent utiliser le même constructeur.
@@ -163,8 +163,9 @@
 - name: Wait for the first reconciliation to succeed
   ansible.builtin.shell:
     cmd: >-
-      test -r {{ cloudflare_ddns_dir }}/state/status.json &&
-      python3 -c "import json,sys; sys.exit(0 if json.load(open('{{ cloudflare_ddns_dir }}/state/status.json')).get('ok') == 1 else 1)"
+      test -r {{ (cloudflare_ddns_dir ~ '/state/status.json') | quote }} &&
+      python3 -c "import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get('ok') == 1 else 1)"
+      {{ (cloudflare_ddns_dir ~ '/state/status.json') | quote }}
     executable: /bin/sh
   register: ddns_first_cycle
   changed_when: false

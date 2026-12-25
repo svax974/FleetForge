@@ -8,8 +8,11 @@
 
 - name: Fail early without an instance name
   ansible.builtin.assert:
-    that: btcpay_instance is defined and btcpay_instance is match('^[a-z][a-z0-9]{0,15}(?!(?s:.))')
-    fail_msg: "{{ inventory_hostname }} : `btcpay_instance` absent ou invalide."
+    that:
+      - btcpay_instance is defined and btcpay_instance is match('^[a-z][a-z0-9]{0,15}(?!(?s:.))')
+      # Lancé en root : chemin absolu sans métacaractère.
+      - btcpay_cli is match('^/[A-Za-z0-9._/-]*(?!(?s:.))')
+    fail_msg: "{{ inventory_hostname }} : `btcpay_instance` absent ou invalide, ou `btcpay_cli` qui n'est pas un chemin absolu simple."
     quiet: true
   tags: [always]
 

@@ -170,7 +170,7 @@
     # le partiel lui-même. Un échec ici passe par la restauration, comme tout contrôle posé après l'écriture.
     - name: List the Authenticated Origin Pulls names the rendered vhosts declare
       ansible.builtin.command:
-        argv: [grep, -rhE, "^# cf-aop: ", "{{ proxy_update_nginx_dir }}/sites-enabled"]
+        argv: [grep, -rhE, --, "^# cf-aop: ", "{{ proxy_update_nginx_dir }}/sites-enabled"]
       register: proxy_update_aop_rendered
       changed_when: false
       failed_when: proxy_update_aop_rendered.rc > 1

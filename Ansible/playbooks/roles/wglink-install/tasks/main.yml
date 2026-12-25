@@ -35,8 +35,8 @@
   ansible.builtin.shell: |
     set -eu
     umask 077
-    wg genkey > {{ wglink_conf_dir }}/{{ item.iface }}.key.tmp
-    mv {{ wglink_conf_dir }}/{{ item.iface }}.key.tmp {{ wglink_conf_dir }}/{{ item.iface }}.key
+    wg genkey > {{ (wglink_conf_dir ~ '/' ~ item.iface ~ '.key.tmp') | quote }}
+    mv -- {{ (wglink_conf_dir ~ '/' ~ item.iface ~ '.key.tmp') | quote }} {{ (wglink_conf_dir ~ '/' ~ item.iface ~ '.key') | quote }}
   args:
     creates: "{{ wglink_conf_dir }}/{{ item.iface }}.key"
   loop: "{{ wglink_mine }}"
@@ -45,7 +45,7 @@
   become: true
 
 - name: Read the public key of each link
-  ansible.builtin.shell: "wg pubkey < {{ wglink_conf_dir }}/{{ item.iface }}.key"
+  ansible.builtin.shell: "wg pubkey < {{ (wglink_conf_dir ~ '/' ~ item.iface ~ '.key') | quote }}"
   register: wglink_pub
   changed_when: false
   check_mode: false
@@ -116,7 +116,8 @@
 # (UDP filtré chez l'hébergeur, mauvaise clé de l'autre côté). Les deux extrémités
 # sont configurées avant cette tâche (stratégie linéaire).
 - name: Reach the peer through each tunnel
-  ansible.builtin.command: "ping -c 2 -W 2 -I {{ item.iface }} {{ item.peer_address }}"
+  ansible.builtin.command:
+    argv: [ping, -c, "2", -W, "2", -I, "{{ item.iface }}", --, "{{ item.peer_address }}"]
   register: wglink_ping
   retries: 10
   delay: 3

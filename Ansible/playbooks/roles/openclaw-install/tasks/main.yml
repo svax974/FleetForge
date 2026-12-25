@@ -121,7 +121,7 @@
 - name: Check which Node runtime the gateway unit points at
   ansible.builtin.shell: |
     if systemctl --user cat openclaw-gateway >/dev/null 2>&1 \
-       && ! systemctl --user cat openclaw-gateway | grep -q "^ExecStart={{ openclaw_node_binary }} "; then
+       && ! systemctl --user cat openclaw-gateway | grep -q -- {{ ('^ExecStart=' ~ (openclaw_node_binary | regex_escape('posix_basic')) ~ ' ') | quote }}; then
       echo stale
     else
       echo ok
