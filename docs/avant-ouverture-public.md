@@ -401,3 +401,9 @@ Détail : `docs/deploiement-webapp.md`.
 ## Boîtier NOD-I Revival (24/11/2026)
 
 - Le cockpit du fork n'a AUCUNE authentification et commande le nœud Bitcoin et le mineur : il reste en vhost `private` + DOCKER-USER (`host_vars/nodi.yml`). Ne jamais le passer en `public` sans authentification ajoutée dans le fork. Suivi : `docs/suivi-nodi.md`.
+
+
+## Veille d'intrusion (25/12/2026)
+
+- Données personnelles envoyées au fournisseur du modèle par `ro-gate security` : adresses IP sources, noms de comptes existants visés ou connectés. À dire dans les textes légaux avant ouverture ; l'état local (`/var/lib/fleet-intrusion`, root) garde 2 jours d'agrégats.
+- Premier déploiement à observer (aucun hôte réel pour les tests) : `count(intrusion_watch_since_timestamp_seconds)` = nombre de machines, aucune source à 0, aucun constat au premier relevé ; puis après le premier `setup-server.yml` rejoué, aucune alerte due à nos propres clés. Source connue manquante (conteneur, client VPN routé) : elle sortirait en `IntrusionSshUnknownSource`.

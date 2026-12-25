@@ -350,6 +350,7 @@ ffg_required_denies:
   - "deploy-exporter-sys*"
   - "deploy-freellm*"
   - "deploy-grass*"
+  - "deploy-intrusion-watch*"
   - "deploy-llamacpp*"
   - "deploy-mailrelay*"
   - "deploy-mailserver*"

@@ -10,6 +10,11 @@
   debug:
     var: docker_groups
 
+- name: Record foreign changes before this role makes its own
+  ansible.builtin.include_role:
+    name: intrusion-watch-install
+    tasks_from: before
+
 # Add a service user
 - name: Add the user '"{{ remote_username }}"' and add it to 'sudo' and 'adm'
   user:
@@ -18,6 +23,7 @@
     groups: sudo, adm
     shell: /bin/bash
     expires: -1
+  register: scu_account
 - name: Ensure home directory ownership for '"{{ remote_username }}"'
   ansible.builtin.file:
     path: "/home/{{ remote_username }}"
@@ -31,6 +37,7 @@
     name: "{{ remote_username }}"
     groups: docker
     append: yes
+  register: scu_docker
   when: "'ansible_facts' in docker_groups and 'docker' in docker_groups.ansible_facts.getent_group"
 
 # Authorize the user to run services
@@ -53,6 +60,16 @@
     group: root
     mode: "0440"
     validate: "/usr/sbin/visudo -cf %s"
+  register: scu_sudoers
+
+# AVANT le redémarrage : la minuterie de la veille d'intrusion repart au boot.
+- name: Let the intrusion watch adopt the service account
+  ansible.builtin.include_role:
+    name: intrusion-watch-install
+    tasks_from: accept
+  vars:
+    intrusion_accept_kinds: [new_account, new_privilege, authorized_keys_changed]
+  when: scu_account is changed or (scu_docker | default({})) is changed or scu_sudoers is changed
 
 # Reboot the host so the "{{ remote_username }}" user/group association is taken into account
 - name: Unconditionally reboot the machine with all defaults

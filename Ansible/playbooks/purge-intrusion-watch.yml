@@ -1,0 +1,11 @@
+---
+# Purge de la veille d'intrusion (état et configuration compris).
+#
+#   ./play.sh web3c purge-intrusion-watch.yml --limit <hôte>
+
+- name: Purge de la veille d'intrusion (état et configuration compris)
+  hosts: all
+  remote_user: "{{ remote_username }}"
+  become: true
+  roles:
+    - intrusion-watch-purge

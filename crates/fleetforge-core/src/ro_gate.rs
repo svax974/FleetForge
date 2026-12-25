@@ -40,6 +40,7 @@ pub const VERBS: &[&str] = &[
     "disk",
     "ports",
     "http",
+    "security",
 ];
 
 /// Plafond de la sortie conservée. La passerelle plafonne déjà (80 lignes,
@@ -331,6 +332,7 @@ mod tests {
             ("containers", v(&[])),
             ("system", v(&[])),
             ("disk", v(&[])),
+            ("security", v(&[])),
             ("http", v(&["9750"])),
             ("http", v(&["9750", "/metrics?x=1"])),
         ] {
@@ -352,6 +354,8 @@ mod tests {
             ("containers", v(&["--no-trunc"])),
             ("disk", v(&["/"])),
             ("disk", v(&["--prune"])),
+            ("security", v(&["--accept"])),
+            ("security", v(&["ssh"])),
             ("http", v(&["0"])),
             ("http", v(&["70000"])),
             ("http", v(&["80", "relative"])),

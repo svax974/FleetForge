@@ -1,0 +1,38 @@
+# {{ ansible_managed }} — intrusion-watch-install
+[Unit]
+Description=Veille d'intrusion (relevé en lecture seule)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/intrusion-watch --config {{ intrusion_watch_config_dir }}/config.json
+TimeoutStartSec=240
+Nice=10
+IOSchedulingClass=idle
+MemoryMax=256M
+
+# Système en lecture seule, hors état et métriques. PAS de PrivateNetwork : le relevé lit les ports en
+# écoute dans /proc/net, un espace réseau privé les montrerait vides.
+ProtectSystem=strict
+ReadWritePaths={{ intrusion_watch_state_dir }} {{ intrusion_watch_textfile_dir }}
+ProtectHome=read-only
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+NoNewPrivileges=true
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+# Lire journaux, clés et descripteurs de tous les comptes ; écrire dans le répertoire textfile (autre
+# propriétaire). Rien d'autre.
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_SYS_PTRACE
+UMask=0077

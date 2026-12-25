@@ -1,0 +1,120 @@
+---
+# Un relevé par MACHINE (adresse + port SSH), pas par entrée d'inventaire : plusieurs entrées partagent un
+# serveur et y joueraient le rôle en parallèle. La première entrée visée de la machine s'en charge
+# (avec `--limit` sur une seule entrée, c'est elle).
+- name: Pick the inventory entry that handles this machine
+  ansible.builtin.set_fact:
+    intrusion_machine_leader: >-
+      {%- set ns = namespace(leader='') -%}
+      {%- for h in ansible_play_hosts_all -%}
+      {%- if not ns.leader
+            and hostvars[h].ansible_host | default(h) == ansible_host | default(inventory_hostname)
+            and (hostvars[h].ansible_port | default(22)) | string == (ansible_port | default(22)) | string -%}
+      {%- set ns.leader = h -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{ ns.leader or inventory_hostname }}
+
+- name: Install the intrusion watch on this machine
+  when: intrusion_machine_leader == inventory_hostname
+  become: true
+  block:
+    - name: Create the configuration and state directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+      loop:
+        - "{{ intrusion_watch_config_dir }}"
+        - "{{ intrusion_watch_state_dir }}"
+
+    # Sans propriétaire imposé : exporter-sys-install le donne à `remote_username`.
+    - name: Ensure the textfile collector directory exists
+      ansible.builtin.file:
+        path: "{{ intrusion_watch_textfile_dir }}"
+        state: directory
+
+    - name: Deploy the intrusion watch script
+      ansible.builtin.copy:
+        src: intrusion-watch.py
+        dest: /usr/local/sbin/intrusion-watch
+        owner: root
+        group: root
+        mode: "0755"
+
+    # `validate` : une source connue qui n'est ni adresse ni CIDR arrête le déploiement, au lieu d'être
+    # ignorée et de faire sonner un constat à chaque connexion.
+    - name: Deploy the known sources and settings
+      ansible.builtin.template:
+        src: config.json.j2
+        dest: "{{ intrusion_watch_config_dir }}/config.json"
+        owner: root
+        group: root
+        mode: "0600"
+        validate: "/usr/local/sbin/intrusion-watch --check-config --config %s"
+
+    - name: Deploy the service and timer units
+      ansible.builtin.template:
+        src: "intrusion-watch.{{ item }}.j2"
+        dest: "/etc/systemd/system/intrusion-watch.{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop: [service, timer]
+
+    - name: Look for a baseline learned earlier
+      ansible.builtin.stat:
+        path: "{{ intrusion_watch_state_dir }}/state.json"
+      register: intrusion_state
+
+    - name: Enable the watch timer
+      ansible.builtin.systemd:
+        name: intrusion-watch.timer
+        state: started
+        enabled: true
+        daemon_reload: true
+      # Premier passage en `--check` : l'unité n'est pas encore sur le disque.
+      ignore_errors: "{{ ansible_check_mode }}"
+
+    # `| bool` : `-e intrusion_accept=true` arrive en CHAÎNE (CLAUDE.md, pièges Ansible).
+    - name: Clear and accept the recorded findings, nothing else
+      ansible.builtin.command:
+        argv:
+          - /usr/local/sbin/intrusion-watch
+          - --config
+          - "{{ intrusion_watch_config_dir }}/config.json"
+          - --clear
+      when: intrusion_accept | bool
+      changed_when: true
+      register: intrusion_cleared
+
+    - name: Show what was accepted
+      ansible.builtin.debug:
+        var: intrusion_cleared.stdout_lines
+      when: intrusion_cleared.stdout_lines is defined
+
+    # Premier relevé tout de suite (il apprend la référence) ; un échec du script se voit au déploiement.
+    - name: Run a first collection
+      ansible.builtin.systemd:
+        name: intrusion-watch.service
+        state: started
+      ignore_errors: "{{ ansible_check_mode }}"
+
+    # Une machine déjà compromise apprend l'intrus comme « normal » : un humain relit la première référence.
+    - name: Read the baseline just learned
+      ansible.builtin.command:
+        argv:
+          - /usr/local/sbin/intrusion-watch
+          - --config
+          - "{{ intrusion_watch_config_dir }}/config.json"
+          - --show-baseline
+      when: not intrusion_state.stat.exists
+      changed_when: false
+      register: intrusion_baseline
+
+    - name: Show the baseline, to be reviewed by a human
+      ansible.builtin.debug:
+        msg: "{{ ['À RELIRE : comptes, privilèges et clés tenus pour normaux sur cette machine'] + intrusion_baseline.stdout_lines }}"
+      when: intrusion_baseline.stdout_lines is defined

@@ -775,7 +775,7 @@ Détails :
   références et des commits validés par une grammaire fermée.
 - `ssh_diagnose` : verbes de `ro-gate` seulement — `logs journal|unit
   NOM|docker NOM [DURÉE] [all]`, `status UNITÉ`, `containers`, `stats`,
-  `firewall`, `system`, `disk`, `ports`, `http PORT [CHEMIN]` ; `verb` peut porter la
+  `firewall`, `system`, `disk`, `ports`, `security`, `http PORT [CHEMIN]` ; `verb` peut porter la
   demande entière (`"logs docker searxng 1h"`). `disk` (lecture seule, ~40 s au
   plus) dit ce qui remplit les disques et ce qui est récupérable, une ligne
   `<sujet> clé=valeur…` par mesure, tailles en octets : `fs` (df), `docker.*`
@@ -788,6 +788,11 @@ Détails :
   `ff_ro_diagnostics: true` au déploiement puis
   `./play.sh <parc> deploy-readonly-user.yml --limit <entrées canoniques>` :
   sans clé, `503 not_configured`.
+  `security` (sans argument) rend le rapport de la veille d'intrusion
+  (`deploy-intrusion-watch.yml`) : `source`, `attempts`, `finding`,
+  `finding.detail`, `source.top`, `account.targeted` (nom montré seulement s'il
+  existe sur la machine ou s'il est banal, les autres comptés) ;
+  `security present=no` sans veille.
 - `alertmanager_alerts` : URL lue dans `group_vars/<parc>.yml` —
   `alertmanager_url` en clair s'il existe, sinon `alertmanager_host` (entrée
   d'inventaire) et `alertmanager_port` (9093), sinon l'entrée qui porte la

@@ -17,9 +17,12 @@ caviardée (REDACTIONS) — défense en profondeur, pas une garantie : un secret
 sans forme reconnaissable passe. Les journaux sont en plus sélectionnés,
 dédupliqués et plafonnés : le modèle lit des motifs, jamais un flux brut.
 """
+import datetime
 import http.client as httpclient  # `http` est le nom d'un verbe
+import ipaddress
 import json
 import os
+import pwd
 import re
 import shlex
 import socket
@@ -40,6 +43,7 @@ USAGE = """Verbes disponibles (lecture seule, sorties caviardées) :
   system                                charge, mémoire, disques
   disk                                  ce qui remplit les disques, ce qui est récupérable
   ports                                 ports TCP en écoute
+  security                              veille d'intrusion : tentatives, constats, sources lues
   http PORT [CHEMIN]                    GET http://127.0.0.1:PORT/CHEMIN (16 Kio max)
 DURÉE : 30m, 2h, 1d (défaut 2h). Les journaux ne gardent que les lignes
 d'erreur/avertissement, regroupées par motif ; all retire cette sélection."""
@@ -47,6 +51,7 @@ d'erreur/avertissement, regroupées par motif ; all retire cette sélection."""
 MAX_PATTERNS = 40
 MAX_LINES = 80
 MAX_LINE_LEN = 300
+MAX_RAW_LEN = 4096  # avant les masques : une ligne démesurée ne doit pas les ralentir
 MAX_HTTP_BYTES = 16384
 MAX_PEM_LINES = 100
 
@@ -74,6 +79,14 @@ SECRET_KEY = (r"(?:pass(?:word|wd|phrase)?|pwd|secret|token|api[_-]?key|apikey"
               r"|auth(?:orization)?|credentials?|private[_-]?key|access[_-]?key"
               r"|session[_-]?id|cookie|dsn)")
 REDACTIONS = [
+    # Identifiant SSH tapé par un inconnu : souvent un mot de passe, parfois un texte destiné au modèle qui lit. En premier : un
+    # autre masque couperait la forme reconnue.
+    (re.compile(r"(Change of username or service not allowed:).*"), r"\1 [REDACTED-USER]"),
+    (re.compile(r"\b(invalid user|Illegal user) .*(?= from [0-9A-Fa-f.:]+(?:%\S+)?(?: port \d+|\s*$)| [0-9A-Fa-f.:]+ port \d+)", re.I),
+     r"\1 [REDACTED-USER]"),
+    (re.compile(r"\b(invalid user|Illegal user) (?!\[REDACTED-USER\]).*", re.I), r"\1 [REDACTED-USER]"),
+    (re.compile(r"(Received disconnect from \S+ port \d+:\d+:).*"), r"\1 [REDACTED-TEXT]"),
+    (re.compile(r"(invalid protocol identifier).*", re.I), r"\1 [REDACTED-TEXT]"),
     (re.compile(r"\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{8,}", re.I), r"\1 [REDACTED]"),
     (re.compile(r"(://)[^/\s:@]+:[^/\s@]+@"), r"\1[REDACTED]@"),
     (re.compile(r"(" + SECRET_KEY + r"[\w-]*[\"']?\s*[:=]\s*[\"']?)[^\s\"',;&]+", re.I),
@@ -100,7 +113,7 @@ def clean(lines):
     """Caviarde et tronque chaque ligne ; écarte les blocs de clé privée."""
     pem = 0
     for line in lines:
-        line = line.rstrip("\n")
+        line = line.rstrip("\n")[:MAX_RAW_LEN]
         if PEM_BEGIN.search(line):
             pem = MAX_PEM_LINES
         if pem:
@@ -550,9 +563,107 @@ def disk(args: list) -> None:
     for line in list(clean(out))[:DISK_MAX_LINES]:
         print(line)
 
+# === security : la veille d'intrusion (intrusion-watch) ======================
+#
+# Lit le rapport local du relevé. Un nom de compte VISÉ n'est rendu que s'il existe sur la machine ou
+# s'il est banal (on tape des mots de passe dans le champ identifiant) ; les autres sont comptés.
+
+SECURITY_REPORT = "/var/lib/fleet-intrusion/report.json"
+SECURITY_MAX_BYTES = 512 * 1024
+SECURITY_MAX_LINES = 75
+SECURITY_COMMON_USERS = frozenset((
+    "root admin administrator ubuntu debian user test guest oracle postgres mysql git deploy pi ftp www www-data "
+    "nginx apache ansible support backup nagios zabbix hadoop jenkins dev ec2-user centos docker srvc").split())
+SECURITY_FIELDS = ("user", "method", "account", "group", "path", "sha", "fp", "port", "process", "why")
+
+
+def word(value):
+    return re.sub(r"[^A-Za-z0-9_.@$:/+,=-]", "?", str(value))[:200] or "-"
+
+
+def integer(value):
+    return value if isinstance(value, int) and value >= 0 else 0
+
+
+def when(value):
+    try:
+        return datetime.datetime.fromtimestamp(integer(value), datetime.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+    except (OverflowError, OSError, ValueError):
+        return "-"
+
+
+def address(value):
+    try:
+        return str(ipaddress.ip_address(str(value)))
+    except ValueError:
+        return None
+
+
+def shown_user(name):
+    if name in SECURITY_COMMON_USERS:
+        return True
+    try:
+        pwd.getpwnam(name)
+        return True
+    except (KeyError, ValueError):
+        return False
+
+
+def security_lines(report, now):
+    """Une ligne `<sujet> clé=valeur…` par mesure, constats d'abord (les plus utiles si c'est tronqué)."""
+    sources = report.get("sources") or {}
+    totals, attempts = report.get("findings_total") or {}, report.get("attempts") or {}
+    out = [f"security present=yes age={max(0, int(now) - integer(report.get('generated')))}s"
+           f" since={when(report.get('since'))}"]
+    out += [f"source name={word(name)} ok={'yes' if ok else 'no'}" for name, ok in sorted(sources.items())]
+    out += [f"attempts category={word(name)} total={integer(n)}" for name, n in sorted(attempts.items())]
+    out += [f"finding kind={word(kind)} count={integer(n)}" for kind, n in totals.items() if integer(n)]
+    for entry in (report.get("findings") or [])[:30]:
+        line = (f"finding.detail kind={word(entry.get('kind'))} first={when(entry.get('first'))}"
+                f" last={when(entry.get('last'))} events={integer(entry.get('count'))}")
+        if address(entry.get("ip")):
+            line += f" ip={address(entry['ip'])}"
+        line += "".join(f" {key}={word(entry[key])}" for key in SECURITY_FIELDS if key in entry)
+        out.append(line)
+    for entry in (report.get("accepted") or [])[-10:]:
+        out.append(f"accepted kind={word(entry.get('kind'))} when={when(entry.get('when'))} how={word(entry.get('how'))}"
+                   + "".join(f" {key}={word(entry[key])}" for key in SECURITY_FIELDS if key in entry))
+    for entry in (report.get("top_ips") or [])[:10]:
+        if address(entry.get("ip")):
+            out.append(f"source.top ip={address(entry['ip'])} " + " ".join(
+                f"{key}={integer(entry.get(key))}" for key in ("ssh", "firewall", "web", "ban")))
+    other = integer(report.get("other_users"))
+    for entry in (report.get("top_users") or [])[:10]:
+        name = str(entry.get("name"))
+        if shown_user(name):
+            out.append(f"account.targeted name={word(name)} count={integer(entry.get('count'))}")
+        else:
+            other += integer(entry.get("count"))
+    out.append(f"account.targeted.other count={other}")
+    return out
+
+
+def security(args: list) -> None:
+    no_args(args)
+    try:
+        with open(SECURITY_REPORT, "rb") as handle:
+            data = handle.read(SECURITY_MAX_BYTES + 1)
+        if len(data) > SECURITY_MAX_BYTES:
+            raise ValueError("rapport trop volumineux")
+        lines = security_lines(json.loads(data), time.time())
+    except FileNotFoundError:
+        print("security present=no # veille d'intrusion non installée ou sans relevé")
+        return
+    except (OSError, ValueError, AttributeError, TypeError) as e:
+        print(f"security present=yes error=report # {word(e)}")
+        return
+    for line in list(clean(lines))[:SECURITY_MAX_LINES]:
+        print(line)
+
 
 VERBS = {"logs": logs, "status": status, "containers": containers, "stats": stats,
-         "firewall": firewall, "system": system, "disk": disk, "ports": ports, "http": http}
+         "firewall": firewall, "system": system, "disk": disk, "ports": ports, "http": http,
+         "security": security}
 
 
 def main() -> None:

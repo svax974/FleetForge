@@ -28,7 +28,13 @@
   vars:
     ak_files: "{{ query('ansible.builtin.fileglob', playbook_dir ~ '/../keys/' ~ (parc_name | default('_')) ~ '/*.pub') }}"
 
+- name: Record foreign changes before this role makes its own
+  ansible.builtin.include_role:
+    name: intrusion-watch-install
+    tasks_from: before
+
 - name: Authorize the keys of the parc for {{ ak_user }}
+  register: ak_authorized
   ansible.posix.authorized_key:
     user: "{{ ak_user }}"
     state: present
@@ -39,3 +45,12 @@
     ak_control_files: >-
       {{ (query('ansible.builtin.fileglob', playbook_dir ~ '/../keys/' ~ parc_name ~ '/control/*.pub') | sort)
          if ak_user == remote_username else [] }}
+
+# Une clé posée par le parc n'est pas un constat d'intrusion (veille installée sur la machine seulement).
+- name: Let the intrusion watch adopt the keys of the parc
+  ansible.builtin.include_role:
+    name: intrusion-watch-install
+    tasks_from: accept
+  vars:
+    intrusion_accept_kinds: [authorized_keys_changed]
+  when: ak_authorized is changed

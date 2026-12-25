@@ -27,6 +27,37 @@ For each server type (proxy, rpc, db, back, front, ...), there can be a few role
 
 `agenthub-flutter-build-linux` / `agenthub-flutter-build-macos` (playbook `deploy-agenthub-flutter-build.yml`, tags `linux` / `macos`) complete `agenthub-install` with what a runner needs to BUILD Flutter apps : JDK 17 + Android SDK (+ licences, `flutter precache`) on a Debian/Ubuntu AgentHub server (targets android, web, linux), and Homebrew + JDK + Android SDK + CocoaPods + Flutter with an Xcode check on a Mac (targets android, web, macos, ios ; Xcode and signing certificates stay manual). Flutter cannot cross-compile desktop targets, so Windows and macOS/iOS-from-Linux are not covered. The macOS play targets the `agenthub_flutter_macos` inventory group (to be declared, see the playbook header).
 
+## Veille d'intrusion (`intrusion-watch`)
+
+Relevé en LECTURE SEULE toutes les 5 min sur chaque machine (une installation par machine, pas par entrée) ; il ne
+bloque rien. Posé par `setup-server.yml` et par :
+
+    ./play.sh <parc> deploy-intrusion-watch.yml                 # relevé + règles d'alerte (tag alerts)
+    ./play.sh <parc> remove-intrusion-watch.yml --limit <hôte>  # état conservé
+    ./play.sh <parc> purge-intrusion-watch.yml --limit <hôte>
+
+- **Lit** : journal sshd et noyau (`[UFW BLOCK]`), `/var/log/fail2ban.log`, journaux nginx natifs (sondes d'une
+  liste fermée, statut >= 400), comptes, groupes, sudoers, `authorized_keys`, ports TCP en écoute hors boucle locale.
+- **Publie** (textfile de node_exporter) : `intrusion_attempts_total{category}`, `intrusion_findings{kind}`,
+  `intrusion_watch_source_ok{source}`, `intrusion_watch_{since,last_success}_timestamp_seconds`. Ni adresse, ni compte,
+  ni chemin dans les étiquettes : le détail est dans `/var/lib/fleet-intrusion` (root), lu par `ro-gate security`.
+- **Référence** : apprise en silence au premier relevé. Le premier déploiement l'affiche : la RELIRE, une machine déjà
+  compromise y serait « normale ». Un constat reste publié jusqu'à son acceptation par un humain :
+  `--limit <hôte> -e intrusion_accept=true` (efface et adopte les constats en cours, rien d'autre). Seul un port
+  refermé depuis `intrusion_port_finding_hold_hours` (72) s'efface seul.
+  `security-ssh`, `security-create-user` et `readonly-user-install` adoptent eux-mêmes leurs changements
+  (`tasks_from: before`, puis `accept`) ; ce qui est adopté est affiché et rendu par `ro-gate security`.
+- **Sources connues** : `whitelist`, `sshd_extra_allow`, `access_local_cidrs`, tous les `ansible_host` du parc,
+  boucle locale, `intrusion_known_sources_extra` (adresses ou CIDR ; un nom d'hôte fait échouer le déploiement).
+  Une connexion depuis un conteneur ou un client VPN routé se déclare dans cette dernière.
+- **Constats attendus** : les autres rôles qui posent une clé ou un compte (`backup-setup`, `*-backup-install`,
+  `timescale-ha-agent`, migrations, `agenthub-install` tag flutter) et les comptes Linux que crée AgentHub pour ses
+  utilisateurs sortent en constat la première fois : vérifier, puis `intrusion_accept=true`.
+- **Alertes** : groupe `intrusion` de `prom_alert_groups` (web3c seulement ; ailleurs le relevé tourne sans alerter). `category: intrusion` les sort de l'inhibition
+  « critique masque avertissement » (`alertmanager-install` : rejouer `deploy-alertmanager.yml` après modification).
+- **Limites** : un root peut effacer ses traces ; ufw plafonne sa journalisation (minimum) ; les nginx en
+  conteneur ne sont pas lus. Tests : `python3 scripts/test_intrusion_watch.py`.
+
 # Docker Repo
 docker login {registry_url} -u {username}
 

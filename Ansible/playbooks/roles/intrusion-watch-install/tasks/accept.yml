@@ -1,0 +1,36 @@
+---
+# Appelé par les rôles qui changent LÉGITIMEMENT comptes ou clés (security-ssh, security-create-user,
+# readonly-user-install) : adopte leurs changements pour les kinds de `intrusion_accept_kinds`, sans
+# effacer un constat déjà enregistré. Sans la veille sur la machine : ne fait rien.
+# Le rôle appelle `before` AVANT ses changements : ce qui traînait est déjà un constat, donc pas adopté ici.
+- name: Look for the intrusion watch
+  ansible.builtin.stat:
+    path: /usr/local/sbin/intrusion-watch
+  register: intrusion_watch_installed
+  become: true
+
+- name: Adopt the accounts and keys changed by this role
+  ansible.builtin.command:
+    argv:
+      - /usr/local/sbin/intrusion-watch
+      - --config
+      - "{{ intrusion_watch_config_dir }}/config.json"
+      - --accept
+      - "{{ item }}"
+  loop: "{{ intrusion_accept_kinds }}"
+  when: intrusion_watch_installed.stat.exists and (intrusion_before | default({})).rc | default(1) == 0
+  become: true
+  changed_when: false
+  register: intrusion_accepted
+  # Un échec ne fait pas échouer le déploiement : au pire le changement sort en constat.
+  failed_when: false
+
+- name: Show what was adopted
+  ansible.builtin.debug:
+    msg: "{{ intrusion_accepted.results | default([]) | map(attribute='stdout_lines', default=[]) | flatten }}"
+  when: intrusion_accepted.results | default([]) | map(attribute='stdout_lines', default=[]) | flatten | length > 0
+
+- name: Warn when the changes could not be adopted
+  ansible.builtin.debug:
+    msg: "ATTENTION : intrusion-watch --accept a échoué, les changements de ce rôle sortiront en constat."
+  when: intrusion_accepted.results | default([]) | selectattr('rc', 'defined') | rejectattr('rc', 'eq', 0) | list | length > 0

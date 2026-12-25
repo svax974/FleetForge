@@ -262,7 +262,8 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
              (what fills the disks and what is reclaimable, in bytes: filesystems, Docker images, build \
              cache, stopped containers, unused volumes, journal, apt cache, old kernels, /var/log, \
              disabled snaps, biggest directories of the fullest filesystem; reads only, ~40 s at most), \
-             ports, http PORT [PATH]. Without args, verb may carry the whole request (\"logs docker searxng \
+             ports, security (intrusion watch: read sources, repelled attempts, current findings with details, top \
+             source addresses and targeted accounts), http PORT [PATH]. Without args, verb may carry the whole request (\"logs docker searxng \
              1h\"). Without parc the host is searched in every parc of the account, refused when \
              ambiguous.",
             schema(json!({

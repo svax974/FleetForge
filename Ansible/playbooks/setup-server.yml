@@ -121,6 +121,9 @@
     # de scrape (`exporter_register_target: false`). Le bootstrap ne dépend ni
     # de la supervision ni d'aucun autre hôte — voir post_tasks.
     - { role: exporter-sys-install, become: true, exporter_register_target: false }
+    # Veille d'intrusion (lecture seule), APRÈS les comptes et les clés du socle : sa référence
+    # s'apprend au premier relevé. Elle publie par le collecteur textfile posé ci-dessus.
+    - { role: intrusion-watch-install, become: true }
     # At the end of root stuff, disable root ssh and ssh from everywhere
     #- security-restrict
 
@@ -139,7 +142,8 @@
         stamp_detail: >-
           security-ssh, set-hostname, install-scripts, install-tools,
           install-python, install-docker, security-create-user,
-          readonly-user-install, journald-setup, exporter-sys-install
+          readonly-user-install, journald-setup, exporter-sys-install,
+          intrusion-watch-install
 
     # Retour à la CLÉ pour la suite du run. Root joint par `initial_ssh_pass`
     # (`host-preflight/tasks/connect.yml`, appelé par `security-ssh`) : la

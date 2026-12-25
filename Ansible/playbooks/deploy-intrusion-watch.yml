@@ -1,0 +1,31 @@
+---
+# Veille d'intrusion : un relevé en lecture seule toutes les 5 min sur chaque machine (ssh, pare-feu,
+# bannissements, sondes web, comptes, clés, ports), publié par le collecteur textfile de node_exporter
+# (`intrusion_*`) et lu par `ro-gate security`. Aucun blocage. Une installation par MACHINE.
+#
+#   ./play.sh web3c deploy-intrusion-watch.yml
+#   ./play.sh web3c deploy-intrusion-watch.yml --limit hub
+#   ./play.sh web3c deploy-intrusion-watch.yml --limit hub -e intrusion_accept=true   # constats vérifiés : adoptés
+#   ./play.sh web3c deploy-intrusion-watch.yml --tags alerts                          # règles d'alerte seules
+#
+# Aussi joué par setup-server.yml. Les règles (groupe `intrusion`) ne sont chargées que sur les parcs qui
+# le déclarent dans `prom_alert_groups`.
+- name: Veille d'intrusion
+  hosts: all
+  remote_user: "{{ remote_username }}"
+  become: true
+  roles:
+    - intrusion-watch-install
+
+# Motif d'hôte en dur : un `hosts:` est résolu avant les group_vars (CLAUDE.md).
+- name: Règles d'alerte de la veille d'intrusion
+  hosts: prometheus1:monitor
+  remote_user: "{{ remote_username }}"
+  become: true
+  tags: [alerts, monitoring]
+  pre_tasks:
+    - name: Nothing to load on a parc without the intrusion group
+      ansible.builtin.meta: end_play
+      when: "'intrusion' not in (prom_alert_groups | default([]))"
+  roles:
+    - prometheus-alerts-update

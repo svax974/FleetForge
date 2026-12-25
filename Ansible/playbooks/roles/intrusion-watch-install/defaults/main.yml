@@ -1,0 +1,22 @@
+---
+# Veille d'intrusion (rôle intrusion-watch-install) : relevé en LECTURE SEULE toutes les 5 minutes.
+# Métriques lues par le hub AgentHub : noms et étiquettes figés (plan 2026-12-25-intrusion-watch).
+
+intrusion_watch_config_dir: /etc/fleet-intrusion
+intrusion_watch_state_dir: /var/lib/fleet-intrusion
+# Répertoire du collecteur textfile (exporter-sys-install).
+intrusion_watch_textfile_dir: "{{ node_exporter_textfile_dir | default('/var/lib/node_exporter/textfile_collector') }}"
+intrusion_watch_interval: "5min"
+
+# Un constat reste publié jusqu'à ce qu'un HUMAIN l'accepte. Seule exception : un port inattendu REFERMÉ depuis
+# ce nombre d'heures (ports éphémères).
+intrusion_port_finding_hold_hours: 72
+
+# Sources connues EN PLUS de `whitelist`, `sshd_extra_allow`, des `access_local_cidrs`, des adresses de
+# toutes les machines du parc (les VPN en sont) et de la boucle locale. Adresses IPv4/IPv6 ou CIDR
+# seulement : un nom d'hôte fait échouer le déploiement (le script ne résout rien).
+intrusion_known_sources_extra: []
+
+# `-e intrusion_accept=true` : efface et adopte les constats EN COURS, rien d'autre (après vérification avec
+# `ro-gate security` ; toujours avec `--limit`).
+intrusion_accept: false

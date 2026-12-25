@@ -1,0 +1,27 @@
+---
+# Retire la veille d'intrusion : minuterie, unité, script et fichier de métriques (une métrique laissée là
+# serait servie indéfiniment et ferait sonner « relevé périmé »). L'état et la configuration restent.
+- name: Stop and disable the intrusion watch
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  loop: [intrusion-watch.timer, intrusion-watch.service]
+  become: true
+  failed_when: false
+
+- name: Remove the units, the script and the published metrics
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/system/intrusion-watch.timer
+    - /etc/systemd/system/intrusion-watch.service
+    - /usr/local/sbin/intrusion-watch
+    - "{{ node_exporter_textfile_dir | default('/var/lib/node_exporter/textfile_collector') }}/intrusion_watch.prom"
+  become: true
+
+- name: Reload systemd
+  ansible.builtin.systemd:
+    daemon_reload: true
+  become: true

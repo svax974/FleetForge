@@ -17,12 +17,18 @@
         group: root
         mode: "0755"
 
+    - name: Record foreign changes before this role makes its own
+      ansible.builtin.include_role:
+        name: intrusion-watch-install
+        tasks_from: before
+
     - name: Create the read-only account {{ readonly_user_name }}
       ansible.builtin.user:
         name: "{{ readonly_user_name }}"
         shell: /bin/bash
         password_lock: true
         create_home: true
+      register: ro_account
 
     - name: Allow the gate, and only the gate, through sudo
       ansible.builtin.template:
@@ -32,6 +38,7 @@
         group: root
         mode: "0440"
         validate: "/usr/sbin/visudo -cf %s"
+      register: ro_sudoers
 
     - name: Authorize the read-only keys of the parc, bound to the gate
       ansible.posix.authorized_key:
@@ -39,6 +46,7 @@
         state: present
         exclusive: true
         key: "{{ ro_key_lines | join('\n') }}"
+      register: ro_keys
 
 # Le dossier fait foi jusqu'au bout : vidé, il révoque la dernière clé. Le
 # compte reste (readonly-user-remove le retire), mais plus rien n'y entre.
@@ -48,3 +56,13 @@
     path: "/home/{{ readonly_user_name }}/.ssh/authorized_keys"
     state: absent
   when: ro_key_lines | length == 0
+
+# Compte, règle sudo et clés posés par ce rôle : pas des constats d'intrusion.
+- name: Let the intrusion watch adopt the read-only account
+  ansible.builtin.include_role:
+    name: intrusion-watch-install
+    tasks_from: accept
+  vars:
+    intrusion_accept_kinds: [new_account, new_privilege, authorized_keys_changed]
+  # Seulement si ce passage a changé quelque chose : adopter à chaque rejeu couvrirait un ajout étranger.
+  when: (ro_account | default({})) is changed or (ro_sudoers | default({})) is changed or (ro_keys | default({})) is changed

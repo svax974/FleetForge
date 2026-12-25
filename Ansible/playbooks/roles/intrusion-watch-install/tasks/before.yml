@@ -1,0 +1,17 @@
+---
+# Appelé par un rôle AVANT de changer comptes, privilèges ou clés, avec `accept` après : un relevé normal, qui
+# inscrit en constat tout changement étranger déjà présent. `accept` n'adopte que ce qui est apparu depuis.
+- name: Look for the intrusion watch
+  ansible.builtin.stat:
+    path: /usr/local/sbin/intrusion-watch
+  register: intrusion_watch_installed
+  become: true
+
+- name: Record what changed before this role
+  ansible.builtin.command:
+    argv: [/usr/local/sbin/intrusion-watch, --config, "{{ intrusion_watch_config_dir }}/config.json", --before]
+  when: intrusion_watch_installed.stat.exists
+  become: true
+  changed_when: false
+  failed_when: false
+  register: intrusion_before

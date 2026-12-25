@@ -1,0 +1,11 @@
+---
+# Retrait de la veille d'intrusion (état et configuration conservés).
+#
+#   ./play.sh web3c remove-intrusion-watch.yml --limit <hôte>
+
+- name: Retrait de la veille d'intrusion (état et configuration conservés)
+  hosts: all
+  remote_user: "{{ remote_username }}"
+  become: true
+  roles:
+    - intrusion-watch-remove

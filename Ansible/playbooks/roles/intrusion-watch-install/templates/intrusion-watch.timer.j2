@@ -1,0 +1,11 @@
+# {{ ansible_managed }} — intrusion-watch-install
+[Unit]
+Description=Veille d'intrusion toutes les {{ intrusion_watch_interval }}
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec={{ intrusion_watch_interval }}
+RandomizedDelaySec=30
+
+[Install]
+WantedBy=timers.target

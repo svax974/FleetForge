@@ -2105,3 +2105,89 @@ groups:
             node_exporter ne parvient pas à lire un fichier .prom. Les métriques
             de sauvegarde de cet hôte ne sont plus fiables.
 {% endif %}
+{% if 'intrusion' in prom_alert_groups %}
+
+  # ── Veille d'intrusion (rôle intrusion-watch-install) ───────────────────────
+  # Signes d'une intrusion RÉUSSIE seulement : aucune alerte sur le volume des tentatives repoussées (le
+  # point du matin de l'Intendant s'en charge). Le détail ne sort pas dans les séries (adresses, comptes,
+  # chemins) : verbe `security` de ro-gate (`ssh_diagnose`). `category: intrusion` les sort des règles
+  # d'inhibition d'Alertmanager : un constat tenu des jours ne doit pas taire un disque plein.
+  # `last_over_time` : un exporteur arrêté ou un fichier effacé ne « résout » pas un constat ouvert (un jour).
+  # `findings` porte le nombre : un second constat du même genre est une NOUVELLE alerte, pas un rappel muet.
+  # Contrôle après déploiement : `count(intrusion_watch_since_timestamp_seconds)` = nombre de machines.
+  - name: intrusion
+    rules:
+{% set intrusion_critical = [
+     ('IntrusionSshUnknownSource', 'ssh_login_unknown_source', 'Connexion SSH réussie depuis une source inconnue',
+      "le compte, l'adresse et la méthode. Adresse légitime : la déclarer dans whitelist ou intrusion_known_sources_extra"),
+     ('IntrusionNewAccount', 'new_account', 'Nouveau compte à shell ou uid 0', 'le compte apparu'),
+     ('IntrusionNewPrivilege', 'new_privilege', 'Nouveau privilège (sudo, docker, sudoers)',
+      'le groupe, le compte ou le fichier sudoers modifié'),
+     ('IntrusionAuthorizedKeys', 'authorized_keys_changed', 'Clé SSH ajoutée à un compte',
+      "le compte et l'empreinte de la clé ajoutée") ] %}
+{% for name, kind, title, what in intrusion_critical %}
+      - alert: {{ name }}
+        expr: last_over_time(intrusion_findings{job="exporter", kind="{{ kind }}"}[1d]) > 0
+        labels:
+          severity: critical
+          category: intrusion
+          findings: "{{ '{{' }} $value {{ '}}' }}"
+        annotations:
+          summary: "{{ title }} sur {{ '{{' }} $labels.instance {{ '}}' }}"
+          description: "Verbe `security` de la machine : {{ what }}. Si le changement vient de vous, `deploy-intrusion-watch.yml --limit <hôte> -e intrusion_accept=true` ; sinon traiter la machine comme compromise (les journaux locaux ne sont plus fiables après un accès root)."
+{% endfor %}
+
+      # `for` d'une heure : un déploiement ouvre ses ports, l'opérateur a le temps de les adopter. Sans étiquette
+      # `findings` : elle relancerait cette heure à chaque port.
+      - alert: IntrusionNewListeningPort
+        expr: last_over_time(intrusion_findings{job="exporter", kind="new_listening_port"}[1d]) > 0
+        for: 1h
+        labels:
+          severity: warning
+          category: intrusion
+        annotations:
+          summary: "Nouveau port en écoute sur {{ '{{' }} $labels.instance {{ '}}' }}"
+          description: "Verbe `security` de la machine : port et processus. Service attendu : `deploy-intrusion-watch.yml --limit <hôte> -e intrusion_accept=true`."
+
+      - alert: IntrusionWatchStale
+        expr: time() - intrusion_watch_last_success_timestamp_seconds{job="exporter"} > 1800
+        for: 5m
+        labels:
+          severity: warning
+          category: intrusion
+        annotations:
+          summary: "Veille d'intrusion sans relevé depuis 30 min sur {{ '{{' }} $labels.instance {{ '}}' }}"
+          description: "La machine n'est plus surveillée. Vérifier `status intrusion-watch.service` et `logs unit intrusion-watch.service`."
+
+      # Série ABSENTE (jamais posée, retirée, fichier effacé) : la règle ci-dessus n'aurait rien à comparer.
+      # `node_memory_MemTotal_bytes` : n'existe que sous Linux, et son collecteur est activé (`uname` ne l'est pas).
+      - alert: IntrusionWatchMissing
+        expr: up{job="exporter"} == 1 and on(instance) node_memory_MemTotal_bytes{job="exporter"} unless on(instance) intrusion_watch_last_success_timestamp_seconds{job="exporter"}
+        for: 30m
+        labels:
+          severity: warning
+          category: intrusion
+        annotations:
+          summary: "Aucune veille d'intrusion sur {{ '{{' }} $labels.instance {{ '}}' }}"
+          description: "La machine répond mais ne publie aucun relevé : veille jamais posée, retirée ou effacée. `deploy-intrusion-watch.yml --limit <hôte>`."
+
+      # Référence réapprise (état perdu, corrompu ou effacé) : les constats ouverts sont partis avec.
+      - alert: IntrusionBaselineReset
+        expr: changes(intrusion_watch_since_timestamp_seconds{job="exporter"}[1d]) > 0
+        labels:
+          severity: critical
+          category: intrusion
+        annotations:
+          summary: "Référence d'intrusion réapprise sur {{ '{{' }} $labels.instance {{ '}}' }}"
+          description: "Ce qui était présent à cet instant est désormais tenu pour normal. Relire comptes, privilèges et clés de la machine (`intrusion-watch --show-baseline`), sauf réinstallation voulue."
+
+      - alert: IntrusionSourceUnreadable
+        expr: intrusion_watch_source_ok{job="exporter"} == 0
+        for: 30m
+        labels:
+          severity: warning
+          category: intrusion
+        annotations:
+          summary: "Veille d'intrusion : source {{ '{{' }} $labels.source {{ '}}' }} illisible sur {{ '{{' }} $labels.instance {{ '}}' }}"
+          description: "Les tentatives de cette source ne sont plus comptées. Voir `logs unit intrusion-watch.service` (journal, /var/log/fail2ban.log, /var/log/nginx, ufw logging)."
+{% endif %}

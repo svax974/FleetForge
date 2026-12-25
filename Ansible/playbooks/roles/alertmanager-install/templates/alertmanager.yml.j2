@@ -37,8 +37,10 @@ route:
 inhibit_rules:
   # Une cible injoignable rend ses alertes applicatives redondantes : inutile de
   # signaler « BRK figé » quand tout l'hôte est down.
+  # Sauf la veille d'intrusion : `TargetDown` vaut pour N'IMPORTE quel service de la machine ; un seul arrêté, au besoin
+  # par l'intrus, tairait « connexion depuis une source inconnue ».
   - source_matchers: [ 'alertname = TargetDown' ]
-    target_matchers: [ 'severity =~ "warning|critical"' ]
+    target_matchers: [ 'severity =~ "warning|critical"', 'category != intrusion' ]
     equal: ['instance']
 
   # Un avertissement sur une instance qui porte déjà une alerte critique
@@ -52,8 +54,10 @@ inhibit_rules:
   # critique appelle de toute façon une intervention sur cette machine, et
   # l'avertissement masqué reste visible dans l'interface Alertmanager. Il
   # ressortira par mail dès la résolution du critique s'il persiste.
-  - source_matchers: [ 'severity = critical' ]
-    target_matchers: [ 'severity = warning' ]
+  # La veille d'intrusion est hors de cette règle, des deux côtés (`category: intrusion`) : un constat reste
+  # jusqu'à son acceptation et tairait les avertissements de la machine ; ses avertissements ne décrivent aucune autre panne.
+  - source_matchers: [ 'severity = critical', 'category != intrusion' ]
+    target_matchers: [ 'severity = warning', 'category != intrusion' ]
     equal: ['instance']
 
 receivers:

@@ -1,0 +1,15 @@
+---
+# Tout ce que fait `-remove`, puis l'état (référence, constats, rapport) et la configuration. Aucune cible
+# Prometheus propre : la série passait par node_exporter.
+- name: Remove the intrusion watch
+  ansible.builtin.include_role:
+    name: intrusion-watch-remove
+
+- name: Delete the state and the configuration
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /var/lib/fleet-intrusion
+    - /etc/fleet-intrusion
+  become: true

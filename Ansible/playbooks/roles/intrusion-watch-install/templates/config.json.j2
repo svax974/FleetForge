@@ -1,0 +1,10 @@
+{# Sources connues : une connexion SSH qui en vient n'est pas un constat, ses paquets bloqués et ses sondes #}
+{# web ne comptent pas. Pas de `for` : un `set` dans une boucle Jinja ne survit pas à la boucle. #}
+{% set machines = groups['all'] | map('extract', hostvars) | list %}
+{% set known = (whitelist | default([])) + (sshd_extra_allow | default([])) + intrusion_known_sources_extra
+     + (machines | selectattr('ansible_host', 'defined') | map(attribute='ansible_host') | list)
+     + (machines | selectattr('access_local_cidrs', 'defined') | map(attribute='access_local_cidrs') | flatten)
+     + ['127.0.0.0/8', '::1'] %}
+{{ {'known_sources': known | map('string') | unique | sort,
+    'port_finding_hold_hours': intrusion_port_finding_hold_hours | int,
+    'paths': {'state_dir': intrusion_watch_state_dir, 'textfile_dir': intrusion_watch_textfile_dir}} | to_nice_json }}

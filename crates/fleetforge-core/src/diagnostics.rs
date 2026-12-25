@@ -76,7 +76,7 @@ const REQUIRED_ACTIONS: [&str; 3] = ["remove", "purge", "monitoring"];
 
 /// Familles qui relèvent du socle appliqué partout, et sont explicitement
 /// exclues de `ansible_roles` — donc jamais analysées comme des services.
-const BASE_FAMILIES: [&str; 8] = [
+const BASE_FAMILIES: [&str; 9] = [
     "install-tools",
     "install-python",
     "install-docker",
@@ -85,6 +85,7 @@ const BASE_FAMILIES: [&str; 8] = [
     "host-preflight",
     "set-hostname",
     "svcprobe",
+    "intrusion-watch",
 ];
 
 pub fn analyze(ctx: &Context<'_>) -> Vec<Finding> {

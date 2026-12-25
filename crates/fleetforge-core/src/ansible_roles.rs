@@ -285,6 +285,9 @@ fn get_role_metadata(name: &str) -> (String, String) {
         "exporter-sys-windows-install" => ("Exporteur système Windows".into(), "Installe windows_exporter (MSI) comme service Windows et enregistre la target Prometheus pour les métriques CPU/RAM/disque.".into()),
         "exporter-sys-windows-remove" => ("Suppression exporteur système Windows".into(), "Désinstalle windows_exporter et retire le host des targets Prometheus.".into()),
         "exporter-sys-windows-purge" => ("Purge exporteur système Windows".into(), "Désinstalle windows_exporter, supprime les fichiers résiduels et retire la target Prometheus.".into()),
+        "intrusion-watch-install" => ("Veille d'intrusion".into(), "Relevé en lecture seule toutes les 5 min (ssh, pare-feu, fail2ban, sondes web, comptes, clés, ports) publié par node_exporter ; ne bloque rien.".into()),
+        "intrusion-watch-remove" => ("Retrait de la veille d'intrusion".into(), "Retire la minuterie, le script et les métriques ; l'état et la configuration restent.".into()),
+        "intrusion-watch-purge" => ("Purge de la veille d'intrusion".into(), "Retire la veille d'intrusion, son état et sa configuration.".into()),
         "journald-setup" => ("Plafond du journal systemd".into(), "Limite la taille et la rétention du journal systemd via un drop-in, puis élague l'existant. Sans lui, journald consomme jusqu'à 10 % du disque sans limite de durée.".into()),
 
         // Docker
