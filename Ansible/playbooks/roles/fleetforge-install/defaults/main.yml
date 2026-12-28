@@ -59,8 +59,7 @@ ff_web_user: "{{ remote_username }}"
 # chiffré dans playbooks/group_vars/<parc>.yml, comme `ff_web_password` ; la
 # machine n'en reçoit que l'empreinte argon2. À relire pour le saisir dans
 # AgentHub (connecteur FleetForge) :
-#   ansible -i inventories/<parc>_inventory.yml -e @playbooks/group_vars/<parc>.yml -m debug -a 'var=ff_api_password' infra1
-# (le `-e @…` est requis : une commande ad hoc ne charge pas playbooks/group_vars/)
+#   ./vault-show.sh <parc> ff_api_password
 #
 # Ce compte-là pilote (lecture ET runs) tous les parcs de la machine, c'est-à-
 # dire le sien seul (la machine ne reçoit que les données de son parc) : un
@@ -113,7 +112,7 @@ ff_api_user: ""
 # compte de la liste le retire de la machine au déploiement suivant ; son
 # mot de passe reste au vault (le supprimer à la main pour le révoquer à jamais).
 # Relire un mot de passe :
-#   ansible -i inventories/<parc>_inventory.yml -e @playbooks/group_vars/<parc>.yml -m debug -a 'var=ff_api_password_<user>' infra1
+#   ./vault-show.sh <parc> ff_api_password_<user>
 ff_api_accounts: []
 ff_api_accounts_file: "{{ ff_dir }}/api-accounts.json"
 

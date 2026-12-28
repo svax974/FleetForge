@@ -199,7 +199,7 @@
       sur {{ a.parcs | default([parc_name]) | join('+') }}{{ '' if loop.last else ' ; ' }}{% endfor %}).
       Mot de passe de chacun, à saisir chez son client (API
       https://{{ proxy_hostname }}/api, MCP https://{{ proxy_hostname }}/mcp) :
-      `ansible -i inventories/<parc>_inventory.yml -e @playbooks/group_vars/{{ parc_name }}.yml -m debug -a 'var=ff_api_password_<user>' {{ inventory_hostname }}`.
+      `./vault-show.sh {{ parc_name }} ff_api_password_<user>` (depuis Ansible/).
       L'adresse du client doit être admise par le vhost (`access_linked` de
       {{ inventory_hostname }}, puis `deploy-fleetforge.yml --tags proxy-conf`).
   when: ff_api_accounts | length > 0

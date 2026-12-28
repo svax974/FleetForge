@@ -180,7 +180,8 @@ Au premier passage, le mot de passe d'accès (et celui du compte d'automatisatio
 s'il est demandé) est tiré, chiffré dans `playbooks/group_vars/<parc>.yml` et la
 machine n'en reçoit que l'empreinte : **committer ce fichier**, sinon un autre
 clone en tirera d'autres et l'accès posé par le premier deviendra invalide. Pour
-le relire (depuis `Ansible/`) : `ansible -i inventories/<parc>_inventory.yml -e @playbooks/group_vars/<parc>.yml -m debug -a 'var=ff_web_password' infra1` — le `-e @…` est nécessaire : une commande ad hoc ne charge pas `playbooks/group_vars/`, et la variable sort « undefined ».
+le relire : `Ansible/vault-show.sh <parc> ff_web_password` — pas le module `debug`
+d'Ansible, qui n'affiche plus que `$REDACTED$` pour une valeur du vault.
 
 Le CNAME est publié par le déploiement ; `update-cloudflare-dns.yml` le
 resynchronise avec l'inventaire à la demande.
@@ -598,8 +599,8 @@ reçoit que l'empreinte (`FLEETFORGE_API_USER` / `FLEETFORGE_API_PASSWORD_HASH`)
 Le relire pour le saisir dans AgentHub :
 
 ```sh
-ansible -i inventories/web3c_inventory.yml -e @playbooks/group_vars/web3c.yml -m debug -a 'var=ff_api_password' infra1
-ansible -i inventories/web3c_inventory.yml -e @playbooks/group_vars/web3c.yml -m debug -a 'var=ff_api_password_agenthub' infra1   # compte borné
+Ansible/vault-show.sh web3c ff_api_password
+Ansible/vault-show.sh web3c ff_api_password_agenthub   # compte borné
 ```
 
 À la main (autre machine) : tirer un mot de passe, en produire l'empreinte par
