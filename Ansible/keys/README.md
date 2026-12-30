@@ -41,5 +41,7 @@ ouvre le SSH de la machine à ces adresses, dans ufw ET `/etc/hosts.allow`.
 C'est ce qui permet à la veille OpenClaw de lire les alertes par le verbe
 `alerts` sur la machine d'Alertmanager (`openclaw_fleetwatch_source: gate`,
 voir les defaults d'`openclaw-install`) sans ouvrir le port d'Alertmanager.
+La règle vaut pour l'ADRESSE, pas pour le compte : toute clé déjà autorisée
+depuis cette adresse (une clé de contrôle, `from=`) redevient joignable.
 
 Le contenu de ce dossier est gitignoré : il décrit qui accède au parc.

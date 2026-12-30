@@ -26,36 +26,17 @@ import sys
 import time
 import urllib.error
 import urllib.request
-import uuid
 from pathlib import Path
+
+import fleet_common as common
+from fleet_common import ask, is_quiet
 
 CONF = json.loads(Path(sys.argv[1]).read_text())
 STATE_FILE = Path(CONF["state_file"])
 
 
-def load_state() -> dict:
-    try:
-        return json.loads(STATE_FILE.read_text())
-    except (OSError, ValueError):
-        return {}
-
-
-def save_state(state: dict) -> None:
-    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    STATE_FILE.write_text(json.dumps(state))
-
-
-def send(text: str) -> bool:
-    """Message direct, sans modèle. Rend False s'il n'est pas parti."""
-    account = ["--account", CONF["account"]] if CONF["account"] else []
-    try:
-        res = subprocess.run(
-            [CONF["binary"], "message", "send", "--channel", CONF["channel"],
-             *account, "--target", CONF["to"], "-m", text],
-            check=False, timeout=60)
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return res.returncode == 0
+def send(message: str) -> bool:
+    return common.send(CONF, message)
 
 
 def source() -> str:
@@ -140,7 +121,7 @@ def main() -> int:
         # route, les alertes ouvertes sont notifiées comme nouvelles.
         print("fleet-watch : aucune route de notification (openclaw_heartbeat_to vide), passage ignoré")
         return 0
-    state = load_state()
+    state = common.load_state(STATE_FILE)
     now = time.time()
     try:
         alerts = fetch_alerts()
@@ -149,7 +130,7 @@ def main() -> int:
         if (now - state.get("am_down", 0) >= CONF["renotify_hours"] * 3600
                 and send(f"⚠️ {source()} injoignable : {e}")):
             state["am_down"] = now
-        save_state(state)
+        common.save_state(STATE_FILE, state)
         return 0
 
     state.pop("am_down", None)
@@ -167,7 +148,7 @@ def main() -> int:
         # relançait une analyse complète à chaque oscillation autour du seuil
         # (constat du 20/10/2026 : SearxngEnginesUnresponsive, deux analyses à
         # 2 h d'écart, la seconde en timeout).
-        save_state(state)
+        common.save_state(STATE_FILE, state)
         return 0
 
     # `service` fait partie de l'identité : svcprobe expose tous les services
@@ -179,7 +160,7 @@ def main() -> int:
     fingerprint = hashlib.sha1(json.dumps([[key(a) for a in open_alerts], left_out]).encode()).hexdigest()
     if (state.get("fingerprint") == fingerprint
             and now - state.get("notified_at", 0) < CONF["renotify_hours"] * 3600):
-        save_state(state)
+        common.save_state(STATE_FILE, state)
         return 0
 
     lines = []
@@ -194,50 +175,26 @@ def main() -> int:
         }, ensure_ascii=False))
     message = CONF["prompt"] + "\n\nAlertes ouvertes (hors hôtes non surveillés) :\n" + "\n".join(lines)
 
-    msg_file = Path(CONF["state_file"]).with_suffix(".msg")
-    msg_file.write_text(message)
-    # Pas de `--deliver` : en échec, l'agent envoyait lui-même son message
-    # d'erreur (« Request timed out… »), puis ce script le sien — deux messages
-    # pour un incident. La réponse est lue sur stdout et envoyée ici, une fois.
-    cmd = [CONF["binary"], "agent", "--agent", CONF["agent"], "--message-file", str(msg_file),
-           "--session-id", str(uuid.uuid4()), "--thinking", CONF["thinking"],
-           "--channel", CONF["channel"], "--timeout", str(CONF["timeout"])]
-    if CONF["model"]:
-        cmd += ["--model", CONF["model"]]
-    try:
-        res = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=CONF["timeout"] + 60)
-        reply = res.stdout.strip()
-        ok = res.returncode == 0 and reply
-        if not ok and not reply:
-            # La cause est sur stderr (réflexion refusée, crédit épuisé) : « réponse vide » ne dit rien.
-            reply = " ".join((res.stderr.strip().splitlines() or [""])[-1].split())[:200]
-    except subprocess.TimeoutExpired:
-        reply, ok = "timed out", False
+    ok, reply = ask(CONF, message)
     if not ok:
-        # Un délai dépassé n'est pas un modèle indisponible : le 21/10/2026, le
-        # modèle répondait en 200 depuis 5 min, l'agent tournait en rond.
-        if "timed out" in reply:
-            reason = f"analyse interrompue au bout de {CONF['timeout']} s"
-        else:
-            reason = f"analyse impossible ({reply or 'réponse vide'})"
-        sent = send(f"⚠️ Alertes ouvertes, {reason} :\n" + "\n".join(
+        sent = send(f"⚠️ Alertes ouvertes, {reply} :\n" + "\n".join(
             [f"- {a['labels'].get('alertname')} : {a['labels'].get('service') or a['labels'].get('job')}"
              f" sur {a['labels'].get('instance')}" for a in open_alerts] + ([more] if more else [])))
-    elif reply.strip(" .«»\"").upper() == CONF["quiet_reply"].upper() and not left_out:
+    elif is_quiet(CONF, reply) and not left_out:
         # Tout est rétabli, rien n'est envoyé. L'empreinte n'est pas marquée
         # notifiée au premier « rien à signaler » : une alerte encore dans sa
         # rétention (`keep_firing_for`) qui retombe garde la même empreinte, et
         # serait sinon tue pendant `renotify_hours`. Le tick suivant réanalyse
         # donc une fois ; un second « rien à signaler » vaut notification.
         if state.get("quiet") != fingerprint:
-            save_state({**state, "quiet": fingerprint})
+            common.save_state(STATE_FILE, {**state, "quiet": fingerprint})
             return 0
         sent = True
     else:
         sent = send(f"{reply}\n{more}".strip())
     # Message non parti : retenté dans une heure, pas à chaque passage (chaque reprise relance une analyse payante).
     notified_at = now if sent else now - CONF["renotify_hours"] * 3600 + 3600
-    save_state({"fingerprint": fingerprint, "notified_at": notified_at})
+    common.save_state(STATE_FILE, {"fingerprint": fingerprint, "notified_at": notified_at})
     return 0
 
 

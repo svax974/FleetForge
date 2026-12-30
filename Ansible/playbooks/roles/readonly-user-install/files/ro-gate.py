@@ -84,6 +84,16 @@ SELECT = re.compile(
     r"error|\berr\b|warn|fail|fatal|panic|exception|traceback|timeout|timed out"
     r"|refused|denied|critical|unreachable|\boom\b|killed", re.I)
 
+# `logs journal` sans `all` : ce qui noie le journal système sans rien dire d'une panne. Paquets ENTRANTS rejetés par
+# le pare-feu (le bruit de fond d'Internet, suivi par `security`) et lignes de pile d'une trace noyau, dont l'en-tête
+# reste. Ancré sur l'émetteur `kernel:` : un texte tapé par un inconnu ne fait pas disparaître sa propre ligne.
+NOISE = re.compile(
+    r"^\S+ \S+ kernel: (?:\[\s*\d+\.\d+\] )?(?:\[UFW (?:LIMIT )?(?:BLOCK|AUDIT|ALLOW)\] IN=\S* OUT= "
+    r"|Modules linked in:|CPU: \d+ (?:UID|PID):|Tainted: |Hardware name:|Call Trace:|Workqueue: "
+    r"|\s*(?:\? |</?(?:TASK|IRQ)>|[\w.]+\+0x[0-9a-f]+/0x|(?:RIP|RSP|RAX|RDX|RBP|R0[89]|R1[0-5]|FS|CS|CR\d|DR\d|Code): ))")
+# Jamais du bruit, même sous ces formes : le nom d'un processus y est choisi par qui le lance.
+SIGNAL = re.compile(r"oom|killed|error|fail|segfault|panic|\bBUG\b", re.I)
+
 SECRET_KEY = (r"(?:pass(?:word|wd|phrase)?|pwd|secret|token|api[_-]?key|apikey"
               r"|auth(?:orization)?|credentials?|private[_-]?key|access[_-]?key"
               r"|session[_-]?id|cookie|dsn)")
@@ -100,6 +110,11 @@ REDACTIONS = [
     (re.compile(r"(://)[^/\s:@]+:[^/\s@]+@"), r"\1[REDACTED]@"),
     (re.compile(r"(" + SECRET_KEY + r"[\w-]*[\"']?\s*[:=]\s*[\"']?)[^\s\"',;&]+", re.I),
      r"\1[REDACTED]"),
+    # Adresse e-mail, `%40` des URL compris ; pas une unité systemd (`getty@tty1.service`). Un seul départ par suite de
+    # caractères : sinon le coût est quadratique sur une ligne hostile, et la passerelle tourne en root.
+    (re.compile(r"(?<![\w.+-])[\w.+-]+(?:@|%40)"
+                r"(?![\w.-]*\.(?:service|socket|timer|mount|slice|scope|target|path|device|swap)(?![\w-]|\.\w))"
+                r"[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}\b"), "[REDACTED-EMAIL]"),
     (re.compile(r"\b(?:sk|nvapi|llmpt|ghp|gho|github_pat|xox[abprs])[-_][A-Za-z0-9_-]{16,}"),
      "[REDACTED-KEY]"),
     (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[REDACTED-KEY]"),
@@ -133,7 +148,7 @@ def clean(lines):
         yield line[:MAX_LINE_LEN]
 
 
-def stream(cmd: list):
+def stream(cmd: list, codes: list = None):
     try:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, errors="replace")
@@ -141,7 +156,9 @@ def stream(cmd: list):
         print(f"{cmd[0]} absent sur cette machine")
         return
     yield from proc.stdout
-    proc.wait()
+    code = proc.wait()
+    if codes is not None:
+        codes.append(code)
 
 
 def show(*cmds: list) -> None:
@@ -155,21 +172,31 @@ def show(*cmds: list) -> None:
             printed += 1
 
 
-def summarize(lines, select: bool) -> None:
+def shape(line: str) -> str:
+    """Le motif d'une ligne : identifiants (`veth6698c37`), adresses et nombres neutralisés."""
+    line = re.sub(r"[\w.-]+", lambda m: "N" if sum(c.isdigit() for c in m[0]) >= 3 else m[0], line)
+    return re.sub(r"\d+", "N", line)
+
+
+def summarize(lines, select: bool, quiet: bool = False) -> None:
     """Regroupe les lignes par motif (chiffres neutralisés) : compte + dernière occurrence."""
-    total = kept = 0
+    total = kept = noise = 0
     seen = {}
     for line in clean(lines):
         total += 1
+        if quiet and NOISE.search(line) and not SIGNAL.search(line):
+            noise += 1
+            continue
         if select and not SELECT.search(line):
             continue
         kept += 1
-        entry = seen.setdefault(re.sub(r"\d+", "N", line), [0, line])
+        entry = seen.setdefault(shape(line), [0, line])
         entry[0] += 1
         entry[1] = line
     top = sorted(seen.values(), key=lambda e: -e[0])[:MAX_PATTERNS]
     print(f"# {kept} ligne(s) retenue(s) sur {total}, {len(seen)} motif(s), "
-          f"{len(top)} affiché(s) — nombre et dernière occurrence")
+          f"{len(top)} affiché(s) — nombre et dernière occurrence"
+          + (f" ; {noise} ligne(s) de bruit écartée(s), `all` pour les voir" if noise else ""))
     for count, line in top:
         print(f"{count:>6}  {line}")
 
@@ -190,6 +217,7 @@ def logs(args: list) -> None:
         usage()
     kind, rest = args[0], args[1:]
     target = None
+    quiet = kind == "journal" and select
     if kind != "journal":
         if not rest or not NAME.match(rest[0]):
             usage()
@@ -214,7 +242,11 @@ def logs(args: list) -> None:
             # écrit souvent tout en `info` : seuls les mots-clés y trient.
             cmd += ["-p", "warning"]
             select = False
-    summarize(stream(cmd), select)
+    codes = []
+    summarize(stream(cmd, codes), select, quiet)
+    # journalctl en échec rend quand même un en-tête : sans le code, le lecteur croirait le journal calme.
+    if cmd[0] == "journalctl" and codes != [0]:
+        sys.exit(1)
 
 
 def status(args: list) -> None:
@@ -256,6 +288,17 @@ def ports(args: list) -> None:
     show(["ss", "-tlnH"])
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def local_open(url: str):
+    """GET sur la boucle locale, et elle seule : ni proxy ni redirection."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
+    return opener.open(url, timeout=8)
+
+
 def http(args: list) -> None:
     if not 1 <= len(args) <= 2 or not args[0].isdigit() or not 0 < int(args[0]) < 65536:
         usage()
@@ -263,7 +306,7 @@ def http(args: list) -> None:
     if not URL_PATH.match(path):
         usage()
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{args[0]}{path}", timeout=8) as r:
+        with local_open(f"http://127.0.0.1:{args[0]}{path}") as r:
             code, body = r.status, r.read(MAX_HTTP_BYTES)
     except urllib.error.HTTPError as e:
         code, body = e.code, e.read(MAX_HTTP_BYTES)
@@ -296,11 +339,6 @@ def mask(value: str) -> str:
     return "\n".join(lines)[:MAX_LINE_LEN]
 
 
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
-
-
 def picked(source, names) -> dict:
     source = source if isinstance(source, dict) else {}
     return {name: mask(str(source[name])) for name in names if name in source}
@@ -312,10 +350,8 @@ def alerts(args: list) -> None:
         usage()
     port = args[0] if args else ALERT_PORT
     url = f"http://127.0.0.1:{port}/api/v2/alerts?active=true&silenced=false&inhibited=false"
-    # Ni proxy ni redirection : la boucle locale, et elle seule.
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
     try:
-        with opener.open(url, timeout=8) as r:
+        with local_open(url) as r:
             body = r.read(MAX_ALERT_BYTES + 1)
         if len(body) > MAX_ALERT_BYTES:
             raise ValueError("réponse trop volumineuse")

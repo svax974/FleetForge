@@ -1,0 +1,32 @@
+{#- Configuration de fleet-journal.py : une entrée par MACHINE (les alias d'une même adresse sont confondus, sinon son
+    journal serait lu autant de fois qu'elle a de noms). -#}
+{%- set ns = namespace(seen=[], hosts=[]) -%}
+{%- for h in openclaw_fleet_hosts -%}
+{%- set address = hostvars[h].ansible_host | default(h) -%}
+{%- if address not in ns.seen -%}
+{%- set ns.seen = ns.seen + [address] -%}
+{%- set ns.hosts = ns.hosts + [h] -%}
+{%- endif -%}
+{%- endfor -%}
+{{ {
+  'hosts': ns.hosts,
+  'fleet_ssh': openclaw_fleet_ssh,
+  'window_minutes': openclaw_fleetjournal_window_minutes | int,
+  'max_pending': openclaw_fleetjournal_max_pending | int,
+  'forget_days': openclaw_fleetjournal_forget_days | int,
+  'max_analyses_per_day': openclaw_fleetjournal_max_analyses_per_day | int,
+  'max_lines': openclaw_fleetjournal_max_lines | int,
+  'max_lines_per_host': openclaw_fleetjournal_max_lines_per_host | int,
+  'renotify_hours': openclaw_fleetwatch_renotify_hours,
+  'state_file': openclaw_home ~ '/.openclaw/state/fleet-journal.json',
+  'binary': openclaw_binary,
+  'agent': openclaw_watch_agent,
+  'channel': openclaw_heartbeat_target,
+  'account': openclaw_heartbeat_account_id,
+  'to': openclaw_heartbeat_to | string,
+  'model': openclaw_fleetwatch_model,
+  'thinking': openclaw_fleetwatch_thinking,
+  'timeout': openclaw_fleetwatch_timeout,
+  'quiet_reply': openclaw_fleetwatch_quiet_reply,
+  'prompt': lookup('ansible.builtin.template', 'fleet-journal-prompt.j2') | trim
+} | to_nice_json }}

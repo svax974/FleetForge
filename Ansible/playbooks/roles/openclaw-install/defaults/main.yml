@@ -222,6 +222,21 @@ openclaw_fleetwatch_ignore_extra: [mtbridge1]
 # rétablissements (demande opérateur du 24/10/2026).
 openclaw_fleetwatch_quiet_reply: "RAS"
 
+# Relecture des journaux système par `fleet-ssh <hôte> logs journal` (exige cet accès : source `gate` ou
+# `alertmanager`). Mêmes destinataire, agent et modèle que la veille. Le modèle n'est appelé que pour des motifs
+# jamais vus depuis `_forget_days` jours, au plus `_max_analyses_per_day` fois par jour. `_enabled` crée
+# l'automation ; ensuite son état appartient à l'opérateur (`openclaw automations enable|disable <id>`).
+openclaw_fleetjournal_enabled: false
+openclaw_fleetjournal_every: 1h
+# Fenêtre lue au minimum, plus large que la période ; après une lecture manquée, elle remonte à la dernière réussie.
+openclaw_fleetjournal_window_minutes: 70
+# Motifs en attente d'analyse conservés.
+openclaw_fleetjournal_max_pending: 500
+openclaw_fleetjournal_forget_days: 7
+openclaw_fleetjournal_max_analyses_per_day: 6
+openclaw_fleetjournal_max_lines: 80
+openclaw_fleetjournal_max_lines_per_host: 10
+
 # ── Source de fleet-watch : Alertmanager ou FleetForge ──────────────────────
 # `alertmanager` (défaut, comportement historique) : l'Alertmanager du parc,
 # joint directement ; hôtes et `monitor: off` lus dans l'inventaire au

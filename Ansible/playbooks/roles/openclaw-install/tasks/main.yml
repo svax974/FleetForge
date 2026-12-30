@@ -37,6 +37,8 @@
   ansible.builtin.assert:
     that:
       - openclaw_fleetwatch_source in ['alertmanager', 'gate', 'fleetforge']
+      # La relecture des journaux passe par `fleet-ssh`, que la source `fleetforge` ne donne pas à l'agent.
+      - not (openclaw_fleetjournal_enabled | bool) or openclaw_fleetwatch_source != 'fleetforge'
       - >-
         openclaw_fleetwatch_source != 'fleetforge'
         or (openclaw_fleetforge_url is match('^https://')
@@ -459,6 +461,7 @@
 # `instance` des alertes. Plusieurs entrées peuvent désigner la même machine :
 # voulu, l'agent part du nom qu'il lit.
 - name: List the parc hosts the watch agent may reach
+  tags: [fleet-watch]
   ansible.builtin.set_fact:
     openclaw_fleet_hosts: >-
       {%- set ns = namespace(hosts=[]) -%}
@@ -662,6 +665,41 @@
   changed_when: false
   tags: [fleet-watch]
 
+- name: Deploy the module shared by the watchers
+  ansible.builtin.include_tasks:
+    file: put-file.yml
+    apply:
+      tags: [fleet-watch]
+  tags: [fleet-watch]
+  vars:
+    openclaw_file_dest: "{{ openclaw_home }}/.openclaw/bin/fleet_common.py"
+    openclaw_file_content: "{{ lookup('ansible.builtin.file', 'fleet_common.py', rstrip=False) }}"
+    openclaw_file_mode: "0640"
+
+- name: Deploy the journal reader
+  ansible.builtin.include_tasks:
+    file: put-file.yml
+    apply:
+      tags: [fleet-watch]
+  tags: [fleet-watch]
+  vars:
+    openclaw_file_dest: "{{ openclaw_home }}/.openclaw/bin/fleet-journal.py"
+    openclaw_file_content: "{{ lookup('ansible.builtin.file', 'fleet-journal.py', rstrip=False) }}"
+    openclaw_file_mode: "0750"
+  when: openclaw_fleetjournal_enabled | bool
+
+- name: Render the journal reader configuration
+  ansible.builtin.include_tasks:
+    file: put-file.yml
+    apply:
+      tags: [fleet-watch]
+  tags: [fleet-watch]
+  vars:
+    openclaw_file_dest: "{{ openclaw_home }}/.openclaw/bin/fleet-journal.json"
+    openclaw_file_content: "{{ lookup('ansible.builtin.template', 'fleet-journal.json.j2') }}"
+    openclaw_file_mode: "0640"
+  when: openclaw_fleetjournal_enabled | bool
+
 - name: Deploy the fleet-watch script and its configuration
   ansible.builtin.include_tasks:
     file: put-file.yml
@@ -810,14 +848,16 @@
 # ne la réaligne plus jamais sur `openclaw_fleetwatch_enabled`, qui ne fixe que
 # l'état INITIAL : un déploiement ne doit pas rallumer ce qu'un opérateur a
 # mis en pause, ni couper une veille qu'il vient d'activer.
+# `--all` : sans lui une automation en pause paraît absente, et serait recréée active.
 - name: List the automations
   ansible.builtin.command:
     cmd: >-
-      {{ openclaw_as_user }} {{ openclaw_binary | quote }} automations list --json
+      {{ openclaw_as_user }} {{ openclaw_binary | quote }} automations list --all --json
   become: true
   register: openclaw_automations
   changed_when: false
   check_mode: false
+  tags: [fleet-watch]
 
 - name: Create the fleet-watch automation (once, paused unless openclaw_fleetwatch_enabled)
   ansible.builtin.command:
@@ -830,9 +870,50 @@
       {{ '' if openclaw_fleetwatch_enabled | bool else '--disabled' }}
   become: true
   changed_when: true
+  tags: [fleet-watch]
   when: >-
     'fleet-watch' not in ((openclaw_automations.stdout | from_json).jobs | default([])
       | map(attribute='declarationKey', default='') | list)
+
+# Même règle que ci-dessus : créée une fois, son état appartient ensuite à l'opérateur.
+- name: Create the fleet-journal automation (once)
+  ansible.builtin.command:
+    cmd: >-
+      {{ openclaw_as_user }} {{ openclaw_binary | quote }} automations add --name fleet-journal
+      --declaration-key fleet-journal --every {{ openclaw_fleetjournal_every | quote }}
+      --command {{ ('python3 ' ~ ((openclaw_home ~ '/.openclaw/bin/fleet-journal.py') | quote) ~ ' '
+                    ~ ((openclaw_home ~ '/.openclaw/bin/fleet-journal.json') | quote)) | quote }}
+      --timeout-seconds {{ (openclaw_fleetwatch_timeout + 600) | quote }} --no-deliver
+  become: true
+  changed_when: true
+  tags: [fleet-watch]
+  when:
+    - openclaw_fleetjournal_enabled | bool
+    - >-
+      'fleet-journal' not in ((openclaw_automations.stdout | from_json).jobs | default([])
+        | map(attribute='declarationKey', default='') | list)
+
+# Un texte de journal peut glisser une URL dans une analyse : Telegram irait la charger pour en faire un aperçu.
+- name: Read the Telegram link preview setting
+  ansible.builtin.command:
+    cmd: "{{ openclaw_as_user }} {{ openclaw_binary | quote }} config get channels.telegram.linkPreview"
+  become: true
+  register: openclaw_link_preview
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: openclaw_heartbeat_to | string | length > 0
+  tags: [fleet-watch]
+
+- name: Disable Telegram link previews
+  ansible.builtin.command:
+    cmd: "{{ openclaw_as_user }} {{ openclaw_binary | quote }} config set channels.telegram.linkPreview false"
+  become: true
+  changed_when: true
+  when:
+    - openclaw_heartbeat_to | string | length > 0
+    - openclaw_link_preview.stdout | default('') | trim != 'false'
+  tags: [fleet-watch]
 
 # Rien n'installe le CLI dans le PATH système : sans ce wrapper, chaque
 # commande d'administration (devices, dashboard, doctor...) demande de
