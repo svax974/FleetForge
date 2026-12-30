@@ -6,9 +6,12 @@ ne réveille le modèle que si l'ensemble des alertes a CHANGÉ (ou s'il persist
 depuis plus de `renotify_hours`). Un ensemble qui disparaît puis revient dans
 cette fenêtre n'est pas un changement. Rien d'ouvert = aucun token consommé.
 
-Deux sources (`source` de la configuration) :
+Trois sources (`source` de la configuration) :
 - `alertmanager` : l'Alertmanager du parc, en direct ; hôtes et `monitor: off`
   figés dans la configuration au déploiement ;
+- `gate` : le même, lu par la passerelle en lecture seule de sa machine
+  (`fleet-ssh <hôte> alerts`), sans ouvrir son port, dont l'API permet aussi
+  de créer des silences ;
 - `fleetforge` : la FleetForge du parc (API d'automatisation, compte en
   lecture) — alertes par `alertmanager_alerts`, hôtes et `monitored` par
   `list_hosts`, relus à chaque passage. Identifiants dans l'environnement de
@@ -17,6 +20,7 @@ Deux sources (`source` de la configuration) :
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -41,18 +45,25 @@ def save_state(state: dict) -> None:
     STATE_FILE.write_text(json.dumps(state))
 
 
-def send(text: str) -> None:
-    """Message direct, sans modèle."""
-    subprocess.run(
-        [CONF["binary"], "message", "send", "--channel", CONF["channel"],
-         "--account", CONF["account"], "--target", CONF["to"], "-m", text],
-        check=False, timeout=60)
+def send(text: str) -> bool:
+    """Message direct, sans modèle. Rend False s'il n'est pas parti."""
+    account = ["--account", CONF["account"]] if CONF["account"] else []
+    try:
+        res = subprocess.run(
+            [CONF["binary"], "message", "send", "--channel", CONF["channel"],
+             *account, "--target", CONF["to"], "-m", text],
+            check=False, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return res.returncode == 0
 
 
 def source() -> str:
     """Ce qui est interrogé, pour les messages d'échec."""
     if CONF.get("source") == "fleetforge":
         return f"FleetForge ({CONF['fleetforge']['url']})"
+    if CONF.get("source") == "gate":
+        return f"Alertmanager (lu sur {CONF['gate']['host']} par fleet-ssh)"
     return f"Alertmanager ({CONF['alertmanager']})"
 
 
@@ -79,7 +90,24 @@ def fleetforge(command: str, body: dict):
         raise RuntimeError(f"{command} → HTTP {e.code} {reason}") from None
 
 
+def fetch_gate_alerts() -> list:
+    """Alertes lues par la passerelle. Une réponse sans son en-tête, ou coupée, est un échec, jamais « rien d'ouvert »."""
+    gate = CONF["gate"]
+    res = subprocess.run([gate["command"], gate["host"], "alerts", str(gate["port"])],
+                         capture_output=True, text=True, timeout=gate["timeout"], check=False)
+    lines = res.stdout.splitlines()
+    head = re.fullmatch(r"alerts total=(\d+) shown=(\d+)", lines[0]) if lines else None
+    if res.returncode != 0 or not head or len(lines) != 1 + int(head[2]):
+        said = (res.stderr if res.returncode else res.stdout).strip() or res.stdout.strip()
+        raise RuntimeError(f"code {res.returncode} : {said.splitlines()[-1][:200] if said else 'réponse vide'}")
+    alerts = [json.loads(line) for line in lines[1:]]
+    CONF["left_out"] = int(head[1]) - len(alerts)
+    return alerts
+
+
 def fetch_alerts() -> list:
+    if CONF.get("source") == "gate":
+        return fetch_gate_alerts()
     if CONF.get("source") == "fleetforge":
         parc = CONF["fleetforge"]["parc"]
         hosts = fleetforge("list_hosts", {"parc": parc})
@@ -117,9 +145,11 @@ def main() -> int:
     try:
         alerts = fetch_alerts()
     except Exception as e:  # noqa: BLE001 — toute panne de la source est le signal
-        if not state.get("am_down"):
-            send(f"⚠️ {source()} injoignable : {e}")
-        save_state({**state, "am_down": True})
+        # Redit à chaque fenêtre de renvoi tant que ça dure, et noté seulement si le message est parti.
+        if (now - state.get("am_down", 0) >= CONF["renotify_hours"] * 3600
+                and send(f"⚠️ {source()} injoignable : {e}")):
+            state["am_down"] = now
+        save_state(state)
         return 0
 
     state.pop("am_down", None)
@@ -128,7 +158,10 @@ def main() -> int:
         a for a in alerts
         if not ({a["labels"].get("instance"), a["labels"].get("node")} & ignored)
     ]
-    if not open_alerts:
+    # Alertes que la source n'a pas détaillées : jamais prises pour du calme.
+    left_out = CONF.get("left_out", 0)
+    more = f"⚠️ {left_out} alertes de plus, non détaillées." if left_out else ""
+    if not open_alerts and not left_out:
         # L'empreinte est CONSERVÉE : une alerte qui s'éteint puis se rallume
         # dans la fenêtre de renvoi n'est pas un nouvel ensemble. L'effacer ici
         # relançait une analyse complète à chaque oscillation autour du seuil
@@ -143,7 +176,7 @@ def main() -> int:
     key = lambda a: (a["labels"].get("alertname", ""), a["labels"].get("instance", ""),
                      a["labels"].get("service", ""))
     open_alerts.sort(key=key)
-    fingerprint = hashlib.sha1(json.dumps([key(a) for a in open_alerts]).encode()).hexdigest()
+    fingerprint = hashlib.sha1(json.dumps([[key(a) for a in open_alerts], left_out]).encode()).hexdigest()
     if (state.get("fingerprint") == fingerprint
             and now - state.get("notified_at", 0) < CONF["renotify_hours"] * 3600):
         save_state(state)
@@ -184,10 +217,10 @@ def main() -> int:
             reason = f"analyse interrompue au bout de {CONF['timeout']} s"
         else:
             reason = f"analyse impossible ({reply or 'réponse vide'})"
-        send(f"⚠️ Alertes ouvertes, {reason} :\n" + "\n".join(
-            f"- {a['labels'].get('alertname')} : {a['labels'].get('service') or a['labels'].get('job')}"
-            f" sur {a['labels'].get('instance')}" for a in open_alerts))
-    elif reply.strip(" .«»\"").upper() == CONF["quiet_reply"].upper():
+        sent = send(f"⚠️ Alertes ouvertes, {reason} :\n" + "\n".join(
+            [f"- {a['labels'].get('alertname')} : {a['labels'].get('service') or a['labels'].get('job')}"
+             f" sur {a['labels'].get('instance')}" for a in open_alerts] + ([more] if more else [])))
+    elif reply.strip(" .«»\"").upper() == CONF["quiet_reply"].upper() and not left_out:
         # Tout est rétabli, rien n'est envoyé. L'empreinte n'est pas marquée
         # notifiée au premier « rien à signaler » : une alerte encore dans sa
         # rétention (`keep_firing_for`) qui retombe garde la même empreinte, et
@@ -196,9 +229,12 @@ def main() -> int:
         if state.get("quiet") != fingerprint:
             save_state({**state, "quiet": fingerprint})
             return 0
+        sent = True
     else:
-        send(reply)
-    save_state({"fingerprint": fingerprint, "notified_at": now})
+        sent = send(f"{reply}\n{more}".strip())
+    # Message non parti : retenté dans une heure, pas à chaque passage (chaque reprise relance une analyse payante).
+    notified_at = now if sent else now - CONF["renotify_hours"] * 3600 + 3600
+    save_state({"fingerprint": fingerprint, "notified_at": notified_at})
     return 0
 
 

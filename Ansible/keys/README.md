@@ -32,6 +32,14 @@ révocation atteint les machines au passage suivant de `setup-server.yml`.
 Origine restreinte : une clé nommée dans `readonly_key_from`
 (`readonly-user-install/defaults`) reçoit `from="<adresses>"` — celle de
 FleetForge, les adresses des machines `infras`. Sans adresse IP résolue, elle
-n'est pas posée du tout.
+n'est pas posée du tout. Un parc qui redéfinit `readonly_key_from` remplace
+tout le dictionnaire : y reprendre l'entrée FleetForge.
+
+Joindre la machine : la clé ne suffit pas, le pare-feu doit laisser passer le
+client. `readonly_user_ssh_from` (entrée d'inventaire ou parc, vide par défaut)
+ouvre le SSH de la machine à ces adresses, dans ufw ET `/etc/hosts.allow`.
+C'est ce qui permet à la veille OpenClaw de lire les alertes par le verbe
+`alerts` sur la machine d'Alertmanager (`openclaw_fleetwatch_source: gate`,
+voir les defaults d'`openclaw-install`) sans ouvrir le port d'Alertmanager.
 
 Le contenu de ce dossier est gitignoré : il décrit qui accède au parc.

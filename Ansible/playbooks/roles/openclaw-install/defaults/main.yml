@@ -240,6 +240,9 @@ openclaw_fleetwatch_quiet_reply: "RAS"
 # l'entrée `openclaw` dans `access_linked` de l'entrée FleetForge (vhost
 # privé), puis `openclaw_fleetwatch_source: fleetforge` et
 # `deploy-openclaw.yml`.
+# `gate` : mêmes alertes, lues par `fleet-ssh <hôte d'Alertmanager> alerts` (passerelle en lecture seule) quand le
+# port d'Alertmanager n'est pas ouvert à OpenClaw. L'hôte doit porter le compte de `readonly-user-install` et
+# laisser l'IP d'OpenClaw joindre son SSH (`readonly_user_ssh_from`).
 openclaw_fleetwatch_source: alertmanager
 # Nom du parc veillé, tel que FleetForge le connaît.
 openclaw_fleetwatch_parc: "{{ parc_name }}"

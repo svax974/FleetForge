@@ -28,11 +28,14 @@
 {%- endif -%}
 {%- endfor -%}
 {%- set origin = {
-  'source': 'alertmanager',
+  'source': openclaw_fleetwatch_source,
   'alertmanager': 'http://' ~ hostvars[amh.name].ansible_host ~ ':' ~ (hostvars[amh.name].alertmanager_port | default(9093)),
   'ignore': ns.ignore,
   'hosts': ns.hosts
 } -%}
+{%- if openclaw_fleetwatch_source == 'gate' -%}
+{%- set origin = origin | combine({'gate': {'command': openclaw_fleet_ssh, 'host': amh.name, 'port': hostvars[amh.name].alertmanager_port | default(9093), 'timeout': 60}}) -%}
+{%- endif -%}
 {%- endif -%}
 {{ origin | combine({
   'renotify_hours': openclaw_fleetwatch_renotify_hours,

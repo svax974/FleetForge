@@ -36,3 +36,8 @@ readonly_key_from:
 # Forme admise d'une adresse d'origine : IPv4/IPv6 littérale, CIDR facultatif.
 # Un nom DNS n'est pas admis : `from=` le comparerait au DNS inverse.
 readonly_origin_pattern: '^[0-9A-Fa-f.:]+(/[0-9]{1,3})?(?!(?s:.))'
+
+# Adresses (IP ou CIDR) à laisser joindre le SSH de CETTE machine pour le compte lecture seule (ufw et hosts.allow),
+# à poser sur l'entrée d'inventaire ou le parc. Vide : rien n'est touché. Retirer une adresse ne retire PAS les règles
+# déjà posées. La clé, elle, se limite par `readonly_key_from`.
+readonly_user_ssh_from: []

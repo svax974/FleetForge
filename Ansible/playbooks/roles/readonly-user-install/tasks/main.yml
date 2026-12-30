@@ -22,6 +22,34 @@
         name: intrusion-watch-install
         tasks_from: before
 
+    # Sinon « any » ouvrirait le SSH à tous.
+    - name: Check the addresses of the read-only clients
+      ansible.builtin.assert:
+        that: item is match(readonly_origin_pattern)
+        fail_msg: "readonly_user_ssh_from : « {{ item }} » n'est ni une adresse IP ni un CIDR"
+      loop: "{{ readonly_user_ssh_from }}"
+
+    - name: Let the read-only clients of this host reach SSH
+      community.general.ufw:
+        rule: allow
+        proto: tcp
+        port: "{{ ssh_custom_port }}"
+        from_ip: "{{ item }}"
+        comment: read-only account
+      loop: "{{ readonly_user_ssh_from }}"
+
+    # Seconde couche : `security-ssh-update` pose `sshd: ALL` dans hosts.deny. Ligne `sshd:` distincte de la
+    # sienne, qu'un rejeu n'efface pas. IPv6 entre crochets.
+    - name: Let the read-only clients of this host through tcpwrappers
+      ansible.builtin.lineinfile:
+        path: /etc/hosts.allow
+        line: "sshd: {{ ('[' ~ item.split('/')[0] ~ ']' ~ ('/' ~ item.split('/')[1] if '/' in item else '')) if ':' in item else item }}"
+        create: true
+        owner: root
+        group: root
+        mode: "0644"
+      loop: "{{ readonly_user_ssh_from }}"
+
     - name: Create the read-only account {{ readonly_user_name }}
       ansible.builtin.user:
         name: "{{ readonly_user_name }}"

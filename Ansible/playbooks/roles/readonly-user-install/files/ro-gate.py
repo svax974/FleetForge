@@ -45,6 +45,7 @@ USAGE = """Verbes disponibles (lecture seule, sorties caviardées) :
   ports                                 ports TCP en écoute
   security                              veille d'intrusion : tentatives, constats, sources lues
   http PORT [CHEMIN]                    GET http://127.0.0.1:PORT/CHEMIN (16 Kio max)
+  alerts [PORT]                         alertes ouvertes d'Alertmanager (127.0.0.1:9093), une par ligne
 DURÉE : 30m, 2h, 1d (défaut 2h). Les journaux ne gardent que les lignes
 d'erreur/avertissement, regroupées par motif ; all retire cette sélection."""
 
@@ -54,6 +55,14 @@ MAX_LINE_LEN = 300
 MAX_RAW_LEN = 4096  # avant les masques : une ligne démesurée ne doit pas les ralentir
 MAX_HTTP_BYTES = 16384
 MAX_PEM_LINES = 100
+
+# `alerts` : réponse d'Alertmanager lue en entier, réduite à ces champs, plus graves d'abord.
+ALERT_PORT = 9093
+MAX_ALERT_BYTES = 4 * 1024 * 1024
+MAX_ALERTS = 200
+ALERT_LABELS = ("alertname", "severity", "instance", "node", "service", "job", "name", "mountpoint", "domain")
+ALERT_NOTES = ("summary", "description")
+SEVERITY_RANK = {"critical": 0, "warning": 1, "info": 2}
 
 # `disk` : budget de temps de tout le verbe (FleetForge attend 60 s), plafond
 # de chaque étape, lignes rendues, répertoires listés.
@@ -258,12 +267,72 @@ def http(args: list) -> None:
             code, body = r.status, r.read(MAX_HTTP_BYTES)
     except urllib.error.HTTPError as e:
         code, body = e.code, e.read(MAX_HTTP_BYTES)
-    except (urllib.error.URLError, OSError) as e:
-        print(f"échec : {e}")
+    except (urllib.error.URLError, httpclient.HTTPException, OSError) as e:
+        # Le texte d'une réponse non HTTP vient du service : caviardé comme le reste.
+        print(f"échec : {mask(' '.join(str(e).split()))}")
         return
     print(f"HTTP {code}")
     for line in clean(body.decode(errors="replace").splitlines()):
         print(line)
+
+
+# === alerts : ce qui est ouvert dans l'Alertmanager de la machine ============
+#
+# `http` ne convient pas : la réponse de l'API tient sur UNE ligne, que le plafond par ligne couperait. Ici elle est lue
+# en entier, réduite aux champs utiles, caviardée valeur par valeur, et rendue à raison d'une alerte par ligne. La ligne
+# de tête donne les comptes : le lecteur distingue « aucune alerte » d'une lecture ratée, et voit ce qui a été laissé.
+# Lire par ici évite d'ouvrir le port d'Alertmanager, dont l'API permet aussi de créer des silences.
+
+
+def mask(value: str) -> str:
+    """Une valeur caviardée et bornée. Ligne par ligne, comme les journaux : sur la valeur entière, les blancs d'un motif
+    franchissent le saut de ligne et masquent le nom de la clé suivante à la place du secret."""
+    value = value[:MAX_RAW_LEN]
+    if PEM_BEGIN.search(value):
+        return "[REDACTED-KEY]"
+    lines = value.splitlines()
+    for rx, repl in REDACTIONS:
+        lines = [rx.sub(repl, line) for line in lines]
+    return "\n".join(lines)[:MAX_LINE_LEN]
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def picked(source, names) -> dict:
+    source = source if isinstance(source, dict) else {}
+    return {name: mask(str(source[name])) for name in names if name in source}
+
+
+def alerts(args: list) -> None:
+    # `isdigit` accepte « ² », que `int` refuse : chiffres ASCII seulement.
+    if len(args) > 1 or (args and not (re.fullmatch(r"[0-9]{1,5}", args[0]) and 0 < int(args[0]) < 65536)):
+        usage()
+    port = args[0] if args else ALERT_PORT
+    url = f"http://127.0.0.1:{port}/api/v2/alerts?active=true&silenced=false&inhibited=false"
+    # Ni proxy ni redirection : la boucle locale, et elle seule.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
+    try:
+        with opener.open(url, timeout=8) as r:
+            body = r.read(MAX_ALERT_BYTES + 1)
+        if len(body) > MAX_ALERT_BYTES:
+            raise ValueError("réponse trop volumineuse")
+        found = json.loads(body)
+        # Tout élément inattendu est un échec : écarté en silence, il se lirait « aucune alerte ».
+        if not isinstance(found, list) or not all(isinstance(a, dict) and isinstance(a.get("labels"), dict) for a in found):
+            raise ValueError("réponse inattendue")
+    except (urllib.error.URLError, httpclient.HTTPException, OSError, ValueError, RecursionError) as e:
+        print(f"échec : {mask(' '.join(str(e).split()))}")
+        sys.exit(1)
+    rows = [{"labels": picked(a["labels"], ALERT_LABELS),
+             "annotations": picked(a.get("annotations"), ALERT_NOTES),
+             "startsAt": mask(str(a.get("startsAt", "")))} for a in found]
+    rows.sort(key=lambda row: SEVERITY_RANK.get(row["labels"].get("severity"), 1))
+    print(f"alerts total={len(rows)} shown={len(rows[:MAX_ALERTS])}")
+    for row in rows[:MAX_ALERTS]:
+        print(json.dumps(row))  # échappé en ASCII : aucun séparateur de ligne Unicode ne coupe une alerte
 
 
 # === disk : ce qui remplit les disques, ce qui est récupérable =============
@@ -663,7 +732,7 @@ def security(args: list) -> None:
 
 VERBS = {"logs": logs, "status": status, "containers": containers, "stats": stats,
          "firewall": firewall, "system": system, "disk": disk, "ports": ports, "http": http,
-         "security": security}
+         "security": security, "alerts": alerts}
 
 
 def main() -> None:

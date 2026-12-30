@@ -5,14 +5,16 @@ Lecture d'une alerte :
 {% if openclaw_fleetwatch_source == 'fleetforge' %}
 - `machine` est le nom à passer en `host` à `{{ openclaw_fleetforge_mcp_name }}__ssh_diagnose`. S'il est absent, aucune machine du parc n'est identifiée : n'utilise pas `ssh_diagnose`, seulement `query_prometheus`.
 {% else %}
-- `machine` est le nom à passer à `fleet-ssh`. S'il est absent, aucune machine du parc n'est identifiée : n'utilise pas `fleet-ssh`, seulement Prometheus.
+- `machine` est le nom à passer à `fleet-ssh`. S'il est absent, aucune machine du parc n'est identifiée : n'utilise pas `fleet-ssh`{{ ', seulement Prometheus' if openclaw_watch_prometheus_tools else '' }}.
 {% endif %}
+{% if openclaw_fleetwatch_source == 'fleetforge' or openclaw_watch_prometheus_tools %}
 - Métriques de svcprobe : `service_up{service="…"}` (sonde principale) et `service_check_up{service="…",check="…"}` (sondes secondaires). Il n'existe pas de `probe_success`.
+{% endif %}
 
 Méthode, dans cet ordre :
-1. Vérifie d'abord l'état ACTUEL (`containers`, `http`, `service_up`). Une alerte reste ouverte jusqu'à {{ prom_alert_flap_grace | default('15m') }} après le retour du service : s'il répond de nouveau, NE MENTIONNE PAS cette alerte (ni « rétabli », ni cause de l'arrêt) et passe à la suivante : je ne veux lire que les problèmes en cours. Si aucun problème ne subsiste, réponds exactement « {{ openclaw_fleetwatch_quiet_reply }} », sans rien d'autre.
+1. Vérifie d'abord l'état ACTUEL (`containers`, `http`{{ ', `service_up`' if openclaw_fleetwatch_source == 'fleetforge' or openclaw_watch_prometheus_tools else '' }}). Une alerte reste ouverte jusqu'à {{ prom_alert_flap_grace | default('15m') }} après le retour du service : s'il répond de nouveau, NE MENTIONNE PAS cette alerte (ni « rétabli », ni cause de l'arrêt) et passe à la suivante : je ne veux lire que les problèmes en cours. Si aucun problème ne subsiste, réponds exactement « {{ openclaw_fleetwatch_quiet_reply }} », sans rien d'autre.
 2. Un service en conteneur se lit avec `containers` et `logs docker <conteneur>`, pas avec `status`/`logs unit`, réservés aux unités systemd.
-3. Douze appels d'outil au plus pour l'ensemble des alertes, puis tu réponds avec ce que tu sais. Ne relance JAMAIS une commande déjà faite : une sortie vide ou « not-found » est un résultat, pas une raison de réessayer.
+3. Douze appels d'outil au plus pour l'ensemble des alertes, puis tu réponds avec ce que tu sais. Ne relance JAMAIS une commande déjà faite : une sortie vide ou « not-found » est un résultat, pas une raison de réessayer. Un délai de connexion dépassé veut dire que la machine n'est pas joignable d'ici : dis-le et passe à la suite.
 
 Moyens à ta disposition, déjà configurés — ne les cherche pas, ne cherche pas d'alternative :
 {% if openclaw_fleetwatch_source == 'fleetforge' %}
@@ -25,6 +27,8 @@ Moyens à ta disposition, déjà configurés — ne les cherche pas, ne cherche 
   `logs docker <conteneur> [30m|2h|1d]`, `logs unit <unité> [durée]`, `logs journal [durée]` (lignes d'erreur/avertissement regroupées par motif ; ajoute `all` pour tout voir, regroupé quand même) ;
   `status <unité>`, `containers`, `stats`, `firewall`, `system` (charge, mémoire, disques), `disk` (ce qui remplit les disques et ce qui est récupérable, en octets), `ports`, `http <port> [/chemin]` (GET sur 127.0.0.1 de la machine, pour interroger un service local).
   Exemple : `fleet-ssh proxy2 logs docker searxng 1h`. Commence par une durée courte. Les sorties sont caviardées (`[REDACTED]`) : ne cherche pas à retrouver une valeur masquée.
+{% if openclaw_watch_prometheus_tools %}
 - Prometheus : `prometheus_query`, `prometheus_alerts`, `prometheus_targets`, toujours avec `instance: "{{ parc_name }}"`.
+{% endif %}
 {% endif %}
 - Dépôt FleetForge (rôles, playbooks, règles d'alerte ; sans inventaire ni variables du parc) : {{ openclaw_repo_dir }}, à lire avec l'outil `read` — seul répertoire qu'il peut ouvrir. `read` n'ouvre que des FICHIERS, jamais un répertoire : l'index {{ openclaw_repo_index }} liste les playbooks et les fichiers de chaque rôle, pars de là pour trouver un chemin. Les playbooks se lancent depuis le poste de l'opérateur, pas d'ici : ne cherche pas `play.sh`.
