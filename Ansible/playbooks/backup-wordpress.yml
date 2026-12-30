@@ -1,6 +1,6 @@
 ---
 - name: Backup WordPress from remote host
-  hosts: all
+  hosts: www
   remote_user: "{{ remote_username }}"
   become: true
   become_method: sudo

@@ -1,0 +1,86 @@
+---
+# Site public de l'entreprise (www.<domaine>) : pages STATIQUES, construites sur le poste, servies par le nginx de chaque
+# proxy. Ni PHP, ni base, ni port ouvert, ni machine unique. Un seul passage : contrôle préalable, construction et
+# vérification, certificat du domaine nu, version publiée, DNS, vhost, sonde, règles d'alerte.
+#
+#   ./play.sh web3c deploy-website.yml --check --diff
+#   ./play.sh web3c deploy-website.yml
+#   ./play.sh web3c deploy-website.yml --tags proxy-conf    # rejouer seulement le vhost
+#   ./play.sh web3c deploy-website.yml --tags monitoring    # réarmer la supervision
+#
+# Sources : $WEBSITE_WORKSPACE (défaut ~/Dev/Apps/web3c-site). Entrée d'inventaire `www`, famille `website`.
+# Exige la veille d'intrusion à jour sur les proxies (deploy-intrusion-watch.yml --limit proxies) : elle surveille les fichiers servis.
+# Refusé si une mention légale obligatoire manque (dérogation : -e website_allow_incomplete_legal=true).
+# Retour arrière : ./play.sh web3c restore-website.yml -e website_release=<empreinte affichée au déploiement>
+# Pages légales des applications, même nom : deploy-vxiptv-pages.yml, deploy-sosimplebank-pages.yml.
+
+# ── Contrôle préalable (OBLIGATOIRE, voir CLAUDE.md) ───────────────────────
+- name: Contrôle préalable
+  hosts: proxies
+  remote_user: "{{ remote_username }}"
+  roles:
+    - role: host-preflight
+      preflight_require_docker: false
+
+- name: Construction et publication du site
+  hosts: proxies
+  remote_user: "{{ remote_username }}"
+  become: true
+  pre_tasks:
+    # Tentatives contre le site et altération des fichiers servis : c'est la veille d'intrusion du proxy qui les relève, et elle,
+    # avec les alertes, que lit l'Infrastructure Manager d'AgentHub. VÉRIFIÉE, jamais posée ici : un compte d'automatisation
+    # à qui `*-intrusion-watch.yml` est refusé pourrait sinon la régler ou effacer ses constats par ce playbook.
+    - name: Check the intrusion watch can cover the site
+      ansible.builtin.include_role:
+        name: website-monitoring
+        tasks_from: watch
+  roles:
+    - website-install
+
+# CNAME du nom public vers le front des proxies (idempotent).
+- name: Enregistrement DNS du site
+  hosts: www
+  remote_user: "{{ remote_username }}"
+  gather_facts: false
+  tasks:
+    - name: Ensure the site CNAME to the proxy front
+      ansible.builtin.include_role:
+        name: cloudflare-dns-update
+        tasks_from: cnames
+      vars:
+        cfdns_cname_scope: ["{{ inventory_hostname }}"]
+
+# Pousse SEULEMENT sites-enabled/www.conf (reload), APRÈS les fichiers et le certificat qu'il référence.
+- name: Vhost du site sur les proxies
+  hosts: proxies
+  remote_user: "{{ remote_username }}"
+  become: true
+  tags: [proxy-conf]
+  tasks:
+    - name: Deploy just the www vhost
+      ansible.builtin.include_role:
+        name: proxy-update
+        tasks_from: deploy-one-site
+      vars:
+        site: www.conf
+
+# ── Supervision (OBLIGATOIRE, voir CLAUDE.md) ──────────────────────────────
+- name: Supervision du site
+  hosts: proxies
+  remote_user: "{{ remote_username }}"
+  roles:
+    - website-monitoring
+
+- name: Règles d'alerte du site
+  hosts: prometheus1:monitor
+  remote_user: "{{ remote_username }}"
+  become: true
+  tags: [alerts, monitoring]
+  pre_tasks:
+    - name: Check the website alert group is declared for this parc
+      ansible.builtin.assert:
+        that: "'website' in prom_alert_groups"
+        fail_msg: "Ajouter `website` à `prom_alert_groups` (group_vars/{{ parc_name }}.yml) : sans lui, l'altération du site ne sonnerait nulle part."
+        quiet: true
+  roles:
+    - prometheus-alerts-update

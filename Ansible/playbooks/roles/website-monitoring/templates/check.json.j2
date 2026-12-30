@@ -1,0 +1,12 @@
+{% set curl = ['curl', '-fsS', '-m', '4', '-o', '/dev/null', '--resolve', webmon_hostname ~ ':443:127.0.0.1'] %}
+{
+  "service": "website",
+  "up": {"kind": "command", "argv": {{ (curl + ['https://' ~ webmon_hostname ~ '/']) | to_json }}, "timeout": 5},
+  "extra_checks": [
+{% for path in webmon_paths %}
+    {"name": {{ path | to_json }}, "kind": "command", "argv": {{ (curl + ['https://' ~ webmon_hostname ~ path]) | to_json }}, "timeout": 5}{{ ',' if not loop.last }}
+{% endfor %}
+  ],
+  "metrics_command": ["{{ svcprobe_lib_dir }}/website-metrics.sh", "{{ website_root }}"],
+  "metrics_timeout": 5
+}

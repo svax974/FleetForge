@@ -1,0 +1,85 @@
+---
+# Supervision du site public, sur CHAQUE proxy qui le sert : `service_up{service="website"}`, une sonde par page et la
+# version servie. L'intégrité des fichiers est relevée par la veille d'intrusion (deploy-intrusion-watch.yml, voir watch.yml).
+# Cible Prometheus et ouverture ufw du scrape (9110) : celles de `svcprobe-install`.
+#   ./play.sh <parc> deploy-website.yml --tags monitoring
+- name: Ensure the shared probe is installed
+  ansible.builtin.include_role:
+    name: svcprobe-install
+    public: true
+  tags: [monitoring]
+
+- name: Deploy the site metric collector
+  ansible.builtin.copy:
+    src: website-metrics.sh
+    dest: "{{ svcprobe_lib_dir }}/website-metrics.sh"
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+  tags: [monitoring]
+
+- name: Deploy the site probe
+  ansible.builtin.template:
+    src: check.json.j2
+    dest: "{{ svcprobe_checks_dir }}/website.json"
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+  tags: [monitoring]
+
+# svcprobe garde ses résultats 10 s en cache : attendre leur expiration avant de conclure.
+- name: Verify what the probe sees
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ svcprobe_listen_port }}/metrics"
+    return_content: true
+  register: webmon_probe
+  retries: 6
+  delay: 5
+  until: >-
+    'service_up{service="website"} 1' in (webmon_probe.content | default(''))
+    and 'website_release_info{' in (webmon_probe.content | default(''))
+  changed_when: false
+  when: not ansible_check_mode
+  tags: [monitoring]
+
+- name: Report the probe result
+  ansible.builtin.debug:
+    msg: "{{ webmon_probe.content.split('\n') | select('search', '^(service_(up|check).*service=\"website\"|website_)') | list }}"
+  when: not ansible_check_mode
+  tags: [monitoring]
+
+# Un relevé de plus, tout de suite : le dernier date d'avant la publication.
+- name: Run the intrusion watch on what is now served
+  ansible.builtin.systemd:
+    name: intrusion-watch.service
+    state: started
+  become: true
+  when: not ansible_check_mode
+  tags: [monitoring]
+
+- name: Read its finding
+  ansible.builtin.include_tasks:
+    file: watch.yml
+    apply:
+      tags: [monitoring]
+  tags: [monitoring]
+
+- name: Check the intrusion watch finds the site intact
+  ansible.builtin.assert:
+    that: webmon_intrusion.stdout | trim == 'intrusion_findings{kind="website_altered"} 0'
+    fail_msg: >-
+      Constat d'altération du site en cours sur {{ inventory_hostname }} (détail : verbe `security`, ou /var/lib/fleet-intrusion/report.json).
+      Republier répare les fichiers, pas le constat : une fois vérifié,
+      deploy-intrusion-watch.yml --limit {{ inventory_hostname }} -e intrusion_accept=true.
+    quiet: true
+  when: not ansible_check_mode
+  tags: [monitoring]
+
+- name: Check Prometheus reads the probe of this machine
+  ansible.builtin.include_tasks:
+    file: scraped.yml
+    apply:
+      tags: [monitoring]
+  tags: [monitoring]

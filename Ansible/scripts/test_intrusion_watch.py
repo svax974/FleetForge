@@ -82,7 +82,8 @@ class Base(unittest.TestCase):
                       "journal_dirs": [t("journal")], "sshd": t("sshd"), "ufw": t("ufw"), "ufw_conf": t("ufw.conf"),
                       "fail2ban_client": t("f2b"), "fail2ban_log": t("fail2ban.log"), "nginx": t("nginx-bin"),
                       "nginx_log_dir": t("nginx"), "nginx_sync_log_dir": t("nginx-sync"), "passwd": t("passwd"),
-                      "group": t("group"), "sudoers": t("sudoers"), "sudoers_dir": t("sudoers.d"), "proc": t("proc")}}))
+                      "group": t("group"), "sudoers": t("sudoers"), "sudoers_dir": t("sudoers.d"), "proc": t("proc"),
+                      "website_root": t("site"), "website_state_dir": t("site-state")}}))
         self.cfg = iw.load_config(t("config.json"))
         self.now = NOW
 
@@ -277,13 +278,14 @@ class Files(Base):
         self.run_watch()
         for path, status in (("/.env", 404), ("/a/.git/config", 403), ("/%2e%2e/%2e%2e/etc/passwd", 400),
                              ("/vendor/phpunit/x", 404), ("/wp-login.php", 200), ("/xmlrpc.php", 403),
-                             ("/environment", 404), ("/index.html", 404), ("/.env", 301)):
+                             ("/environment", 404), ("/index.html", 404), ("/.env", 301),
+                             ("/wp-json/batch/v1", 410), ("/index.php?rest_route=/batch/v1", 410), ("/wp-json/wp/v2/posts", 410)):
             self.write("nginx/access.log", self.PROBE % (path, status), append=True)
         self.write("nginx/access.log", '203.0.113.5 - - [x] "GET /.env HTTP/1.1" 404 1\n', append=True)
         self.write("nginx/access.log", "garbage " * 20000 + "\n", append=True)
         self.write("nginx/cf-aop-x.log", self.PROBE % ("/.env", 404))
         self.run_watch()
-        self.assertEqual(self.attempts("web"), 5)
+        self.assertEqual(self.attempts("web"), 7)
 
     def test_rotation_truncation_and_partial_line(self):
         self.write("nginx/access.log", self.PROBE % ("/.env", 404))  # history before install
@@ -417,6 +419,125 @@ class State(Base):
         self.assertEqual(self.attempts("ssh"), 3000)
         self.assertLess((self.tmp / "state/state.json").stat().st_size, 600_000)
         self.assertLess((self.tmp / "state/report.json").stat().st_size, 20_000)
+
+
+class Website(Base):
+    RELEASE = "0123456789abcdef"
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(iw, "SITE_RECHECK_SECONDS", 0)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def publish(self, release=RELEASE, **pages):
+        base = self.tmp / "site/releases" / release
+        (base / "en").mkdir(parents=True, exist_ok=True)
+        (self.tmp / "site-state/manifests").mkdir(parents=True, exist_ok=True)
+        lines = []
+        for path, content in {"index.html": "accueil", "en/index.html": "home", **pages}.items():
+            (base / path).write_text(content)
+            lines.append("%s  %s\n" % (iw.hashlib.sha256(content.encode()).hexdigest(), path))
+        (self.tmp / "site-state/manifests" / (release + ".sha256")).write_text("".join(lines))
+        link = self.tmp / "site/current"
+        if link.is_symlink():
+            link.unlink()
+        link.symlink_to("releases/" + release)
+        return base
+
+    def details(self):
+        report = json.loads((self.tmp / "state/report.json").read_text())
+        return sorted((f["path"], f["why"]) for f in report["findings"] if f["kind"] == "website_altered")
+
+    def test_no_site_and_an_intact_site_are_quiet(self):
+        self.run_watch()
+        self.assertEqual(self.findings("website_altered"), 0)
+        self.publish()
+        self.run_watch()
+        self.assertEqual(self.findings("website_altered"), 0)
+
+    def test_every_alteration_is_a_finding_held_until_a_human_clears_it(self):
+        base = self.publish()
+        self.run_watch()
+        (base / "index.html").write_text("hacked")
+        (base / "en/index.html").unlink()
+        (base / "shell.php").write_text("x")
+        (base / "lien").symlink_to("/etc")
+        self.run_watch()
+        self.assertEqual(self.details(), [("en/index.html", "missing"), ("index.html", "modified"), ("lien", "added"), ("shell.php", "added")])
+        self.assertEqual(self.findings("website_altered"), 4)
+        (base / "shell.php").unlink()
+        (base / "lien").unlink()
+        self.publish()  # repaired: still told
+        self.run_watch()
+        self.assertEqual(self.findings("website_altered"), 4)
+        self.run_watch(clear=True)
+        self.run_watch()
+        self.assertEqual(self.findings("website_altered"), 0)
+        (base / "index.html").write_text("hacked again")
+        self.run_watch()
+        self.assertEqual(self.findings("website_altered"), 1)
+
+    def test_a_site_already_altered_at_the_first_run_is_never_learned_as_normal(self):
+        (self.publish() / "shell.php").write_text("x")
+        self.run_watch()
+        self.assertEqual(self.details(), [("shell.php", "added")])
+
+    def test_unproven_sites_are_findings(self):
+        self.publish()
+        manifest = self.tmp / "site-state/manifests" / (self.RELEASE + ".sha256")
+        good = manifest.read_text()
+        for broken in (None, "garbage\n"):
+            manifest.unlink() if broken is None else manifest.write_text(broken)
+            self.assertEqual([d["path"] for d in iw.site_deviations(self.cfg["paths"]).values()], ["manifest"])
+            manifest.write_text(good)
+        link = self.tmp / "site/current"
+        link.unlink()
+        link.symlink_to("/tmp/" + self.RELEASE)  # same name, served from elsewhere
+        self.assertEqual([d["why"] for d in iw.site_deviations(self.cfg["paths"]).values()], ["not-a-release"])
+        link.unlink()
+        link.mkdir()
+        self.assertEqual([d["why"] for d in iw.site_deviations(self.cfg["paths"]).values()], ["not-a-release"])
+
+    def test_a_release_being_put_in_place_is_not_an_alteration(self):
+        base = self.publish()
+        (base / "index.html").write_text("half")
+        with mock.patch.object(iw.time, "sleep", lambda _s: self.publish("fedcba9876543210")):
+            self.run_watch()
+        self.assertEqual(self.findings("website_altered"), 0)
+
+    def test_an_older_state_is_completed_and_keeps_its_baseline_and_findings(self):
+        self.run_watch()
+        self.write("home/alice/.ssh/authorized_keys", KEY_B + "\n", append=True)
+        since = self.run_watch()["since"]
+        path = self.tmp / "state/state.json"
+        old = json.loads(path.read_text())
+        del old["baseline"]["website"], old["findings"]["website_altered"], old["unrecorded"]["website_altered"]
+        path.write_text(json.dumps(old))
+        (self.publish() / "shell.php").write_text("x")
+        self.assertEqual(self.run_watch()["since"], since)  # no IntrusionBaselineReset
+        self.assertEqual((self.findings("authorized_keys_changed"), self.findings("website_altered")), (1, 1))
+
+    def test_hostile_names_and_special_files_are_bounded(self):
+        base = self.publish()
+        os.mkfifo(base / "fifo")
+        (base / 'x"} 9\nintrusion_findings{kind="new_account').write_text("x")
+        self.run_watch()
+        self.assertEqual((self.findings("website_altered"), self.findings("new_account")), (2, 0))
+        self.assertTrue(all("\n" not in path and '"' not in path for path, _why in self.details()))
+        with mock.patch.object(iw, "MAX_SITE_FILES", 2):
+            self.run_watch()
+        self.assertIn("trop?de?fichiers", self.stderr)
+
+    def test_the_security_verb_names_the_file(self):
+        base = self.publish()
+        (base / "en/index.html").write_text("hacked")
+        self.run_watch()
+        with mock.patch.object(gate, "SECURITY_REPORT", str(self.tmp / "state/report.json")), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            gate.security([])
+        self.assertIn("finding kind=website_altered count=1", out.getvalue())
+        self.assertRegex(out.getvalue(), r"finding\.detail kind=website_altered .* path=en/index\.html sha=[0-9a-f]{12} why=modified")
 
 
 class Review(Base):

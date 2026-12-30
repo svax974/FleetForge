@@ -1,0 +1,20 @@
+---
+# Même jeton et même défi DNS-01 que le wildcard du parc (cert-install a posé certbot et `cloudflare_<zone>.ini`).
+- name: Check the bare domain is a zone of this parc
+  ansible.builtin.assert:
+    that: website_apex_domain in domains
+    fail_msg: "`website_apex: {{ website_apex_domain }}` doit être l'un des domaines du parc ({{ domains | join(', ') }})."
+    quiet: true
+
+- name: Request the certificate of the bare domain
+  ansible.builtin.command:
+    cmd: >-
+      certbot certonly --non-interactive --agree-tos
+      -m {{ email | quote }}
+      --dns-cloudflare
+      --dns-cloudflare-credentials /etc/letsencrypt/cloudflare_{{ website_apex_domain | quote }}.ini
+      --dns-cloudflare-propagation-seconds 30
+      --cert-name apex.{{ website_apex_domain | quote }}
+      -d {{ website_apex_domain | quote }}
+    creates: "/etc/letsencrypt/live/apex.{{ website_apex_domain }}/fullchain.pem"
+  throttle: 1

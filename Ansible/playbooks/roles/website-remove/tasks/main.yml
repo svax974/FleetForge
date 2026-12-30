@@ -1,0 +1,20 @@
+---
+# Met le site hors ligne : vhost et sonde. Versions publiées et empreintes conservées (voir website-purge).
+- name: Check nothing else goes offline by surprise
+  ansible.builtin.include_tasks: guard.yml
+
+- name: Remove the svcprobe check and its collector
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/svcprobe/checks.d/website.json
+    - /usr/local/lib/svcprobe/website-metrics.sh
+  tags: [monitoring]
+
+- name: Remove the site vhost
+  ansible.builtin.include_role:
+    name: proxy-update
+    tasks_from: remove-one-site
+  vars:
+    site: www.conf

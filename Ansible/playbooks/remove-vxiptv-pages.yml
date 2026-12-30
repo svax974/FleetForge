@@ -1,9 +1,9 @@
 ---
-# Retire https://www.web3c.cc/vxiptv/ (supprime le dossier du docroot).
+# Retire https://www.web3c.cc/vxiptv/ (supprime le dossier de chaque proxy).
 #
 #   ./play.sh web3c remove-vxiptv-pages.yml
 - name: Remove VxIPTV pages
-  hosts: www
+  hosts: proxies
   remote_user: "{{ remote_username }}"
   become: true
   roles:

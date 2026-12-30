@@ -3,7 +3,7 @@
 #
 #   ./play.sh web3c purge-sosimplebank-pages.yml
 - name: Purge SoSimpleBank pages
-  hosts: www
+  hosts: proxies
   remote_user: "{{ remote_username }}"
   become: true
   roles:

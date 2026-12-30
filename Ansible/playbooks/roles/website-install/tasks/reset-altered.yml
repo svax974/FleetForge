@@ -1,0 +1,11 @@
+---
+# Une version déjà présente mais altérée est retirée, puis reposée par l'appelant : sans cela, republier le même contenu
+# (donc la même empreinte) laisserait en place un fichier modifié ou ajouté.
+- name: Look at the release already here
+  ansible.builtin.include_tasks: compare.yml
+
+- name: Remove the release already here when it is not what was built
+  ansible.builtin.file:
+    path: "{{ website_root }}/releases/{{ website_release_id }}"
+    state: absent
+  when: website_compare.rc != 0

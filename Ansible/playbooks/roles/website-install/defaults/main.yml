@@ -1,0 +1,23 @@
+---
+# Site public STATIQUE, servi par le nginx de chaque proxy : aucun port, aucun amont, aucun langage exécuté côté serveur.
+# Le rôle se joue sur le groupe `proxies` et lit l'entrée dédiée du site (`website_entry`) par `hostvars`.
+
+# Entrée d'inventaire du site : `proxy_hostname` (nom public), `access_mode`, `website_apex`, `website_extra_paths`.
+website_entry: www
+
+# Sources du site sur le poste de contrôle (projet Astro, `package-lock.json` exigé).
+website_workspace: "{{ lookup('env', 'WEBSITE_WORKSPACE') | default(lookup('env', 'HOME') ~ '/Dev/Apps/web3c-site', true) }}"
+
+# <racine>/releases/<empreinte>/ et <racine>/current (lien, bascule atomique). Tout appartient à root : nginx lit, n'écrit pas.
+website_root: /var/www/website
+# Empreintes attendues de chaque version, HORS de la racine web (lues par website-monitoring).
+website_state_dir: /var/lib/website
+# Versions conservées sur chaque proxy (retour arrière immédiat : restore-website.yml -e website_release=<empreinte>).
+website_keep_releases: 5
+
+# Mise en ligne avec une mention légale obligatoire absente : dérogation explicite, jamais par défaut.
+website_allow_incomplete_legal: false
+
+# Domaine nu redirigé vers le nom public (`website_apex` de l'entrée, vide : rien). Le certificat du parc est un `*.<zone>`,
+# qui ne couvre PAS le domaine nu : il lui faut le sien (`apex.<zone>`), jamais mêlé au wildcard de tous les vhosts.
+website_apex_domain: "{{ hostvars[website_entry].website_apex | default('') }}"

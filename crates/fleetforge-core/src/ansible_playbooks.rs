@@ -263,12 +263,17 @@ fn get_playbook_metadata(name: &str) -> (String, String) {
         "deploy-rpcbtc" => ("Déploiement noeud Bitcoin".into(), "Installe et configure un noeud Bitcoin Core avec accès RPC.".into()),
         "deploy-docker-repo" => ("Déploiement registre Docker".into(), "Déploie le registre Docker privé du parc (entrée `docker-repo`, une par parc) : comptes de poussée et de lecture tirés au coffre s'ils manquent, connexion du constructeur, rétention planifiée, CNAME `docker-repo.<domaine>` vers les proxies, vhost TLS posé sur les proxies (tag proxy-conf), port filtré dans DOCKER-USER (tag docker-user), supervision. Les hôtes d'application y tirent leurs images (famille webapp).".into()),
         "deploy-install-cert" => ("Installation certificats SSL".into(), "Génère et installe les certificats Let's Encrypt via certbot.".into()),
-        "deploy-vxiptv-pages" => ("Pages VxIPTV".into(), "Publie les pages légales de VxIPTV sous https://www.web3c.cc/vxiptv/ (fichiers dans le docroot WordPress de www, .htaccess local). À rejouer après un restore/purge WordPress.".into()),
-        "remove-vxiptv-pages" => ("Suppression pages VxIPTV".into(), "Supprime le dossier https://www.web3c.cc/vxiptv/ du docroot de www.".into()),
+        "deploy-vxiptv-pages" => ("Pages VxIPTV".into(), "Publie les pages légales de VxIPTV sous https://www.web3c.cc/vxiptv/ (fichiers déposés sur chaque proxy, servis par le vhost du site public).".into()),
+        "remove-vxiptv-pages" => ("Suppression pages VxIPTV".into(), "Supprime le dossier https://www.web3c.cc/vxiptv/ de chaque proxy.".into()),
         "purge-vxiptv-pages" => ("Purge pages VxIPTV".into(), "Identique à la suppression : ces pages n'ont aucune donnée hors de leur dossier.".into()),
-        "deploy-sosimplebank-pages" => ("Pages SoSimpleBank".into(), "Publie les pages légales de SoSimpleBank sous https://www.web3c.cc/sosimplebank/legal/ (fichiers dans le docroot WordPress de www, .htaccess local). À rejouer après un restore/purge WordPress.".into()),
-        "remove-sosimplebank-pages" => ("Suppression pages SoSimpleBank".into(), "Supprime le dossier https://www.web3c.cc/sosimplebank/legal/ du docroot de www.".into()),
+        "deploy-sosimplebank-pages" => ("Pages SoSimpleBank".into(), "Publie les pages légales de SoSimpleBank sous https://www.web3c.cc/sosimplebank/legal/ (fichiers déposés sur chaque proxy, servis par le vhost du site public).".into()),
+        "remove-sosimplebank-pages" => ("Suppression pages SoSimpleBank".into(), "Supprime le dossier https://www.web3c.cc/sosimplebank/legal/ de chaque proxy.".into()),
         "purge-sosimplebank-pages" => ("Purge pages SoSimpleBank".into(), "Identique à la suppression : ces pages n'ont aucune donnée hors de leur dossier.".into()),
+        "deploy-website" => ("Déploiement site public".into(), "Construit le site statique sur le poste, le contrôle (liens, mentions légales), le publie sur chaque proxy, puis pose le certificat du domaine nu, le CNAME, le vhost (tag proxy-conf), la sonde et les alertes. Exige la veille d'intrusion des proxies à jour.".into()),
+        "remove-website" => ("Suppression site public".into(), "Met le site hors ligne (vhost, sonde) ; versions publiées conservées. Refusé tant que des pages légales d'applications sont servies sous le même nom.".into()),
+        "purge-website" => ("Purge site public".into(), "Supprime le site : vhost, sonde, versions publiées, empreintes et certificat du domaine nu.".into()),
+        "backup-website" => ("Sauvegarde site public".into(), "Archive la version servie et les pages des applications, et la rapatrie dans backups/website/.".into()),
+        "restore-website" => ("Restauration site public".into(), "Remet en service une version encore présente (website_release) ou une archive (website_restore_file), sans reconstruire.".into()),
         "deploy-wordpress" => ("Déploiement WordPress".into(), "Installe WordPress (Apache2, MySQL), publie le CNAME, ouvre le pare-feu, pose le vhost des proxies et la sonde.".into()),
         "deploy-ollama" => ("Déploiement Ollama".into(), "Installe Ollama sur l'entrée dédiée `ollama` (machine hub), publie le CNAME ollama.web3c.cc, restreint l'API 11434 (sans authentification) aux proxies, vpns, Prometheus et whitelist, puis pose la sonde. Vhost en mode privé via update-proxy. Aucun modèle téléchargé — voir deploy-ollama-model.".into()),
         "remove-ollama" => ("Suppression Ollama".into(), "Arrête Ollama, supprime le binaire, l'override systemd et la sonde (modèles préservés).".into()),
@@ -364,6 +369,8 @@ fn categorize(name: &str) -> String {
         "Orchestration".to_string()
     } else if name.contains("docker") {
         "Docker".to_string()
+    } else if name.contains("website") {
+        "Site web".to_string()
     } else if name.contains("wordpress") || name.contains("backup") || name.contains("restore") {
         "WordPress".to_string()
     } else if name.contains("ollama")

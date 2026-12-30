@@ -3,7 +3,7 @@
 #
 #   ./play.sh web3c purge-vxiptv-pages.yml
 - name: Purge VxIPTV pages
-  hosts: www
+  hosts: proxies
   remote_user: "{{ remote_username }}"
   become: true
   roles:

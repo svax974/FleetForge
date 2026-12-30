@@ -1895,6 +1895,24 @@ groups:
           description: "Le service est inaccessible en HTTPS."
 
 {% endif %}
+{% if 'website' in prom_alert_groups %}
+
+  # ── Site public statique (website-monitoring) ──────────────────────────────
+  # `ServiceDown` et `ServiceCheckFailing` (groupe services) couvrent l'absence de réponse, filtre d'accès posé par erreur
+  # compris. Une ALTÉRATION est un constat d'intrusion (`IntrusionWebsiteAltered`, groupe intrusion, relevé d'intrusion-watch).
+  # Contrôle : `count(website_release_info)` = nombre de proxies.
+  - name: website
+    rules:
+      - alert: WebsiteReleaseMismatch
+        expr: count(count by (release) (website_release_info)) > 1
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Les proxies ne servent pas la même version du site"
+          description: >-
+            Un déploiement a échoué sur une partie des proxies : les visiteurs voient l'une ou l'autre version. Rejouer deploy-website.yml.
+{% endif %}
 {% if 'dmarc' in prom_alert_groups %}
 
   # ── DMARC ──────────────────────────────────────────────────────────────────
@@ -2167,7 +2185,9 @@ groups:
      ('IntrusionNewPrivilege', 'new_privilege', 'Nouveau privilège (sudo, docker, sudoers)',
       'le groupe, le compte ou le fichier sudoers modifié'),
      ('IntrusionAuthorizedKeys', 'authorized_keys_changed', 'Clé SSH ajoutée à un compte',
-      "le compte et l'empreinte de la clé ajoutée") ] %}
+      "le compte et l'empreinte de la clé ajoutée"),
+     ('IntrusionWebsiteAltered', 'website_altered', 'Site public altéré',
+      "le fichier servi qui diffère de la version déployée. Le site ne peut pas s'écrire lui-même : relever l'écart AVANT de republier (deploy-website.yml)") ] %}
 {% for name, kind, title, what in intrusion_critical %}
       - alert: {{ name }}
         expr: last_over_time(intrusion_findings{job="exporter", kind="{{ kind }}"}[1d]) > 0

@@ -1,0 +1,5 @@
+---
+website_root: /var/www/website
+website_state_dir: /var/lib/website
+website_entry: www
+website_apex_domain: "{{ hostvars[website_entry].website_apex | default('') }}"

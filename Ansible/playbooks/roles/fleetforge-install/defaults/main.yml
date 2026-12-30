@@ -294,7 +294,7 @@ ff_ansible_extra_files: []
 # ci-dessous (archives du poste, dépôt privé). Répertoire par répertoire : l'état
 # propre à la machine n'est jamais touché.
 ff_ansible_prune: true
-ff_ansible_foreign_paths: [.private, .claude, backups/roles, backups/wordpress]
+ff_ansible_foreign_paths: [.private, .claude, backups/roles, backups/wordpress, backups/website]
 ff_install_ansible: true
 
 # ── Passerelle MCP (entrée `webapp` durcie du groupe `fleetforge_gateways`) ─
@@ -367,6 +367,9 @@ ffg_required_denies:
   - "deploy-storj*"
   - "deploy-sync-server*"
   - "deploy-theta-edge*"
+  - "deploy-website*"
+  - "deploy-vxiptv-pages*"
+  - "deploy-sosimplebank-pages*"
   - "deploy-wordpress*"
   - "deploy-xmrig*"
   - "update-journald-all*"

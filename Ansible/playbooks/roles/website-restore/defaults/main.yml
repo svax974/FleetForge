@@ -1,0 +1,12 @@
+---
+website_root: /var/www/website
+website_state_dir: /var/lib/website
+website_keep_releases: 5
+# L'un OU l'autre :
+#   website_release       empreinte d'une version encore présente sur les proxies (retour arrière immédiat) ;
+#   website_restore_file  archive de backup-website.yml, sur le poste de contrôle.
+website_release: ""
+website_restore_file: ""
+# Restaurer aussi les pages légales des applications contenues dans l'archive.
+website_restore_app_pages: false
+website_pages_root: /var/www/website-pages

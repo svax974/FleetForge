@@ -1,0 +1,38 @@
+---
+# Met `website_release_id` en service. Partagé avec website-restore : la version doit déjà être sur ce proxy.
+- name: Verify the release before serving it
+  ansible.builtin.include_tasks: compare.yml
+
+- name: Refuse to serve anything but the release that was built
+  ansible.builtin.assert:
+    that: website_compare.rc == 0
+    fail_msg: "Version {{ website_release_id }} différente de ses empreintes : {{ (website_compare.stdout_lines + website_compare.stderr_lines)[:10] }}"
+    quiet: true
+  when: not ansible_check_mode
+
+# `file` remplace un lien par renommage : aucun instant sans site.
+- name: Serve the release
+  ansible.builtin.file:
+    src: "releases/{{ website_release_id }}"
+    dest: "{{ website_root }}/current"
+    state: link
+    owner: root
+    group: root
+    force: "{{ ansible_check_mode }}"
+
+- name: List the releases
+  ansible.builtin.find:
+    paths: "{{ website_root }}/releases"
+    file_type: directory
+  register: website_releases
+
+- name: Remove the oldest releases
+  vars:
+    _old: >-
+      {{ (website_releases.files | sort(attribute='ctime', reverse=true) | map(attribute='path') | map('basename')
+          | reject('equalto', website_release_id) | list)[(website_keep_releases | int - 1):] }}
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ (_old | map('regex_replace', '^', website_root ~ '/releases/') | list)
+            + (_old | map('regex_replace', '^(.+)$', website_state_dir ~ '/manifests/\\1.sha256') | list) }}"

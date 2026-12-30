@@ -1,0 +1,18 @@
+---
+# Remet une version du site en service sur tous les proxies, sans reconstruire.
+#
+#   ./play.sh web3c restore-website.yml -e website_release=<empreinte>                  # encore présente sur les proxies
+#   ./play.sh web3c restore-website.yml -e website_restore_file=$PWD/backups/website/website_<date>_<empreinte>.tar.gz
+#   … -e website_restore_app_pages=true                                                 # et les pages des applications
+- name: Restore the website
+  hosts: proxies
+  remote_user: "{{ remote_username }}"
+  become: true
+  roles:
+    - website-restore
+
+- name: Vérification par la sonde
+  hosts: proxies
+  remote_user: "{{ remote_username }}"
+  roles:
+    - website-monitoring

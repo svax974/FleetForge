@@ -1,0 +1,9 @@
+---
+website_entry: www
+website_root: /var/www/website
+# Métriques de la veille d'intrusion, dont `website_altered` (écart entre les fichiers servis et la version déployée).
+webmon_intrusion_metrics: "{{ node_exporter_textfile_dir | default('/var/lib/node_exporter/textfile_collector') }}/intrusion_watch.prom"
+webmon_hostname: "{{ hostvars[website_entry].proxy_hostname }}"
+# Pages sondées, chacune comme un visiteur : l'adresse de boucle locale n'est dans aucune liste blanche, un filtre posé
+# par erreur sur le site public se voit donc (403) — ce que ne montre ni la whitelist ni la vue d'un opérateur.
+webmon_paths: "{{ ['/en/', '/mentions-legales/'] + (hostvars[website_entry].website_extra_paths | default([])) }}"

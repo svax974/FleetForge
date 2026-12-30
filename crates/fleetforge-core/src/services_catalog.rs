@@ -184,6 +184,7 @@ fn get_service_label(service_name: &str) -> (String, String) {
         "docker-repo" => "Registre Docker privé.",
         "install-cert" => "Certificats Let's Encrypt.",
         "backup" => "Sauvegardes off-host (BRK, TimescaleDB, PostgreSQL, SQLite).",
+        "website" => "Site public statique, servi par les proxies.",
         "wordpress" => "CMS WordPress.",
         "ollama" => "Runtime de serving de modèles IA.",
         "llamacpp" => "Moteur d'inférence LLM llama.cpp (llama-server).",
@@ -222,6 +223,7 @@ fn categorize_service(service_name: &str) -> String {
             "Blockchain".to_string()
         }
         s if s.contains("docker") => "Docker".to_string(),
+        s if s.contains("website") => "Site web".to_string(),
         s if s.contains("wordpress") => "WordPress".to_string(),
         s if s.contains("ollama") || s.contains("llamacpp") => "IA / LLM".to_string(),
         s if s.contains("front") => "Frontend".to_string(),

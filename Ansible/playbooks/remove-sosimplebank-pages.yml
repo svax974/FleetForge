@@ -1,9 +1,9 @@
 ---
-# Retire https://www.web3c.cc/sosimplebank/legal/ (supprime le dossier du docroot).
+# Retire https://www.web3c.cc/sosimplebank/legal/ (supprime le dossier de chaque proxy).
 #
 #   ./play.sh web3c remove-sosimplebank-pages.yml
 - name: Remove SoSimpleBank pages
-  hosts: www
+  hosts: proxies
   remote_user: "{{ remote_username }}"
   become: true
   roles:

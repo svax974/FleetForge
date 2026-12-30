@@ -1,9 +1,23 @@
 ---
-# Usage: ./play.sh web3c restore-wordpress.yml --limit <target_host> \
+# Usage: ./play.sh web3c restore-wordpress.yml \
 #   -e wp_restore_db_file=../backups/wordpress/wordpress_db_XXXXX.sql.gz \
 #   -e wp_restore_files_file=../backups/wordpress/wordpress_files_XXXXX.tar.gz
+# Garde : l'entrée `www` a pu passer au site statique (famille `website`). Rejouer WordPress y remettrait un service retiré
+# hors service, et son vhost remplacerait celui du site.
+- name: Garde — l'entrée porte bien WordPress
+  hosts: www
+  gather_facts: false
+  tags: [always]
+  tasks:
+    - name: Refuse when the entry now belongs to the static site
+      ansible.builtin.assert:
+        that: "'website' not in (ansible_roles | default([]))"
+        fail_msg: "{{ inventory_hostname }} sert désormais le site statique (famille `website`) : déclarer une AUTRE entrée pour un WordPress."
+        quiet: true
+
+# `www`, jamais `all` : sans --limit, le rôle effaçait le dossier et installait MySQL sur tout le parc.
 - name: Restore WordPress to remote host
-  hosts: all
+  hosts: www
   remote_user: "{{ remote_username }}"
   become: true
   become_method: sudo

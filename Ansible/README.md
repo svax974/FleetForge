@@ -37,12 +37,13 @@ bloque rien. Posé par `setup-server.yml` et par :
     ./play.sh <parc> purge-intrusion-watch.yml --limit <hôte>
 
 - **Lit** : journal sshd et noyau (`[UFW BLOCK]`), `/var/log/fail2ban.log`, journaux nginx natifs (sondes d'une
-  liste fermée, statut >= 400), comptes, groupes, sudoers, `authorized_keys`, ports TCP en écoute hors boucle locale.
+  liste fermée, statut >= 400), comptes, groupes, sudoers, `authorized_keys`, ports TCP en écoute hors boucle locale, et les
+  fichiers du site public là où il est servi (`website`).
 - **Publie** (textfile de node_exporter) : `intrusion_attempts_total{category}`, `intrusion_findings{kind}`,
   `intrusion_watch_source_ok{source}`, `intrusion_watch_{since,last_success}_timestamp_seconds`. Ni adresse, ni compte,
   ni chemin dans les étiquettes : le détail est dans `/var/lib/fleet-intrusion` (root), lu par `ro-gate security`.
 - **Référence** : apprise en silence au premier relevé. Le premier déploiement l'affiche : la RELIRE, une machine déjà
-  compromise y serait « normale ». Un constat reste publié jusqu'à son acceptation par un humain :
+  compromise y serait « normale » (sauf le site public : sa référence est la version déployée). Un constat reste publié jusqu'à son acceptation par un humain :
   `--limit <hôte> -e intrusion_accept=true` (efface et adopte les constats en cours, rien d'autre). Seul un port
   refermé depuis `intrusion_port_finding_hold_hours` (72) s'efface seul.
   `security-ssh`, `security-create-user` et `readonly-user-install` adoptent eux-mêmes leurs changements
@@ -160,6 +161,37 @@ archives ; retirer EN MÊME TEMPS l'entrée d'inventaire ou son `proxy_hostname`
 - Restauration : procédure en tête du script `/usr/local/sbin/sync-backup-<instance>.sh` sur l'hôte. Repointer la
   destination : `deploy-backup.yml --tags retarget --limit sync_servers` (`retarget-backups-web3c.yml` ne couvre
   que les bases PostgreSQL : tradekong, ctdapi, passerelle MCP).
+
+# Site public (famille `website`, web3c)
+
+`www.<domaine>` : pages STATIQUES servies par le nginx de chaque proxy. Remplace un WordPress : plus de PHP, de base,
+de compte ni de port ouvert. Sources : `$WEBSITE_WORKSPACE` (défaut `~/Dev/Apps/web3c-site`).
+
+    ./play.sh web3c deploy-website.yml                                        # construit, contrôle, publie, DNS, vhost, sonde, alertes
+    ./play.sh web3c restore-website.yml -e website_release=<empreinte>        # retour arrière immédiat (5 versions gardées)
+    ./play.sh web3c backup-website.yml                                        # → backups/website/ (poste, hors de git)
+    ./play.sh web3c restore-website.yml -e website_restore_file=<archive>
+    ./play.sh web3c remove-website.yml | purge-website.yml
+
+- **Entrée d'inventaire** `www` : `ansible_roles: [website]`, `proxy_hostname`, `access_mode: public`, sans `app_port` ;
+  `website_apex` (domaine nu redirigé, certificat `apex.<domaine>` dédié), `website_extra_paths` (pages sondées en plus).
+- **Sur chaque proxy** : `/var/www/website/releases/<empreinte>`, `current` (lien, bascule atomique), empreintes attendues dans
+  `/var/lib/website/manifests` ; tout à root.
+- **Pages légales des applications** (`deploy-vxiptv-pages.yml`, `deploy-sosimplebank-pages.yml`) : même vhost, dossier distinct
+  `/var/www/website-pages`. `remove-website.yml` refuse de les couper par surprise.
+- **Supervision** : la sonde se présente comme un visiteur (boucle locale, hors liste blanche) — un filtre posé par erreur se voit
+  (`ServiceDown` / `ServiceCheckFailing`, `service="website"`).
+- **AgentHub** : aucune configuration à faire. L'Infrastructure Manager reçoit ces alertes sous le nom que Prometheus donne à la
+  machine : `monitor` pour proxy1 (même serveur), `proxy3`. Le déploiement échoue si Prometheus ne lit pas la sonde d'un proxy ;
+  la veille d'intrusion des mêmes machines couvre le site (`deploy-intrusion-watch.yml` AVANT : le déploiement du site la vérifie et
+  refuse de publier sans elle, mais ne la pose ni ne la règle — ce serait un contournement pour un compte à qui elle est refusée) :
+  - tentatives (`/.env`, `wp-login.php`, `/wp-json/batch`…) lues dans les journaux nginx, comptées dans le point du matin ;
+  - altération : constat `website_altered`, alerte `IntrusionWebsiteAltered` (critique, jamais inhibée), fichier nommé par le verbe
+    `security`. La référence est la version déployée. Republier RÉPARE les fichiers mais n'efface pas le constat : après
+    vérification, `deploy-intrusion-watch.yml --limit <proxy> -e intrusion_accept=true`.
+  - Non comparés : les pages légales des applications (`/var/www/website-pages`), qui n'ont pas d'empreintes.
+- **Mode d'accès** : poser `access_mode_local` dans CHAQUE `location` du vhost. Un `set` Jinja déborde sur les suivantes : du 19/11
+  au 30/12/2026, le `private` de `/apps/` a fermé tout le site au public.
 
 # BTCPay Server (famille `btcpay`, papanglabs)
 

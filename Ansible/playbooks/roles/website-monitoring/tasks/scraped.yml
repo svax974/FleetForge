@@ -1,0 +1,33 @@
+---
+# Prometheus LIT-IL la sonde de cette machine ? Une sonde juste sur la machine ne prouve rien : au 30/12/2026 celle de proxy3
+# n'avait jamais été lue (port fermé chez l'hébergeur, en amont d'ufw), et le site y aurait été publié sans surveillance.
+- name: Ask Prometheus whether it reads the probe of this machine
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ prometheus_port | default(9090) }}/api/v1/query?query={{ _query | urlencode }}"
+    user: "{{ prometheus_user | default(omit) }}"
+    password: "{{ prometheus_pass | default(omit) }}"
+    force_basic_auth: true
+    return_content: true
+  vars:
+    _query: 'up{job="{{ svcprobe_job }}",instance="{{ svcprobe_instance }}"} == 1'
+  delegate_to: "{{ prometheus_host if prometheus_host in groups['all'] else undef(hint='prometheus_host: not an inventory host') }}"
+  register: webmon_scraped
+  # Une cible tout juste enregistrée n'est lue qu'au cycle suivant.
+  retries: "{{ 1 if ansible_check_mode else 12 }}"
+  delay: 10
+  until: webmon_scraped.json.data.result | default([]) | length > 0
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: [monitoring]
+
+- name: Check Prometheus reads the probe
+  ansible.builtin.assert:
+    that: webmon_scraped.json.data.result | default([]) | length > 0
+    fail_msg: >-
+      Prometheus ne lit pas la sonde de {{ inventory_hostname }} (cible {{ svcprobe_instance }}, port {{ svcprobe_port }}) : le site y serait
+      servi sans surveillance. ufw est posé par ce déploiement ; ouvrir le port chez l'hébergeur (liste de sécurité du réseau) à la
+      seule machine de supervision, puis rejouer avec --tags monitoring.
+    quiet: true
+  ignore_errors: "{{ ansible_check_mode }}"
+  tags: [monitoring]

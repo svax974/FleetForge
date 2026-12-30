@@ -1,0 +1,34 @@
+---
+- name: Check the site entry
+  ansible.builtin.assert:
+    that:
+      - website_entry in hostvars
+      - "'website' in (hostvars[website_entry].ansible_roles | default([]))"
+      - hostvars[website_entry].proxy_hostname | default('') | length > 0
+      - website_root is match('^/var/www/[a-z0-9-]+(?!(?s:.))')
+      - website_state_dir is match('^/var/lib/[a-z0-9-]+(?!(?s:.))')
+      - website_keep_releases | int >= 1
+    fail_msg: >-
+      L'entrée `{{ website_entry }}` doit exister, porter `ansible_roles: [website]` et `proxy_hostname` ; `website_root` et
+      `website_state_dir` sont des dossiers directs de /var/www et /var/lib.
+    quiet: true
+
+- name: Build the site on the control node
+  ansible.builtin.include_tasks: build.yml
+
+- name: Publish the release on this proxy
+  ansible.builtin.include_tasks: release.yml
+
+- name: Remove the local packing directory
+  ansible.builtin.file:
+    path: "{{ website_pack_dir.path }}"
+    state: absent
+  delegate_to: localhost
+  become: false
+  run_once: true
+  check_mode: false
+  changed_when: false
+
+- name: Request the certificate of the bare domain
+  ansible.builtin.include_tasks: apex.yml
+  when: website_apex_domain | length > 0

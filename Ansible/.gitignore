@@ -53,6 +53,7 @@ playbooks/roles/vpn-setup/templates/pritunl.dump
 
 # Sauvegardes locales (base et fichiers WordPress).
 backups/wordpress/
+backups/website/
 
 # Le mot de passe du vault ne doit jamais entrer dans le dépôt, où qu'il soit.
 vault-pass

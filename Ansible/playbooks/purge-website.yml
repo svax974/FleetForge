@@ -1,0 +1,11 @@
+---
+# Tout ce que fait remove-website.yml, plus les versions publiées, leurs empreintes et le certificat du domaine nu.
+# Les sources (poste de contrôle), les sauvegardes locales et l'enregistrement DNS ne sont pas touchés.
+#
+#   ./play.sh web3c purge-website.yml
+- name: Purge the website
+  hosts: proxies
+  remote_user: "{{ remote_username }}"
+  become: true
+  roles:
+    - website-purge

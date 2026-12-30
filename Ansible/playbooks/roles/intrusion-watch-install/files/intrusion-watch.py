@@ -44,11 +44,11 @@ import time
 import urllib.parse
 
 KINDS = ("ssh_login_unknown_source", "new_account", "new_privilege", "authorized_keys_changed",
-         "new_listening_port")
+         "new_listening_port", "website_altered")
 LOGIN_KIND = "ssh_login_unknown_source"
 # Constats d'ÉTAT (comparaison à la référence) : collecteur → kind.
 STATE_KINDS = {"accounts": "new_account", "privileges": "new_privilege", "keys": "authorized_keys_changed",
-               "ports": "new_listening_port"}
+               "ports": "new_listening_port", "website": "website_altered"}
 CATEGORIES = {"ssh": "ssh", "firewall": "firewall", "web": "web", "fail2ban": "ban"}
 
 COMMON_USERS = frozenset((
@@ -73,6 +73,9 @@ PATHS = {
     "sudoers": "/etc/sudoers",
     "sudoers_dir": "/etc/sudoers.d",
     "proc": "/proc",
+    # Site public statique (website-install) : versions publiées, et leurs empreintes hors de la racine web.
+    "website_root": "/var/www/website",
+    "website_state_dir": "/var/lib/website",
 }
 
 # Bornes.
@@ -97,6 +100,8 @@ MAX_ACCEPTED = 50
 ROLE_WINDOW = 2 * 3600
 MAX_SYSTEM_FILE = 4 * 1024 * 1024
 PORT_MEMORY = 30 * 86400
+MAX_SITE_FILES = 5000
+SITE_RECHECK_SECONDS = 3
 
 
 # === Configuration ==========================================================
@@ -139,7 +144,7 @@ def safe(text, limit=64):
 def new_state(now):
     return {"version": 1, "since": now, "last_success": None,
             "counters": {c: 0 for c in CATEGORIES.values()}, "cursors": {}, "files": {},
-            "baseline": {"accounts": None, "privileges": None, "keys": None, "ports": None, "logins": {}},
+            "baseline": {"accounts": None, "privileges": None, "keys": None, "ports": None, "logins": {}, "website": []},
             "findings": {k: {} for k in KINDS}, "unrecorded": {k: 0 for k in KINDS},
             "sources": {}, "tops": {}, "recent": {}, "accepted": [], "last_run": None, "before": None}
 
@@ -150,6 +155,11 @@ def read_state(state_dir, now):
             state = json.load(handle)
         if state.get("version") != 1:
             raise ValueError("version")
+        # État d'avant `website_altered` : complété sur place. Le réapprendre effacerait les constats ouverts.
+        state["baseline"].setdefault("website", [])
+        for kind in KINDS:
+            state["findings"].setdefault(kind, {})
+            state["unrecorded"].setdefault(kind, 0)
         return state
     except FileNotFoundError:
         return new_state(now)
@@ -510,7 +520,7 @@ WEB_LINE = re.compile(r'^(?P<ip>\S+) [^"]*"(?P<request>[^"]*)" (?P<status>\d{3})
 WEB_PROBES = re.compile("|".join((
     r"/\.env(?:$|[./?_~-])", r"/\.git(?:/|$|config)", r"\.\./|\.\.\\", r"phpunit", r"eval-stdin\.php",
     r"wp-login\.php", r"xmlrpc\.php", r"wp-config\.php", r"/etc/passwd", r"/\.aws/", r"/\.ssh/", r"/\.htpasswd",
-    r"/(?:phpmyadmin|pma)(?:/|$)", r"/cgi-bin/", r"/boaform/", r"/actuator/env", r"\$\{jndi:")))
+    r"(?:/wp-json|rest_route=)/batch", r"/(?:phpmyadmin|pma)(?:/|$)", r"/cgi-bin/", r"/boaform/", r"/actuator/env", r"\$\{jndi:")))
 
 
 def fail2ban_line(state, line):
@@ -700,8 +710,80 @@ def collect_ports(cfg, passwd):
     return items
 
 
+MANIFEST_LINE = re.compile(r"(?P<sha>[0-9a-f]{64})  (?P<path>[^\n]+)")
+
+
+def site_files(base):
+    """{chemin relatif: fichier ordinaire ?} de tout ce qui n'est pas un répertoire, sans suivre aucun lien."""
+    found, pending = {}, [""]
+    while pending:
+        folder = pending.pop()
+        with os.scandir(os.path.join(base, folder)) as entries:
+            for entry in entries:
+                path = os.path.join(folder, entry.name)
+                if entry.is_dir(follow_symlinks=False):
+                    pending.append(path)
+                else:
+                    found[path] = entry.is_file(follow_symlinks=False)
+                if len(found) + len(pending) > MAX_SITE_FILES:
+                    raise ValueError("site : trop de fichiers")
+    return found
+
+
+def file_sha(path):
+    digest = hashlib.sha256()
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def site_deviations(paths):
+    """Écarts entre le site SERVI et les empreintes de la version déployée. Pas de site ici : aucun."""
+    def gap(path, why, sha=""):
+        shown = path.encode("utf-8", "backslashreplace").decode()
+        return {f"{shown[:300]} {why} {sha}": {"path": safe(shown, 200), "why": why, **({"sha": sha} if sha else {})}}
+
+    link = os.path.join(paths["website_root"], "current")
+    if not os.path.lexists(link):
+        return {}
+    release = os.path.basename(os.readlink(link)) if os.path.islink(link) else ""
+    if not re.fullmatch(r"[0-9a-f]{16}", release) or os.readlink(link) != f"releases/{release}":
+        return gap("current", "not-a-release")
+    try:
+        lines = read_text(os.path.join(paths["website_state_dir"], "manifests", release + ".sha256")).splitlines()
+        expected = {match["path"]: match["sha"] for match in map(MANIFEST_LINE.fullmatch, lines)}
+    except (OSError, TypeError):  # absentes ou illisibles : rien ne prouve ce qui est servi
+        return gap("manifest", "unreadable")
+    base = os.path.join(paths["website_root"], "releases", release)
+    served, found = site_files(base), {}
+    for path in served.keys() - expected.keys():
+        found.update(gap(path, "added"))
+    for path, sha in expected.items():
+        if path not in served:
+            found.update(gap(path, "missing"))
+            continue
+        actual = file_sha(os.path.join(base, path)) if served[path] else "not-a-file"
+        if actual != sha:
+            found.update(gap(path, "modified", actual[:12]))
+    return found
+
+
+def collect_website(cfg, _passwd):
+    """Un écart n'est retenu que s'il est encore là quelques secondes après : une version en cours de pose n'en est pas un."""
+    try:
+        found = site_deviations(cfg["paths"])
+    except FileNotFoundError:  # version retirée pendant la lecture
+        found = None
+    if found == {}:
+        return {}
+    time.sleep(SITE_RECHECK_SECONDS)
+    again = site_deviations(cfg["paths"])
+    return again if found is None else {item: detail for item, detail in again.items() if item in found}
+
+
 COLLECTORS = {"accounts": collect_accounts, "privileges": collect_privileges, "keys": collect_keys,
-              "ports": collect_ports}
+              "ports": collect_ports, "website": collect_website}
 
 
 def adopt(state, name, item, now):
@@ -721,7 +803,7 @@ def evaluate(cfg, state, name, current, now):
     Un constat reste, même si l'élément a disparu (clé posée puis retirée) : seul l'opérateur l'efface."""
     kind = STATE_KINDS[name]
     findings, base = state["findings"][kind], state["baseline"][name]
-    if base is None:  # premier relevé : appris en silence
+    if base is None:  # premier relevé : appris en silence (jamais le site : sa référence est la version déployée)
         state["baseline"][name] = {i: now for i in current} if name == "ports" else sorted(current)
         return
     if name == "ports":

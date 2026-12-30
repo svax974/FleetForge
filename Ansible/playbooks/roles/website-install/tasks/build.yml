@@ -1,0 +1,78 @@
+---
+# Construit UNE fois sur le poste de contrôle ; joué aussi en `--check` (n'écrit que dans le projet et un dossier
+# temporaire local), sans quoi la simulation ne pourrait pas dire si une nouvelle version partirait.
+- name: Build once, locally
+  run_once: true
+  delegate_to: localhost
+  become: false
+  check_mode: false
+  block:
+    - name: Look for the project
+      ansible.builtin.stat:
+        path: "{{ website_workspace }}/package-lock.json"
+      register: website_lock
+
+    - name: Fail early without the sources
+      ansible.builtin.assert:
+        that: website_lock.stat.exists
+        fail_msg: "Sources du site introuvables dans {{ website_workspace }} (variable d'environnement WEBSITE_WORKSPACE)."
+        quiet: true
+
+    # Dépendances du verrou, sans exécuter leurs scripts d'installation.
+    - name: Install the locked dependencies
+      ansible.builtin.command:
+        cmd: npm ci --ignore-scripts --no-audit --no-fund
+        chdir: "{{ website_workspace }}"
+      changed_when: false
+
+    - name: Build the pages
+      ansible.builtin.command:
+        cmd: npm run build
+        chdir: "{{ website_workspace }}"
+      environment:
+        ASTRO_TELEMETRY_DISABLED: "1"
+      changed_when: false
+
+    # Liens morts, ressources externes, styles ou scripts en ligne, mentions légales obligatoires.
+    - name: Check the pages before publishing
+      ansible.builtin.command:
+        argv: "{{ ['npm', 'run', '-s', 'verify'] + (['--', '--allow-incomplete-legal'] if website_allow_incomplete_legal | bool else []) }}"
+        chdir: "{{ website_workspace }}"
+      changed_when: false
+
+    - name: Create a local packing directory
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: website-
+      register: website_pack_dir
+      changed_when: false
+
+    - name: Pack the pages
+      ansible.builtin.command:
+        argv: [python3, "{{ role_path }}/files/pack.py", "{{ website_workspace }}/dist", "{{ website_pack_dir.path }}"]
+      register: website_pack
+      changed_when: false
+
+    - name: Read the source revision
+      ansible.builtin.command:
+        cmd: git describe --always --dirty --abbrev=12
+        chdir: "{{ website_workspace }}"
+      register: website_revision
+      changed_when: false
+      failed_when: false
+
+- name: Keep the release identifier
+  ansible.builtin.set_fact:
+    website_release_id: "{{ website_pack.stdout | trim }}"
+    website_release_revision: "{{ (website_revision.stdout | default('', true) | trim) or 'sans-git' }}"
+
+- name: Refuse an unexpected release identifier
+  ansible.builtin.assert:
+    that: website_release_id is match('^[0-9a-f]{16}(?!(?s:.))')
+    fail_msg: "Identifiant de version inattendu : {{ website_release_id }}"
+    quiet: true
+
+- name: Report the release
+  ansible.builtin.debug:
+    msg: "Version {{ website_release_id }}, sources {{ website_release_revision }}{{ ' (modifications NON commitées)' if website_release_revision.endswith('-dirty') else '' }}"
+  run_once: true

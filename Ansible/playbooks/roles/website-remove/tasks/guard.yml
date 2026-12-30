@@ -1,0 +1,17 @@
+---
+# Le vhost du site sert aussi les pages légales des applications, que les stores exigent : jamais retirées par surprise.
+- name: Look for application pages served under the same name
+  ansible.builtin.find:
+    paths: "{{ website_pages_root }}"
+    recurse: true
+    patterns: "*.html"
+  register: website_app_pages
+
+- name: Refuse to take application pages offline by surprise
+  ansible.builtin.assert:
+    that: website_app_pages.matched == 0 or website_drop_app_pages | bool
+    fail_msg: >-
+      {{ website_app_pages.matched }} page(s) d'applications sont servies par ce vhost ({{ website_pages_root }}) : les stores
+      exigent qu'elles restent en ligne. Les retirer d'abord (remove-vxiptv-pages.yml, remove-sosimplebank-pages.yml) ou
+      confirmer par -e website_drop_app_pages=true.
+    quiet: true

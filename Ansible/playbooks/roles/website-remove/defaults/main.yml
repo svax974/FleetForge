@@ -1,0 +1,5 @@
+---
+website_entry: www
+# Pages légales d'applications publiées sous le MÊME nom (site-pages-install) : retirer le vhost les met hors ligne.
+website_pages_root: /var/www/website-pages
+website_drop_app_pages: false

@@ -309,9 +309,15 @@ fn get_role_metadata(name: &str) -> (String, String) {
         "docker-repo-purge" => ("Purge registre Docker".into(), "Supprime le conteneur du registre et toutes les images stockées.".into()),
 
         // WordPress
-        "site-pages-install" => ("Pages statiques sur www".into(), "Publie des fichiers statiques (docs légaux d'une application) dans un sous-dossier du docroot WordPress de www, avec .htaccess et réécriture de liens.".into()),
+        "site-pages-install" => ("Pages statiques du site".into(), "Publie des fichiers statiques (docs légaux d'une application) sur chaque proxy, dans un sous-dossier servi par le vhost du site public.".into()),
         "site-pages-remove" => ("Suppression pages statiques".into(), "Supprime le sous-dossier publié par site-pages-install.".into()),
         "site-pages-purge" => ("Purge pages statiques".into(), "Identique à la suppression (aucune donnée hors du dossier).".into()),
+        "website-install" => ("Installation site public".into(), "Construit et contrôle le site statique sur le poste, le publie sur chaque proxy (versions datées par empreinte, bascule par lien) et émet le certificat du domaine nu.".into()),
+        "website-monitoring" => ("Supervision site public".into(), "Sonde le site comme un visiteur sur chaque proxy, publie la version servie et vérifie que la veille d'intrusion couvre ses fichiers.".into()),
+        "website-remove" => ("Suppression site public".into(), "Retire le vhost et la sonde ; versions publiées conservées.".into()),
+        "website-purge" => ("Purge site public".into(), "Retire tout : vhost, sonde, versions, empreintes et certificat du domaine nu.".into()),
+        "website-backup" => ("Sauvegarde site public".into(), "Archive la version servie et les pages des applications sur le poste de contrôle.".into()),
+        "website-restore" => ("Restauration site public".into(), "Remet en service une version présente sur les proxies ou une archive.".into()),
         "wordpress-install" => ("Installation WordPress".into(), "Déploie Apache2, MySQL et WordPress avec configuration complète.".into()),
         "wordpress-security" => ("Sécurité WordPress".into(), "Filtre le port d'Apache (ufw) : proxies, vpns, Prometheus et whitelist.".into()),
         "wordpress-remove" => ("Suppression WordPress".into(), "Arrête et désinstalle Apache2/MySQL (fichiers et BDD préservés).".into()),
@@ -590,6 +596,8 @@ fn categorize(name: &str) -> String {
         "Blockchain".to_string()
     } else if name.starts_with("docker-") {
         "Docker".to_string()
+    } else if name.starts_with("website-") || name.starts_with("site-pages-") {
+        "Site web".to_string()
     } else if name.starts_with("wordpress-") {
         "WordPress".to_string()
     } else if name.starts_with("cloudflare-") {

@@ -1,0 +1,7 @@
+---
+website_root: /var/www/website
+website_state_dir: /var/lib/website
+website_pages_root: /var/www/website-pages
+# Sur le poste de contrôle, hors de git. Rétention en nombre d'archives.
+website_backup_dir: "{{ playbook_dir }}/../backups/website"
+website_backup_keep: 20

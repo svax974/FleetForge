@@ -41,7 +41,7 @@
 # resterait ouvert aux proxies sur un service désinstallé.
 - name: Delete the WordPress ufw rules
   ansible.builtin.shell: |
-    for n in $(ufw status numbered | grep -E "WordPress - " | sed -E 's/^\[ *([0-9]+)\].*/\1/' | sort -rn); do
+    for n in $(ufw status numbered | grep -E "WordPress - |[]] "{{ wp_port | quote }}/tcp | sed -E 's/^\[ *([0-9]+)\].*/\1/' | sort -rn); do
       ufw --force delete "$n"
     done
   become: true

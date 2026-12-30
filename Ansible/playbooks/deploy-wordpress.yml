@@ -8,6 +8,19 @@
 #   ./play.sh web3c deploy-wordpress.yml --tags proxy-conf    # rejouer seulement le vhost
 #   ./play.sh web3c deploy-wordpress.yml --tags monitoring    # réarmer la supervision
 
+# Garde : l'entrée `www` a pu passer au site statique (famille `website`). Rejouer WordPress y remettrait un service retiré
+# hors service, et son vhost remplacerait celui du site.
+- name: Garde — l'entrée porte bien WordPress
+  hosts: www
+  gather_facts: false
+  tags: [always]
+  tasks:
+    - name: Refuse when the entry now belongs to the static site
+      ansible.builtin.assert:
+        that: "'website' not in (ansible_roles | default([]))"
+        fail_msg: "{{ inventory_hostname }} sert désormais le site statique (famille `website`) : déclarer une AUTRE entrée pour un WordPress."
+        quiet: true
+
 # ── Contrôle préalable (OBLIGATOIRE, voir CLAUDE.md) ───────────────────────
 - name: Contrôle préalable
   hosts: www

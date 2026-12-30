@@ -15,9 +15,11 @@
   remote_user: "{{ remote_username }}"
   become: true
   tasks:
+    # Pas si l'entrée est passée au site statique : ce vhost est alors le sien.
     - name: Remove the www vhost
       ansible.builtin.include_role:
         name: proxy-update
         tasks_from: remove-one-site
       vars:
         site: www.conf
+      when: "'website' not in (hostvars['www'].ansible_roles | default([]))"
