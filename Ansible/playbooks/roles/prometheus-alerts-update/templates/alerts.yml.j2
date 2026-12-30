@@ -1916,18 +1916,21 @@ groups:
             fréquente : mot de passe d'application révoqué. Plus aucun rapport
             n'est dépouillé tant que ça dure.
 
+      # Le seuil porte sur le DOMAINE (des envois répartis entre plusieurs adresses comptent ensemble) ; l'alerte
+      # nomme les trois adresses les plus actives, sans quoi il faut interroger Prometheus pour savoir qui envoie.
       - alert: DmarcUnalignedMail
         expr: >-
-          sum by (domain) (dmarc_unaligned_messages_recent{job="dmarc"})
-          > {{ prom_alert_dmarc_unaligned_threshold }}
+          topk by (domain) (3, sum by (domain, source_ip) (dmarc_unaligned_messages_recent{job="dmarc"}))
+          and on (domain)
+          (sum by (domain) (dmarc_unaligned_messages_recent{job="dmarc"}) > {{ prom_alert_dmarc_unaligned_threshold }})
         for: 15m
         labels:
           severity: warning
         annotations:
-          summary: "{{ '{{' }} $value {{ '}}' }} messages non alignés pour {{ '{{' }} $labels.domain {{ '}}' }}"
+          summary: "Non alignés pour {{ '{{' }} $labels.domain {{ '}}' }} : {{ '{{' }} $value {{ '}}' }} depuis {{ '{{' }} $labels.source_ip {{ '}}' }}"
           description: >-
             Des messages se réclamant de ce domaine ont échoué à DMARC sur les
-            derniers jours. Identifier les émetteurs :
+            derniers jours, au-delà du seuil. Tous les émetteurs :
             sum by (source_ip) (dmarc_unaligned_messages_recent{domain="{{ '{{' }} $labels.domain {{ '}}' }}"}).
             Un transfert (liste de diffusion, redirection) casse SPF
             légitimement — relever prom_alert_dmarc_unaligned_threshold si le

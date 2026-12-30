@@ -17,4 +17,11 @@
     # fichier devenu invisible.
     copytruncate
     su {{ brk_user }} {{ brk_user }}
+{% if brk_log_max_age_days | int > 0 %}
+    # Les limites ci-dessus valent PAR fichier : BRK en ouvre un par jour, qu'on ne fait plus tourner une fois vidé, et
+    # ses copies resteraient pour toujours (16,6 Gio sur brk1 le 2026-12-30). Seul l'âge les borne.
+    lastaction
+        find {{ brk_dir }}/logs -maxdepth 1 -type f -name '*.txt*' -mtime +{{ brk_log_max_age_days | int }} -delete
+    endscript
+{% endif %}
 }

@@ -82,3 +82,5 @@ brk_journal_error: "journal"
 brk_logrotate: true
 brk_logrotate_rotate: 7
 brk_logrotate_maxsize: "200M"
+# Âge au-delà duquel tout journal ou copie est supprimé (0 = jamais). `rotate` ne le fait pas pour les jours passés.
+brk_log_max_age_days: 7
