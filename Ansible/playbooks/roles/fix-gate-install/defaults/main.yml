@@ -1,0 +1,11 @@
+---
+# Compte des CORRECTIFS VALIDÉS (OpenClaw, commande Telegram `/fix`). Sa clé ne lance que `fix-gate`, qui n'admet
+# qu'une liste fermée d'actions de réparation (voir files/fix-gate.py). Séparé du compte lecture seule : la clé qui
+# répare n'est pas celle dont dispose le modèle.
+fix_gate_user: openclaw-fix
+fix_gate_script: /usr/local/bin/fix-gate
+# Clé publique du parc, écrite par openclaw-install (`openclaw_fix_enabled`), à committer dans le dépôt privé.
+fix_gate_key_file: "{{ playbook_dir }}/../keys/{{ parc_name }}/fix/id_openclaw_fix.pub"
+# Adresses d'où la clé est admise. Vide : aucun compte, toute clé retirée.
+fix_gate_from: []
+fix_gate_origin_pattern: '^[0-9A-Fa-f.:]+(/[0-9]{1,3})?(?!(?s:.))'

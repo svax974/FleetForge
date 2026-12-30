@@ -44,4 +44,15 @@ voir les defaults d'`openclaw-install`) sans ouvrir le port d'Alertmanager.
 La règle vaut pour l'ADRESSE, pas pour le compte : toute clé déjà autorisée
 depuis cette adresse (une clé de contrôle, `from=`) redevient joignable.
 
+## `<parc>/fix/` : correctifs validés
+
+`id_openclaw_fix.pub`, écrite par `openclaw-install` (`openclaw_fix_enabled`),
+est posée par `deploy-fix-gate.yml` sur le compte `openclaw-fix`, depuis les
+seules adresses de `fix_gate_from`. La clé ne lance que `fix-gate` : démarrer un
+service tombé, redémarrer un conteneur en panne, libérer de la place. La clé
+privée reste sur le serveur OpenClaw, hors de portée des agents ; rien ne
+s'exécute sans `/fix` puis sa confirmation, envoyés par l'administrateur en
+conversation privée. Désactiver : `openclaw_fix_enabled: false`, rejouer
+`deploy-openclaw.yml`, puis `deploy-fix-gate.yml` pour retirer la clé partout.
+
 Le contenu de ce dossier est gitignoré : il décrit qui accède au parc.

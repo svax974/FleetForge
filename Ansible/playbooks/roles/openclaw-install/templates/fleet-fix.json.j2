@@ -1,0 +1,7 @@
+{{ {
+  'approver': openclaw_heartbeat_to | string,
+  'hosts': openclaw_fleet_hosts,
+  'ssh_config': openclaw_fleet_fix_ssh_config,
+  'store': openclaw_home ~ '/.openclaw/state/fleet-proposals.json',
+  'log_file': openclaw_home ~ '/.openclaw/state/fleet-fix.log'
+} | to_nice_json }}

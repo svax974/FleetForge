@@ -23,6 +23,13 @@
     - "{{ openclaw_home }}/.openclaw/state/fleet-journal.json"
     - "{{ openclaw_home }}/.openclaw/state/fleet-journal.msg"
     - "{{ openclaw_home }}/.openclaw/state/fleet-watch.msg"
+    - "{{ openclaw_home }}/.openclaw/extensions/fleet-fix"
+    - "{{ openclaw_home }}/.openclaw/bin/fleet-fix.py"
+    - "{{ openclaw_home }}/.openclaw/bin/fleet-fix.json"
+    - "{{ openclaw_home }}/.openclaw/state/fleet-proposals.json"
+    - "{{ openclaw_home }}/.openclaw/state/fleet-fix.log"
+    - "{{ openclaw_home }}/.ssh/id_openclaw_fix"
+    - "{{ openclaw_home }}/.ssh/id_openclaw_fix.pub"
     - "{{ openclaw_home }}/.gateway_token"
     - "{{ openclaw_home }}/.openclaw.env"
     - "{{ openclaw_home }}/.provider-batch.json"
@@ -40,6 +47,14 @@
 - name: Remove the public key from the parc read-only keys
   ansible.builtin.file:
     path: "{{ playbook_dir }}/../keys/{{ parc_name }}/readonly/id_openclaw.pub"
+    state: absent
+  delegate_to: localhost
+  become: false
+
+# Sans la clé publique du parc, `deploy-fix-gate.yml` retire la clé des correctifs de chaque serveur.
+- name: Withdraw the fix public key from the parc keys
+  ansible.builtin.file:
+    path: "{{ playbook_dir }}/../keys/{{ parc_name }}/fix/id_openclaw_fix.pub"
     state: absent
   delegate_to: localhost
   become: false

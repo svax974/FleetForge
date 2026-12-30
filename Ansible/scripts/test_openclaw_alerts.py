@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -175,6 +176,69 @@ class Journal(unittest.TestCase):
             self.assertIn(kept, out)
         self.assertIn("4 ligne(s) de bruit", out.splitlines()[0])
 
+    def test_every_container_is_read_with_customer_data_masked(self):
+        docker = ("#!/bin/sh\n"
+                  'if [ "$1" = ps ]; then echo web; echo db; exit 0; fi\n'
+                  'for last; do :; done\n'
+                  'if [ "$last" = db ]; then echo "2026-12-30T15:00:00.1Z LOG: ready"; exit 0; fi\n'
+                  "cat <<'EOF'\n"
+                  "2026-12-30T15:00:00.1Z ERROR login failed for 203.0.113.9 from 10.0.0.5 user 0f8fad5b-d9cb-469f-a165-70867728950e\n"
+                  "2026-12-30T15:00:01.1Z ERROR payout to 1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2 refused [2001:db8:1:2::9]\n"
+                  "2026-12-30T15:00:01.5Z ERROR client_198.51.100.7 via 2001:db8::1 at Add::add\n"
+                  "2026-12-30T15:00:02.1Z LOG all good\n"
+                  "EOF\n")
+        with tempfile.TemporaryDirectory() as folder:
+            script(os.path.join(folder, "docker"), docker)
+            out = {}
+            for command in ("logs containers 1h", "logs docker web 1h"):
+                env = dict(os.environ, SSH_ORIGINAL_COMMAND=command, PATH=folder + os.pathsep + os.environ["PATH"])
+                out[command] = subprocess.run([sys.executable, "-I", "-W", "error", GATE], env=env, check=True,
+                                              capture_output=True, text=True, timeout=30).stdout
+        for text in out.values():
+            for leaked in ("203.0.113.9", "198.51.100.7", "0f8fad5b", "1BvBMSEY", "2001:db8", "all good"):
+                self.assertNotIn(leaked, text)
+            for kept in ("10.0.0.5", "[IP]", "[UUID]", "[ADDRESS]", "[IP6]", "Add::add"):
+                self.assertIn(kept, text)
+        head = out["logs containers 1h"].splitlines()
+        self.assertIn("3 motif(s), 3 affiché(s)", head[0])
+        self.assertIn(" web: ERROR login failed", "".join(head[1:]))
+
+    def test_secrets_are_masked_in_their_awkward_forms(self):
+        secrets = {
+            'body {\\"password\\":\\"hunter2secret\\"}': "hunter2",
+            'error password="my secret phrase" rejected': "phrase",
+            "error password         : padded99 rejected": "padded99",
+            "error Cookie: a=1; session=sess-FAKE; connect.sid=sid-FAKE": "sid-FAKE",
+            "error bot 123456789:AAFakeFakeFakeFakeFakeFakeFakeFake12 refused": "AAFake",
+            "error POST /bot123456789:BBFakeFakeFakeFakeFakeFakeFakeFake12 401": "BBFake",
+            "error reset https://x.test/r?token=FAKE123&u=jdoe failed": "jdoe",
+            "error query failed parameters: ['John', 'Doe']": "John",
+        }
+        out = self.run_gate("logs journal 1h all", [f"2026-12-30T15:00:00+01:00 box app[1]: {line}" for line in secrets])
+        for line, leaked in secrets.items():
+            self.assertNotIn(leaked, out, line)
+
+    def test_container_logs_mask_personal_data_and_the_journal_keeps_byte_sizes(self):
+        lines = ["ERROR callback +33 6 12 34 56 78 unreachable", "ERROR payout FR7630006000011234567890189 refused",
+                 "ERROR card 4111 1111 1111 1111 declined", "ERROR peer ip:2a01:e0a:1b2:3c4d:5e6f:7a8b:9c0d:def0 lost"]
+        with tempfile.TemporaryDirectory() as folder:
+            script(os.path.join(folder, "docker"), "#!/bin/sh\ncat <<'EOF'\n"
+                   + "\n".join(f"2026-12-30T15:00:00.1Z {line}" for line in lines) + "\nEOF\n")
+            env = dict(os.environ, SSH_ORIGINAL_COMMAND="logs docker web 1h all",
+                       PATH=folder + os.pathsep + os.environ["PATH"])
+            out = subprocess.run([sys.executable, "-I", GATE], env=env, check=True, capture_output=True, text=True,
+                                 timeout=30).stdout
+        for leaked in ("12 34 56", "3000600001", "1111 1111", "2a01:e0a"):
+            self.assertNotIn(leaked, out)
+        size = self.run_gate("logs journal 1h all", ["2026-12-30T15:00:00+01:00 box du[1]: warning size=4398046511104"])
+        self.assertIn("size=4398046511104", size)
+
+    def test_a_hostile_line_costs_little(self):
+        lines = ["2026-12-30T15:00:00+01:00 box app[1]: " + "pass" * 1000] * 300
+        started = time.monotonic()
+        self.run_gate("logs journal 1h all", lines)
+        self.assertLess(time.monotonic() - started, 10)
+
     def test_all_still_shows_everything_and_addresses_stay_masked(self):
         out = self.run_gate("logs journal 1h all")
         self.assertIn("UFW BLOCK", out)
@@ -306,6 +370,11 @@ class Reader(unittest.TestCase):
         # fleet-ssh : le journal de l'hôte est le fichier de son nom ; absent, la connexion échoue.
         script(self.path("fleet-ssh"),
                f'#!/bin/sh\necho "$1 $4" >> "{self.folder.name}/windows"\n'
+               f'if [ "$3" = containers ]; then\n'
+               f'  [ -f "{self.folder.name}/nodocker-$1" ] && {{ echo "docker ne répond pas"; exit 1; }}\n'
+               f'  [ -f "{self.folder.name}/c-$1" ] && exec cat "{self.folder.name}/c-$1"\n'
+               f'  echo "# 0 ligne(s) retenue(s) sur 0, 0 motif(s), 0 affiché(s) — x"; exit 0\n'
+               f'fi\n'
                f'[ -f "{self.folder.name}/j-$1" ] || {{ echo "Connection timed out" >&2; exit 255; }}\n'
                f'cat "{self.folder.name}/j-$1"\n')
         script(self.path("openclaw"),
@@ -337,7 +406,8 @@ class Reader(unittest.TestCase):
                 json.dump(state, handle)
         return state
 
-    def run_reader(self):
+    def run_reader(self, **more):
+        self.settings.update(more)
         config = {"hosts": ["box", "other"], "fleet_ssh": self.path("fleet-ssh"), "window_minutes": 70,
                   "forget_days": 7, "max_pending": 500,
                   "max_analyses_per_day": 6, "max_lines": 80, "max_lines_per_host": 10, "renotify_hours": 6,
@@ -436,6 +506,19 @@ class Reader(unittest.TestCase):
         self.assertEqual(asked["other"], "70m")
         self.assertIn(asked["box"], ("189m", "190m", "191m"))
 
+    def test_container_errors_are_analysed_and_a_dead_docker_keeps_the_system_journal(self):
+        with open(self.path("c-box"), "w", encoding="utf-8") as handle:
+            handle.write("# 1 ligne(s) retenue(s) sur 1, 1 motif(s), 1 affiché(s) — x\n"
+                         "     3  2026-12-30T15:00:00.1Z web: ERROR database unreachable\n")
+        self.run_reader(containers=True)
+        self.assertIn("box x3 web: ERROR database unreachable", self.asked())
+        self.assertIn("disk sda1 error", self.asked())
+        open(self.path("nodocker-other"), "w").close()
+        self.journal("other", "new network error")
+        self.run_reader()
+        self.assertIn("new network error", self.asked())
+        self.assertEqual(self.state()["fails"], {"other": 1})
+
     def test_motifs_the_gate_did_not_show_are_said(self):
         self.journal("box", hidden=12)
         calls = self.run_reader()
@@ -457,7 +540,7 @@ class Reader(unittest.TestCase):
         self.assertEqual(self.run_reader(), [])
         calls = self.run_reader()
         self.assertEqual([call[0] for call in calls], ["message"])
-        self.assertIn("other : Connection timed out", calls[0][-1])
+        self.assertIn("other : journal : Connection timed out", calls[0][-1])
         self.assertEqual(self.run_reader(), [])
         self.age_notices()
         self.assertEqual([call[0] for call in self.run_reader()], ["message"])
@@ -533,6 +616,14 @@ class Configuration(unittest.TestCase):
         self.assertEqual(self.journal["hosts"], ["am1"])
         self.assertIn("où <machine> est le premier mot de la ligne.", self.journal["prompt"])
         self.assertIn("logs journal", self.journal["prompt"])
+
+    def test_fixes_are_offered_only_when_enabled(self):
+        self.assertIsNone(self.render()["fix"])
+        self.assertNotIn("CORRECTIF", self.journal["prompt"])
+        config = self.render(openclaw_fix_enabled=True)
+        self.assertEqual(config["fix"]["hosts"], ["am1"])
+        for prompt in (config["prompt"], self.journal["prompt"]):
+            self.assertIn("CORRECTIF <machine> <action> [cible]", prompt)
 
     def test_the_prompt_keeps_prometheus_when_its_tools_are_given(self):
         config = self.render(openclaw_fleetwatch_source="alertmanager")

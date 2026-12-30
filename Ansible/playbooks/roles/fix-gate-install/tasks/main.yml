@@ -1,0 +1,77 @@
+---
+# Voir defaults/main.yml. Le compte n'existe qu'avec la clé des correctifs du parc et au moins une adresse d'origine :
+# sans l'une des deux, toute clé déjà posée est retirée.
+
+- name: Read the fix key of the parc
+  ansible.builtin.set_fact:
+    fix_gate_key: "{{ lookup('ansible.builtin.file', fix_gate_key_file, errors='ignore') | default('', true) | trim }}"
+
+- name: Check the fix key and the addresses of its client
+  ansible.builtin.assert:
+    that:
+      - fix_gate_key == '' or fix_gate_key is match('^ssh-ed25519 [A-Za-z0-9+/]+={0,2}( [A-Za-z0-9_.@-]+)?(?!(?s:.))')
+      - fix_gate_from | reject('match', fix_gate_origin_pattern) | list | length == 0
+    fail_msg: "Clé ou adresses des correctifs non admises : une clé ed25519, des adresses IP ou des CIDR."
+    quiet: true
+
+- name: Install the fix account
+  when: fix_gate_key | length > 0 and fix_gate_from | length > 0
+  block:
+    - name: Install the fix gate
+      ansible.builtin.copy:
+        src: fix-gate.py
+        dest: "{{ fix_gate_script }}"
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Record foreign changes before this role makes its own
+      ansible.builtin.include_role:
+        name: intrusion-watch-install
+        tasks_from: before
+
+    - name: Create the fix account {{ fix_gate_user }}
+      ansible.builtin.user:
+        name: "{{ fix_gate_user }}"
+        shell: /bin/bash
+        password_lock: true
+        create_home: true
+      register: fix_account
+
+    - name: Allow the fix gate, and only it, through sudo
+      ansible.builtin.copy:
+        content: |
+          # Géré par Ansible — fix-gate-install
+          Defaults!{{ fix_gate_script }} env_keep += "SSH_ORIGINAL_COMMAND"
+          {{ fix_gate_user }} ALL=(root) NOPASSWD: {{ fix_gate_script }} ""
+        dest: "/etc/sudoers.d/{{ fix_gate_user }}"
+        owner: root
+        group: root
+        mode: "0440"
+        validate: "/usr/sbin/visudo -cf %s"
+      register: fix_sudoers
+
+    - name: Authorize the fix key, bound to the gate and to its client
+      ansible.posix.authorized_key:
+        user: "{{ fix_gate_user }}"
+        state: present
+        exclusive: true
+        key: >-
+          restrict,command="/usr/bin/sudo -n {{ fix_gate_script }}",from="{{ fix_gate_from | join(',') }}" {{ fix_gate_key }}
+      register: fix_keys
+
+- name: Revoke the fix key when the parc declares none
+  ansible.builtin.file:
+    path: "/home/{{ fix_gate_user }}/.ssh/authorized_keys"
+    state: absent
+  when: fix_gate_key | length == 0 or fix_gate_from | length == 0
+
+# Compte, règle sudo et clé posés par ce rôle : pas des constats d'intrusion.
+- name: Let the intrusion watch adopt the fix account
+  ansible.builtin.include_role:
+    name: intrusion-watch-install
+    tasks_from: accept
+  vars:
+    intrusion_accept_kinds: [new_account, new_privilege, authorized_keys_changed]
+  # Seulement si ce passage a changé quelque chose : adopter à chaque rejeu couvrirait un ajout étranger.
+  when: (fix_account | default({})) is changed or (fix_sudoers | default({})) is changed or (fix_keys | default({})) is changed

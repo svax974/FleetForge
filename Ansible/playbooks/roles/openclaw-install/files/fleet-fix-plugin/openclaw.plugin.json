@@ -1,0 +1,14 @@
+{
+  "id": "fleet-fix",
+  "name": "Fleet fix",
+  "version": "1.0.0",
+  "description": "Commande /fix : applique, sur ordre de l'administrateur, un correctif proposé par la veille du parc.",
+  "activation": {
+    "onStartup": true
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  }
+}

@@ -133,14 +133,14 @@ pub fn validate(verb: &str, args: &[String]) -> Result<()> {
     }
     match verb {
         "logs" => match args.first().map(String::as_str) {
-            Some("journal") => check_log_tail(&args[1..]),
+            Some("journal" | "containers") => check_log_tail(&args[1..]),
             Some("unit" | "docker") => {
                 if !args.get(1).is_some_and(|t| is_name(t)) {
                     return refuse(verb, "nom d'unité ou de conteneur attendu");
                 }
                 check_log_tail(&args[2..])
             }
-            _ => refuse(verb, "journal | unit NOM | docker NOM attendu"),
+            _ => refuse(verb, "journal | containers | unit NOM | docker NOM attendu"),
         },
         "status" if args.len() == 1 && is_name(&args[0]) => Ok(()),
         "status" => refuse(verb, "un nom d'unité systemd attendu"),
@@ -326,6 +326,7 @@ mod tests {
         for (verb, args) in [
             ("logs", v(&["journal"])),
             ("logs", v(&["journal", "1d", "all"])),
+            ("logs", v(&["containers", "1h", "all"])),
             ("logs", v(&["unit", "fleetforge.service", "30m"])),
             ("logs", v(&["docker", "searxng", "all", "2h"])),
             ("status", v(&["nginx"])),

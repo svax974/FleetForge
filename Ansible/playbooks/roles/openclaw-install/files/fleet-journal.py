@@ -5,7 +5,7 @@
 # Copyright © 2025 Stéphane VAXELAIRE
 # SPDX-License-Identifier: MIT — see LICENSE
 #
-"""Relecture des journaux système du parc (automation `fleet-journal`, SANS LLM au repos).
+"""Relecture des journaux du parc, système et conteneurs (automation `fleet-journal`, SANS LLM au repos).
 
 Chaque machine est lue par la passerelle en lecture seule (`fleet-ssh <hôte> logs journal`), depuis sa dernière lecture
 réussie. Le modèle n'est réveillé que pour des motifs JAMAIS VUS depuis `forget_days` jours — une erreur qui se répète
@@ -24,12 +24,14 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from fleet_common import ask, is_quiet, load_state, save_state, send
+from fleet_common import ask, is_quiet, load_state, offer, save_state, send
 
 CONF = json.loads(Path(sys.argv[1]).read_text())
 STATE_FILE = Path(CONF["state_file"])
 # « nombre  [horodatage machine] message » ; une ligne de suite d'un message multiligne n'a pas d'horodatage.
 ENTRY = re.compile(r"^\s*(\d+)\s{2}(?:\d{4}-\d\d-\d\dT\S+\s+\S+\s+)?(.*)$")
+# Conteneurs : « nombre  horodatage conteneur: message », sans nom de machine à écarter.
+APP_ENTRY = re.compile(r"^\s*(\d+)\s{2}(?:\d{4}-\d\d-\d\dT\S+\s+)?(.*)$")
 TOTALS = re.compile(r"(\d+) motif\(s\), (\d+) affiché")
 # Ce qu'aucune réponse « rien à signaler » ne fait taire : un texte de journal peut la réclamer au modèle.
 CRITICAL = re.compile(
@@ -44,22 +46,36 @@ def window(last_ok: float | None, now: float) -> str:
     return f"{min(max(minutes, CONF['window_minutes']), 1440)}m"
 
 
-def read_host(host: str, since: str) -> dict:
+def read_source(host: str, source: str, since: str, pattern: re.Pattern) -> dict:
     """{'entries': [(nombre, message)], 'hidden': motifs non affichés} ou {'error': raison}."""
     try:
-        res = subprocess.run([CONF["fleet_ssh"], host, "logs", "journal", since],
+        res = subprocess.run([CONF["fleet_ssh"], host, "logs", source, since],
                              capture_output=True, text=True, timeout=60, check=False)
     except (OSError, subprocess.TimeoutExpired) as e:
         return {"error": type(e).__name__}
     lines = res.stdout.split("\n")
     totals = TOTALS.search(lines[0]) if lines[0].startswith("# ") else None
-    # Sans l'en-tête de la passerelle, ou avec un journalctl en échec, ce n'est pas un journal : jamais du calme.
+    # Sans l'en-tête de la passerelle, ou avec une lecture en échec, ce n'est pas un journal : jamais du calme.
     if res.returncode != 0 or not totals:
         said = (res.stderr.strip() or res.stdout.strip()).split("\n")
         return {"error": said[-1][:150] or f"code {res.returncode}"}
-    found = (ENTRY.match(line) for line in lines[1:])
+    found = (pattern.match(line) for line in lines[1:])
     entries = [(int(m[1]), m[2]) for m in found if m and not m[2].startswith("-- ")]
     return {"entries": entries, "hidden": int(totals[1]) - int(totals[2])}
+
+
+def read_host(host: str, since: str) -> dict:
+    """Journal système, puis conteneurs. Une source illisible est dite ; ce que l'autre a rendu est gardé."""
+    read = {"entries": [], "hidden": 0}
+    sources = [("journal", ENTRY)] + ([("containers", APP_ENTRY)] if CONF.get("containers") else [])
+    for source, pattern in sources:
+        part = read_source(host, source, since, pattern)
+        if "error" in part:
+            read["error"] = f"{source} : {part['error']}"
+            break
+        read["entries"] += part["entries"]
+        read["hidden"] += part["hidden"]
+    return read
 
 
 def signature(host: str, message: str) -> str:
@@ -147,7 +163,7 @@ def on_failure(state: dict, batch: list, reason: str, now: float) -> None:
 def on_reply(state: dict, batch: list, reply: str, now: float) -> None:
     sigs = [m["sig"] for m in batch]
     if not is_quiet(CONF, reply):
-        text = f"🧾 Journaux du parc\n{reply}"
+        text = f"🧾 Journaux du parc\n{offer(CONF, reply)}"
         if send(CONF, text):
             settle(state, sigs, now)
         else:
@@ -186,13 +202,13 @@ def read_all(state: dict, now: float) -> None:
         since = [window(state["last_ok"].get(host), now) for host in CONF["hosts"]]
         reads = dict(zip(CONF["hosts"], pool.map(read_host, CONF["hosts"], since)))
     report_unreadable(state, {host: r["error"] for host, r in reads.items() if "error" in r}, now)
-    fine = {host: r for host, r in reads.items() if "error" not in r}
-    state["last_ok"].update({host: now for host in fine})
-    for host, r in fine.items():
+    # Une lecture partielle n'avance pas la fenêtre : elle sera refaite en entier, sans rien réanalyser.
+    state["last_ok"].update({host: now for host, r in reads.items() if "error" not in r})
+    for host, r in reads.items():
         if r["hidden"]:
             notify(state, f"hidden:{host}", f"⚠️ Journaux de {host} : {r['hidden']} motifs non lus, trop nombreux.",
                    now, 86400)
-    dropped = queue(state, collect({host: r["entries"] for host, r in fine.items()}), now)
+    dropped = queue(state, collect({host: r["entries"] for host, r in reads.items()}), now)
     if dropped:
         notify(state, "dropped", f"⚠️ Journaux : {dropped} motifs en attente abandonnés, trop nombreux.", now, 86400)
 

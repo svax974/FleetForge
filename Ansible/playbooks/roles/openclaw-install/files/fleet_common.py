@@ -8,8 +8,13 @@
 
 Posé à côté d'elles : Python cherche les modules dans le dossier du script lancé.
 """
+import contextlib
+import fcntl
 import json
+import re
+import secrets
 import subprocess
+import time
 import uuid
 from pathlib import Path
 
@@ -72,3 +77,82 @@ def ask(conf: dict, message: str) -> tuple[bool, str]:
     # La cause est souvent sur stderr (réflexion refusée, crédit épuisé) : « réponse vide » ne dit rien.
     cause = reply or " ".join((res.stderr.strip().splitlines() or [""])[-1].split())[:200]
     return False, late if "timed out" in cause else f"analyse impossible ({cause or 'réponse vide'})"
+
+
+# === Correctifs proposés =====================================================
+#
+# Le modèle ne fait que PROPOSER, par une ligne « CORRECTIF <machine> <action> [cible] » ; rien ne s'exécute sans la
+# commande `/fix <code>` de l'administrateur (voir fleet-fix.py). Les codes et les libellés que lit l'administrateur
+# viennent d'ici, jamais du texte du modèle.
+
+# action → (forme de la cible, libellé). Le catalogue de `fix-gate`, qui revérifie tout sur la machine.
+FIXES = {
+    "start-unit": (r"[A-Za-z0-9][A-Za-z0-9_.@:-]{0,120}\.service", "démarrer le service {}"),
+    "restart-container": (r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", "redémarrer le conteneur {}"),
+    "vacuum-journal": (None, "réduire le journal système à 1 Go"),
+    "apt-clean": (None, "vider le cache des paquets"),
+    "prune-images": (None, "supprimer les images Docker sans nom"),
+    "prune-build-cache": (None, "vider le cache de construction Docker"),
+}
+PROPOSAL = re.compile(r"^\W*CORRECTIF\s+([\w.-]+)\s+([a-z-]+)(?:\s+([\w.@:-]+))?\W*$")
+MAX_PROPOSALS = 3
+PROPOSAL_TTL_S = 86400
+
+
+@contextlib.contextmanager
+def locked(path: Path):
+    """L'état lu, modifié puis réécrit sans qu'un autre processus s'intercale."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path.with_name(path.name + ".lock"), "w", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = load_state(path)
+        yield state
+        save_state(path, state)
+
+
+def describe(proposal: dict) -> str:
+    return f"{proposal['host']} : {FIXES[proposal['action']][1].format(proposal['target'])}"
+
+
+def admitted(hosts: list, host: str, action: str, target: str) -> bool:
+    if host not in hosts or action not in FIXES:
+        return False
+    shape = FIXES[action][0]
+    return not target if shape is None else bool(re.fullmatch(shape, target))
+
+
+def register(path: Path, wanted: list, now: float) -> list:
+    """(code, proposition) pour chaque correctif, le code déjà en attente étant repris plutôt que doublé."""
+    out = []
+    with locked(path) as store:
+        for code in [c for c, p in store.items() if now - p["at"] > 7 * PROPOSAL_TTL_S]:
+            del store[code]
+        for host, action, target in wanted:
+            same = [c for c, p in store.items() if (p["host"], p["action"], p["target"]) == (host, action, target)
+                    and p["status"] == "pending" and now - p["at"] < PROPOSAL_TTL_S]
+            code = same[0] if same else secrets.token_hex(4)
+            store[code] = {"host": host, "action": action, "target": target, "at": now, "status": "pending"}
+            out.append((code, store[code]))
+    return out
+
+
+def offer(conf: dict, reply: str) -> str:
+    """La réponse du modèle sans ses lignes de correctif, suivie des commandes de ceux que le catalogue admet."""
+    kept, wanted = [], []
+    for line in reply.splitlines():
+        found = PROPOSAL.match(line.replace("`", ""))
+        if found:
+            wanted.append((found[1], found[2], found[3] or ""))
+        # Ni ligne de correctif, ni « /fix » écrit par le modèle : un code ne vient que d'ici.
+        elif "/fix" not in line.lower():
+            kept.append(line)
+    text = "\n".join(kept).strip()
+    fix = conf.get("fix")
+    if not fix:
+        return text
+    wanted = [w for w in dict.fromkeys(wanted) if admitted(fix["hosts"], *w)][:MAX_PROPOSALS]
+    if not wanted:
+        return text
+    offers = register(Path(fix["store"]), wanted, time.time())
+    return f"{text}\n\n🔧 Correctifs, à appliquer sur votre ordre (24 h) :\n" + "\n".join(
+        f"`/fix {code}` — {describe(p)}" for code, p in offers)

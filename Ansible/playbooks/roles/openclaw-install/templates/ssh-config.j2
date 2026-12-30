@@ -1,5 +1,5 @@
 # {{ ansible_managed }} — openclaw-install
-# Lu UNIQUEMENT par fleet-ssh (`ssh -F`), jamais par le ssh ordinaire de srvc.
+# Lu UNIQUEMENT par fleet-ssh ou fleet-fix (`ssh -F`), jamais par un ssh ordinaire.
 {% for h in openclaw_fleet_hosts %}
 Host {{ h }}
   HostName {{ hostvars[h].ansible_host | default(h) }}
@@ -7,8 +7,8 @@ Host {{ h }}
 {% endfor %}
 
 Host *
-  User {{ openclaw_ssh_user }}
-  IdentityFile {{ openclaw_ssh_key }}
+  User {{ fleet_config_user | default(openclaw_ssh_user) }}
+  IdentityFile {{ fleet_config_identity | default(openclaw_ssh_key) }}
   IdentitiesOnly yes
   BatchMode yes
   ConnectTimeout 8

@@ -31,3 +31,4 @@ Moyens à ta disposition, déjà configurés — ne les cherche pas, ne cherche 
 {% endif %}
 {% endif %}
 - Dépôt FleetForge (rôles, playbooks, règles d'alerte ; sans inventaire ni variables du parc) : {{ openclaw_repo_dir }}, à lire avec l'outil `read` — seul répertoire qu'il peut ouvrir. `read` n'ouvre que des FICHIERS, jamais un répertoire : l'index {{ openclaw_repo_index }} liste les playbooks et les fichiers de chaque rôle, pars de là pour trouver un chemin. Les playbooks se lancent depuis le poste de l'opérateur, pas d'ici : ne cherche pas `play.sh`.
+{% include 'fix-usage.j2' %}

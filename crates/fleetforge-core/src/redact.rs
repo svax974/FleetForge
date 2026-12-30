@@ -37,11 +37,31 @@ const MAX_PEM_LINES: usize = 100;
 fn rules() -> &'static [(Regex, &'static str)] {
     static RULES: OnceLock<Vec<(Regex, &'static str)>> = OnceLock::new();
     RULES.get_or_init(|| {
-        let key_value = format!(r#"(?i)({SECRET_KEY}[\w-]*["']?\s*[:=]\s*["']?)[^\s"',;&]+"#);
+        // Valeur entre guillemets, JSON échappé compris, espaces comprises. ro-gate dit « jusqu'au même guillemet »
+        // par une référence arrière, absente de `regex` : un motif par guillemet.
+        let head = format!(r#"(?i)({SECRET_KEY}[\w-]*\\{{0,3}}["']?\s{{0,30}}[:=]\s{{0,30}}\\{{0,3}}"#);
+        let double_quoted = format!(r#"{head}")(?:[^"\\]|\\{{1,3}}[^"\\]){{1,200}}"#);
+        let single_quoted = format!(r#"{head}')(?:[^'\\]|\\{{1,3}}[^'\\]){{1,200}}"#);
+        let key_value = format!(
+            r#"(?i)({SECRET_KEY}[\w-]*\\{{0,3}}["']?\s{{0,30}}[:=]\s{{0,30}}\\{{0,3}}["']?)[^\s"',;&]+"#
+        );
         [
             (r"(?i)\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{8,}", "${1} [REDACTED]"),
             (r"(://)[^/\s:@]+:[^/\s@]+@", "${1}[REDACTED]@"),
+            // Un témoin de session en compte plusieurs, séparés par « ; » : tout ce qui suit l'en-tête part.
+            (r#"(?i)(cookie\\{0,3}["']?\s{0,30}[:=]\s{0,30}).+"#, "${1}[REDACTED]"),
+            (double_quoted.as_str(), "${1}[REDACTED]"),
+            (single_quoted.as_str(), "${1}[REDACTED]"),
             (key_value.as_str(), "${1}[REDACTED]"),
+            // Jeton de bot Telegram, avec ou sans `bot` devant.
+            (r"(^|[^\w-])(?:bot)?[0-9]{8,12}:[A-Za-z0-9_-]{30,64}", "${1}[REDACTED-KEY]"),
+            (
+                r"\b(?:whsec|rk_live|rk_test)_[A-Za-z0-9]{16,}|\bAIza[0-9A-Za-z_-]{30,}",
+                "[REDACTED-KEY]",
+            ),
+            // Paramètres d'URL (jetons de réinitialisation) et de requêtes SQL.
+            (r#"\?[A-Za-z0-9_%.-]{1,60}=[^\s"'<>]*"#, "?[REDACTED-QUERY]"),
+            (r#"(?i)(parameters"?\s{0,3}:\s{0,3})\[.*"#, "${1}[REDACTED]"),
             (
                 r"\b(?:sk|nvapi|llmpt|ghp|gho|github_pat|xox[abprs])[-_][A-Za-z0-9_-]{16,}",
                 "[REDACTED-KEY]",
@@ -159,6 +179,23 @@ mod tests {
         assert!(one("key sk-abcdefghijklmnopqrstuv").contains("[REDACTED-KEY]"));
         assert!(one(&"a1".repeat(20)).contains("[REDACTED-HEX]"));
         assert!(one(&format!("x {}", "Xy9".repeat(15))).contains("[REDACTED-BLOB]"));
+    }
+
+    #[test]
+    fn secrets_are_masked_in_their_awkward_forms() {
+        for (line, leaked) in [
+            (r#"body {\"password\":\"hunter2secret\"}"#, "hunter2"),
+            (r#"password="my secret phrase" rejected"#, "phrase"),
+            ("password         : padded99", "padded99"),
+            ("Cookie: a=1; session=sess-FAKE; connect.sid=sid-FAKE", "sid-FAKE"),
+            ("bot 123456789:AAFakeFakeFakeFakeFakeFakeFakeFake12 refused", "AAFake"),
+            ("POST /bot123456789:BBFakeFakeFakeFakeFakeFakeFakeFake12 401", "BBFake"),
+            ("reset https://x.test/r?token=FAKE123&u=jdoe failed", "jdoe"),
+            ("query failed parameters: ['John', 'Doe']", "John"),
+        ] {
+            let out = one(line);
+            assert!(!out.contains(leaked), "{out}");
+        }
     }
 
     #[test]

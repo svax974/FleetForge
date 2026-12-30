@@ -230,6 +230,10 @@ openclaw_fleetjournal_enabled: false
 openclaw_fleetjournal_every: 1h
 # Fenêtre lue au minimum, plus large que la période ; après une lecture manquée, elle remonte à la dernière réussie.
 openclaw_fleetjournal_window_minutes: 70
+# Journaux des conteneurs aussi. Leurs lignes d'erreur partent chez le fournisseur du modèle : adresses IP publiques,
+# e-mails, identifiants, téléphones et adresses Bitcoin y sont masqués, pas les noms ni le texte libre. Les services
+# hors conteneur (nginx, API PapangMetrics) passent par le journal système, où les adresses IP restent.
+openclaw_fleetjournal_containers: false
 # Motifs en attente d'analyse conservés.
 openclaw_fleetjournal_max_pending: 500
 openclaw_fleetjournal_forget_days: 7
@@ -401,3 +405,11 @@ openclaw_main_agent_tools:
 
 # La veille exige l'alerte `Watchdog` (règles : `prom_alert_watchdog_enabled`) et dit quand elle disparaît.
 openclaw_fleetwatch_expect_watchdog: false
+
+# Correctifs validés : l'analyse propose des actions d'une liste fermée, et la commande Telegram `/fix <code>` de
+# `openclaw_heartbeat_to`, elle seule, les exécute par le compte `openclaw-fix` (rôle fix-gate-install).
+openclaw_fix_enabled: false
+openclaw_fix_ssh_key: "{{ openclaw_home }}/.ssh/id_openclaw_fix"
+# Doit valoir `fix_gate_user` de fix-gate-install.
+openclaw_fix_ssh_user: openclaw-fix
+openclaw_fleet_fix_ssh_config: /etc/openclaw/fleet-fix.conf

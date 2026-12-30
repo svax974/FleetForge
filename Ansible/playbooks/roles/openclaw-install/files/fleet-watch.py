@@ -29,7 +29,7 @@ import urllib.request
 from pathlib import Path
 
 import fleet_common as common
-from fleet_common import ask, is_quiet
+from fleet_common import ask, is_quiet, offer
 
 CONF = json.loads(Path(sys.argv[1]).read_text())
 STATE_FILE = Path(CONF["state_file"])
@@ -209,7 +209,7 @@ def main() -> int:
             return 0
         sent = True
     else:
-        sent = send(f"{reply}\n{more}".strip())
+        sent = send(f"{offer(CONF, reply)}\n{more}".strip())
     # Message non parti : retenté dans une heure, pas à chaque passage (chaque reprise relance une analyse payante).
     notified_at = now if sent else now - CONF["renotify_hours"] * 3600 + 3600
     state.pop("quiet", None)

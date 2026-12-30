@@ -25,6 +25,7 @@ import os
 import pwd
 import re
 import shlex
+import signal
 import socket
 import subprocess
 import sys
@@ -36,6 +37,7 @@ USAGE = """Verbes disponibles (lecture seule, sorties caviardées) :
   logs journal [DURÉE] [all]            journal système, priorité <= warning
   logs unit UNITÉ [DURÉE] [all]         journal d'une unité systemd
   logs docker CONTENEUR [DURÉE] [all]   journaux d'un conteneur
+  logs containers [DURÉE] [all]         journaux de tous les conteneurs démarrés
   status UNITÉ                          état d'une unité systemd
   containers                            conteneurs (nom, image, état, ports)
   stats                                 CPU/mémoire des conteneurs
@@ -55,6 +57,8 @@ MAX_LINE_LEN = 300
 MAX_RAW_LEN = 4096  # avant les masques : une ligne démesurée ne doit pas les ralentir
 MAX_HTTP_BYTES = 16384
 MAX_PEM_LINES = 100
+# Aucune demande ne vit au-delà : l'appelant abandonne à 60 s, et le processus tourne en root.
+DEADLINE_S = 55
 
 # `alerts` : réponse d'Alertmanager lue en entier, réduite à ces champs, plus graves d'abord.
 ALERT_PORT = 9093
@@ -108,8 +112,19 @@ REDACTIONS = [
     (re.compile(r"(invalid protocol identifier).*", re.I), r"\1 [REDACTED-TEXT]"),
     (re.compile(r"\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{8,}", re.I), r"\1 [REDACTED]"),
     (re.compile(r"(://)[^/\s:@]+:[^/\s@]+@"), r"\1[REDACTED]@"),
-    (re.compile(r"(" + SECRET_KEY + r"[\w-]*[\"']?\s*[:=]\s*[\"']?)[^\s\"',;&]+", re.I),
+    # Un témoin de session en compte plusieurs, séparés par « ; » : tout ce qui suit l'en-tête part.
+    (re.compile(r"(cookie\\{0,3}[\"']?\s{0,30}[:=]\s{0,30}).+", re.I), r"\1[REDACTED]"),
+    # Valeur entre guillemets, JSON échappé compris : masquée jusqu'au guillemet fermant, espaces comprises. Les
+    # suites sont bornées : sans borne, une ligne faite de « passpass… » coûte un carré de sa longueur.
+    (re.compile(r"(" + SECRET_KEY + r"[\w-]{0,40}\\{0,3}[\"']?\s{0,30}[:=]\s{0,30}\\{0,3}([\"']))(?:(?!\\{0,3}\2).){1,200}",
+                re.I), r"\1[REDACTED]"),
+    (re.compile(r"(" + SECRET_KEY + r"[\w-]{0,40}\\{0,3}[\"']?\s{0,30}[:=]\s{0,30}\\{0,3}[\"']?)[^\s\"',;&]+", re.I),
      r"\1[REDACTED]"),
+    (re.compile(r"(?<![\w-])(?:bot)?\d{8,12}:[A-Za-z0-9_-]{30,64}"), "[REDACTED-KEY]"),
+    (re.compile(r"\b(?:whsec|rk_live|rk_test)_[A-Za-z0-9]{16,}|\bAIza[0-9A-Za-z_-]{30,}"), "[REDACTED-KEY]"),
+    # Paramètres d'URL (jetons de réinitialisation) et de requêtes SQL.
+    (re.compile(r"\?(?=[\w%.-]{1,60}=)[^\s\"'<>]{1,500}"), "?[REDACTED-QUERY]"),
+    (re.compile(r"(parameters\"?\s{0,3}:\s{0,3})\[.*", re.I), r"\1[REDACTED]"),
     # Adresse e-mail, `%40` des URL compris ; pas une unité systemd (`getty@tty1.service`). Un seul départ par suite de
     # caractères : sinon le coût est quadratique sur une ligne hostile, et la passerelle tourne en root.
     (re.compile(r"(?<![\w.+-])[\w.+-]+(?:@|%40)"
@@ -124,6 +139,24 @@ REDACTIONS = [
     (re.compile(r"\b[A-Fa-f0-9]{32,}\b"), "[REDACTED-HEX]"),
     (re.compile(r"[A-Za-z0-9+/_-]{40,}={0,2}"), "[REDACTED-BLOB]"),
 ]
+# Journaux applicatifs : ils portent des données de clients, masquées EN PLUS avant de quitter la machine. Les adresses
+# privées et de bouclage restent : elles servent au diagnostic.
+APP_REDACTIONS = [
+    (re.compile(r"(?<![\d.])(?!(?:10|127|0|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.)(?:\d{1,3}\.){3}\d{1,3}(?!\.?\d)"), "[IP]"),
+    (re.compile(r"(?<![0-9A-Fa-f]:)(?<!\w)(?:[0-9A-Fa-f]{1,4}:){3,7}(?::?[0-9A-Fa-f]{1,4}){0,4}"), "[IP6]"),
+    # Forme abrégée (`2001:db8::1`), avec au moins un chiffre pour épargner `Add::add`.
+    (re.compile(r"(?<![0-9A-Fa-f]:)(?<!\w)(?=[0-9A-Fa-f:]{0,40}\d)(?:[0-9A-Fa-f]{1,4}:){1,6}:"
+                r"(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,5})?(?![\w:])"), "[IP6]"),
+    (re.compile(r"(?<![\w.+-])(?:\+\d{1,3}[ .-]?(?:\d[ .-]?){8,11}\d|0[1-9](?:[ .-]\d{2}){4})(?!\w)"), "[REDACTED-PHONE]"),
+    (re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?\b"), "[REDACTED-IBAN]"),
+    (re.compile(r"\b(?:4\d{3}|5[1-5]\d{2}|3[47]\d{2})(?:[ -]?\d{4}){2}[ -]?\d{1,4}\b"), "[REDACTED-CARD]"),
+    (re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"), "[UUID]"),
+    (re.compile(r"\b(?:bc1[a-z0-9]{11,87}|[13][A-HJ-NP-Za-km-z1-9]{25,34})\b"), "[ADDRESS]"),
+]
+# Par conteneur : lignes lues (les dernières), motifs gardés en mémoire, motifs rendus.
+CONTAINER_TAIL = "5000"
+CONTAINER_SHAPES = 500
+CONTAINER_PATTERNS = 8
 PEM_BEGIN = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
 PEM_END = re.compile(r"-----END [A-Z ]*PRIVATE KEY-----")
 
@@ -133,8 +166,9 @@ def usage() -> None:
     sys.exit(2)
 
 
-def clean(lines):
-    """Caviarde et tronque chaque ligne ; écarte les blocs de clé privée."""
+def clean(lines, extra=()):
+    """Caviarde et tronque chaque ligne ; écarte les blocs de clé privée. `extra` passe APRÈS les secrets : avant,
+    un masque applicatif pouvait couper une clé en deux et la rendre méconnaissable."""
     pem = 0
     for line in lines:
         line = line.rstrip("\n")[:MAX_RAW_LEN]
@@ -143,7 +177,7 @@ def clean(lines):
         if pem:
             pem = 0 if PEM_END.search(line) else pem - 1
             continue
-        for rx, repl in REDACTIONS:
+        for rx, repl in (*REDACTIONS, *extra):
             line = rx.sub(repl, line)
         yield line[:MAX_LINE_LEN]
 
@@ -178,11 +212,11 @@ def shape(line: str) -> str:
     return re.sub(r"\d+", "N", line)
 
 
-def summarize(lines, select: bool, quiet: bool = False) -> None:
+def summarize(lines, select: bool, quiet: bool = False, extra=()) -> None:
     """Regroupe les lignes par motif (chiffres neutralisés) : compte + dernière occurrence."""
     total = kept = noise = 0
     seen = {}
-    for line in clean(lines):
+    for line in clean(lines, extra):
         total += 1
         if quiet and NOISE.search(line) and not SIGNAL.search(line):
             noise += 1
@@ -201,6 +235,50 @@ def summarize(lines, select: bool, quiet: bool = False) -> None:
         print(f"{count:>6}  {line}")
 
 
+def docker_logs(name: str, since: str) -> list:
+    return ["docker", "logs", "--timestamps", "--since", since, "--tail", CONTAINER_TAIL, name]
+
+
+def running_containers() -> list:
+    """Noms des conteneurs démarrés. Sans docker, aucun ; un docker qui ne répond pas est un échec, jamais du calme."""
+    try:
+        listed = subprocess.run(["docker", "ps", "--format", "{{.Names}}"], capture_output=True, text=True, timeout=20)
+    except FileNotFoundError:
+        return []
+    except subprocess.TimeoutExpired:
+        listed = None
+    if listed is None or listed.returncode != 0:
+        print("docker ne répond pas")
+        sys.exit(1)
+    return sorted(name for name in listed.stdout.split() if NAME.match(name))
+
+
+def container_logs(since: str, select: bool) -> None:
+    """Motifs d'erreur de chaque conteneur, servis à tour de rôle : un bavard n'évince pas les autres."""
+    total = kept = motifs = 0
+    ranked = []
+    for name in running_containers():
+        seen = {}
+        for line in clean(stream(docker_logs(name, since)), APP_REDACTIONS):
+            total += 1
+            if select and not SELECT.search(line):
+                continue
+            kept += 1
+            stamp, _, message = line.partition(" ")
+            key = shape(message)
+            if key in seen or len(seen) < CONTAINER_SHAPES:
+                entry = seen.setdefault(key, [0, ""])
+                entry[0] += 1
+                entry[1] = f"{stamp} {name[:60]}: {message}"[:MAX_LINE_LEN]
+        motifs += len(seen)
+        ranked.append(sorted(seen.values(), key=lambda e: -e[0])[:CONTAINER_PATTERNS])
+    rounds = [entry for i in range(CONTAINER_PATTERNS) for top in ranked for entry in top[i:i + 1]][:MAX_PATTERNS]
+    print(f"# {kept} ligne(s) retenue(s) sur {total}, {motifs} motif(s), "
+          f"{len(rounds)} affiché(s) — nombre et dernière occurrence")
+    for count, line in rounds:
+        print(f"{count:>6}  {line}")
+
+
 def no_args(args: list) -> None:
     if args:
         usage()
@@ -210,15 +288,15 @@ def logs(args: list) -> None:
     # `all` et non `--all` : fleet-ssh, côté agent, refuse tout argument en option.
     # Après le nom de l'unité ou du conteneur seulement : un conteneur peut
     # s'appeler « all ».
-    start = 1 if args[:1] == ["journal"] else 2
+    start = 1 if args[:1] in (["journal"], ["containers"]) else 2
     select = "all" not in args[start:]
     args = args[:start] + [a for a in args[start:] if a != "all"]
-    if not args or args[0] not in ("journal", "unit", "docker"):
+    if not args or args[0] not in ("journal", "unit", "docker", "containers"):
         usage()
     kind, rest = args[0], args[1:]
     target = None
     quiet = kind == "journal" and select
-    if kind != "journal":
+    if kind in ("unit", "docker"):
         if not rest or not NAME.match(rest[0]):
             usage()
         target, rest = rest[0], rest[1:]
@@ -228,10 +306,14 @@ def logs(args: list) -> None:
     if not match:
         usage()
     n, unit = int(match.group(1)), match.group(2)
-    if kind == "docker":
+    if kind in ("docker", "containers"):
         # Go n'a pas d'unité « jour ».
         since = f"{n * 24}h" if unit == "d" else f"{n}{unit}"
-        cmd = ["docker", "logs", "--timestamps", "--since", since, target]
+        if kind == "containers":
+            container_logs(since, select)
+        else:
+            summarize(stream(docker_logs(target, since)), select, extra=APP_REDACTIONS)
+        return
     else:
         since = f"-{n}{SYSTEMD_UNITS[unit]}"
         cmd = ["journalctl", "--no-pager", "-o", "short-iso", "--since", since]
@@ -772,6 +854,8 @@ VERBS = {"logs": logs, "status": status, "containers": containers, "stats": stat
 
 
 def main() -> None:
+    # SIGALRM non traité : le processus est tué, l'appelant voit un échec et non un journal calme.
+    signal.alarm(DEADLINE_S)
     try:
         argv = shlex.split(os.environ.get("SSH_ORIGINAL_COMMAND", ""))
     except ValueError:

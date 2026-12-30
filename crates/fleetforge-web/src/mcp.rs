@@ -258,7 +258,8 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             "ssh_diagnose",
             "Read-only diagnostic on a host through its ro-gate gateway (forced command, closed verbs, \
              redacted output). Verbs: logs journal [DURATION] [all] | logs unit NAME [DURATION] [all] | \
-             logs docker NAME [DURATION] [all], status UNIT, containers, stats, firewall, system, disk \
+             logs docker NAME [DURATION] [all] | logs containers [DURATION] [all] (error lines of every running \
+             container), status UNIT, containers, stats, firewall, system, disk \
              (what fills the disks and what is reclaimable, in bytes: filesystems, Docker images, build \
              cache, stopped containers, unused volumes, journal, apt cache, old kernels, /var/log, \
              disabled snaps, biggest directories of the fullest filesystem; reads only, ~40 s at most), \

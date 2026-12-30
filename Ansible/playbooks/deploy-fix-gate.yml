@@ -1,0 +1,7 @@
+---
+- name: Deploy the validated-fix SSH account
+  hosts: all
+  remote_user: "{{ remote_username }}"
+  become: true
+  roles:
+    - fix-gate-install

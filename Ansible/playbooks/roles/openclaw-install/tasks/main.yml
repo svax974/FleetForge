@@ -502,6 +502,194 @@
     mode: "0755"
   become: true
 
+# === Correctifs validés (`/fix`) ===
+# Clé SÉPARÉE de la clé de lecture, et commande hors de la liste blanche des agents : le modèle propose, seul un message
+# de l'administrateur exécute. La clé publique part dans keys/<parc>/fix/, posée par `deploy-fix-gate.yml`.
+- name: Install the validated-fix command
+  when: openclaw_fix_enabled | bool
+  tags: [fleet-watch]
+  block:
+    - name: Check what the fix command needs
+      ansible.builtin.assert:
+        that:
+          # Un identifiant de personne : un canal ou un groupe (négatif) laisserait ses membres valider.
+          - openclaw_heartbeat_to | string is match('^[1-9][0-9]*$')
+          - openclaw_heartbeat_target == 'telegram'
+          - openclaw_fleetwatch_source != 'fleetforge'
+        fail_msg: "openclaw_fix_enabled exige un destinataire Telegram (openclaw_heartbeat_to) et l'accès fleet-ssh."
+
+    - name: Generate the fix SSH key (no passphrase)
+      ansible.builtin.command:
+        cmd: >-
+          {{ openclaw_as_user }} ssh-keygen -q -t ed25519 -N '' -C {{ ('openclaw-fix@' ~ inventory_hostname) | quote }}
+          -f {{ openclaw_fix_ssh_key | quote }}
+        creates: "{{ openclaw_fix_ssh_key }}"
+      become: true
+
+    - name: Read the public half of the fix key
+      ansible.builtin.command:
+        cmd: "{{ openclaw_as_user }} cat {{ (openclaw_fix_ssh_key ~ '.pub') | quote }}"
+      become: true
+      register: openclaw_fix_public_file
+      changed_when: false
+      check_mode: false
+
+    - name: Refuse anything but a single plain public key for the fixes
+      vars:
+        public_key: "{{ openclaw_fix_public_file.stdout.split()[0:2] | join(' ') }}"
+      ansible.builtin.assert:
+        that: public_key is match('^ssh-ed25519 [A-Za-z0-9+/]+={0,2}(?!(?s:.))')
+        fail_msg: "Clé publique des correctifs inattendue : une seule clé ed25519 est acceptée."
+        quiet: true
+
+    - name: Ensure the parc fix keys folder exists
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/../keys/{{ parc_name }}/fix"
+        state: directory
+        mode: "0755"
+      delegate_to: localhost
+      become: false
+
+    - name: Copy the fix public key to the parc keys
+      ansible.builtin.copy:
+        content: "{{ openclaw_fix_public_file.stdout.split()[0:2] | join(' ') }} openclaw-fix@{{ inventory_hostname }}\n"
+        dest: "{{ playbook_dir }}/../keys/{{ parc_name }}/fix/id_openclaw_fix.pub"
+        mode: "0644"
+      delegate_to: localhost
+      become: false
+
+    - name: Render the fix SSH configuration
+      ansible.builtin.template:
+        src: ssh-config.j2
+        dest: "{{ openclaw_fleet_fix_ssh_config }}"
+        owner: root
+        group: root
+        mode: "0644"
+      become: true
+      vars:
+        fleet_config_user: "{{ openclaw_fix_ssh_user }}"
+        fleet_config_identity: "{{ openclaw_fix_ssh_key }}"
+
+    - name: Deploy the fix command and its configuration
+      ansible.builtin.include_tasks:
+        file: put-file.yml
+        apply:
+          tags: [fleet-watch]
+      loop:
+        - name: fleet-fix.py
+          content: "{{ lookup('ansible.builtin.file', 'fleet-fix.py', rstrip=False) }}"
+          mode: "0750"
+        - name: fleet-fix.json
+          content: "{{ lookup('ansible.builtin.template', 'fleet-fix.json.j2') }}"
+          mode: "0640"
+      loop_control:
+        loop_var: openclaw_fix_file
+        label: "{{ openclaw_fix_file.name }}"
+      vars:
+        openclaw_file_dest: "{{ openclaw_home }}/.openclaw/bin/{{ openclaw_fix_file.name }}"
+        openclaw_file_content: "{{ openclaw_fix_file.content }}"
+        openclaw_file_mode: "{{ openclaw_fix_file.mode }}"
+
+    - name: Create the fix plugin directory
+      ansible.builtin.command:
+        cmd: "{{ openclaw_as_user }} install -d -m 0755 .openclaw/extensions .openclaw/extensions/fleet-fix"
+      become: true
+      changed_when: false
+
+    - name: Deploy the fix plugin
+      ansible.builtin.include_tasks:
+        file: put-file.yml
+        apply:
+          tags: [fleet-watch]
+      loop: [index.js, package.json, openclaw.plugin.json]
+      loop_control:
+        loop_var: openclaw_plugin_file
+      vars:
+        openclaw_file_dest: "{{ openclaw_home }}/.openclaw/extensions/fleet-fix/{{ openclaw_plugin_file }}"
+        openclaw_file_content: "{{ lookup('ansible.builtin.file', 'fleet-fix-plugin/' ~ openclaw_plugin_file, rstrip=False) }}"
+        openclaw_file_mode: "0644"
+        openclaw_file_notify: [restart openclaw gateway]
+
+# Posée à la main dans `extensions/`, donc de provenance inconnue d'OpenClaw : la passerelle ne la charge qu'activée
+# nommément (constaté sur 2026.12.16). `plugins.allow` bornerait aussi les extensions fournies.
+- name: Read whether the fix plugin is enabled
+  ansible.builtin.command:
+    cmd: "{{ openclaw_as_user }} {{ openclaw_binary | quote }} config get plugins.entries.fleet-fix.enabled"
+  become: true
+  register: openclaw_fix_plugin_state
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: [fleet-watch]
+
+- name: Enable the fix plugin so the gateway loads it
+  ansible.builtin.command:
+    cmd: "{{ openclaw_as_user }} {{ openclaw_binary | quote }} plugins enable fleet-fix"
+  become: true
+  changed_when: true
+  when:
+    - openclaw_fix_enabled | bool
+    - openclaw_fix_plugin_state.stdout | default('') | trim != 'true'
+  notify: restart openclaw gateway
+  tags: [fleet-watch]
+
+- name: Forget the fix plugin entry when fixes are disabled
+  ansible.builtin.command:
+    cmd: "{{ openclaw_as_user }} {{ openclaw_binary | quote }} config unset plugins.entries.fleet-fix"
+  become: true
+  changed_when: true
+  when:
+    - not (openclaw_fix_enabled | bool)
+    - openclaw_fix_plugin_state.stdout | default('') | trim | length > 0
+  notify: restart openclaw gateway
+  tags: [fleet-watch]
+
+# L'agent de discussion écrit dans la même conversation : un bouton « Voir le détail » peut envoyer une commande.
+- name: Read the Telegram inline buttons setting
+  ansible.builtin.command:
+    cmd: "{{ openclaw_as_user }} {{ openclaw_binary | quote }} config get channels.telegram.capabilities.inlineButtons"
+  become: true
+  register: openclaw_inline_current
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: openclaw_fix_enabled | bool
+  tags: [fleet-watch]
+
+- name: Turn Telegram inline buttons off while fixes can be applied from the chat
+  ansible.builtin.command:
+    cmd: >-
+      {{ openclaw_as_user }} {{ openclaw_binary | quote }} config set channels.telegram.capabilities.inlineButtons off
+  become: true
+  changed_when: true
+  when:
+    - openclaw_fix_enabled | bool
+    - openclaw_inline_current.stdout | default('') | trim | replace('"', '') != 'off'
+  notify: restart openclaw gateway
+  tags: [fleet-watch]
+
+# Désactivé : la commande, la clé privée et la clé publique du parc disparaissent. `deploy-fix-gate.yml`, rejoué
+# ensuite, retire la clé de chaque serveur.
+- name: Remove the fix command, plugin and key when fixes are disabled
+  ansible.builtin.command:
+    cmd: >-
+      {{ openclaw_as_user }} rm -rf .openclaw/extensions/fleet-fix .openclaw/bin/fleet-fix.py
+      .openclaw/bin/fleet-fix.json {{ openclaw_fix_ssh_key | quote }} {{ (openclaw_fix_ssh_key ~ '.pub') | quote }}
+    removes: "{{ openclaw_home }}/.openclaw/extensions/fleet-fix"
+  become: true
+  when: not (openclaw_fix_enabled | bool)
+  notify: restart openclaw gateway
+  tags: [fleet-watch]
+
+- name: Withdraw the fix public key from the parc keys
+  ansible.builtin.file:
+    path: "{{ playbook_dir }}/../keys/{{ parc_name }}/fix/id_openclaw_fix.pub"
+    state: absent
+  delegate_to: localhost
+  become: false
+  when: not (openclaw_fix_enabled | bool)
+  tags: [fleet-watch]
+
 # Agent dédié à fleet-watch (voir defaults). Workspace et base propres : ni la
 # mémoire, ni les skills, ni l'historique de `main`. Création une fois.
 - name: Create the watch agent

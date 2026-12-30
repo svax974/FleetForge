@@ -1,0 +1,3 @@
+{% if openclaw_fix_enabled | bool %}
+- Correctifs : si l'une de ces actions règle un problème que tu as constaté, termine par une ligne par action, exactement `CORRECTIF <machine> <action> [cible]` (trois au plus). Actions : `start-unit <nom.service>` (service activé mais à terre), `restart-container <nom>` (conteneur de service arrêté ou en mauvaise santé), `vacuum-journal`, `apt-clean`, `prune-images`, `prune-build-cache` (libérer de la place). Rien d'autre n'est exécutable et rien ne s'exécute sans l'accord de l'administrateur ; n'en propose aucune pour une base TimescaleDB, et n'écris jamais de commande « /fix ».
+{% endif %}
