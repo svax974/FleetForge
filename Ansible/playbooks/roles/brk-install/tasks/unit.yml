@@ -1,0 +1,21 @@
+---
+# Unité systemd de BRK : importée par main.yml, et jouée seule par
+# update-service-units.yml.
+
+- name: Deploy BRK systemd service
+  ansible.builtin.template:
+    src: brk.service
+    dest: /etc/systemd/system/brk.service
+    owner: root
+    group: root
+    mode: '0644'
+  become: true
+  notify: restart brk
+
+- name: Enable and start BRK
+  ansible.builtin.systemd:
+    name: brk
+    state: started
+    enabled: true
+    daemon_reload: true
+  become: true

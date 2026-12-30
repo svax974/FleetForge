@@ -1,0 +1,21 @@
+---
+# Unité systemd de l'API : importée par main.yml, et jouée seule par
+# update-service-units.yml (sans toucher au code ni à la base).
+
+- name: Deploy API systemd service
+  ansible.builtin.template:
+    src: papangmetrics-api.service
+    dest: /etc/systemd/system/papangmetrics-api.service
+    owner: root
+    group: root
+    mode: '0644'
+  become: true
+  notify: restart papangmetrics-api
+
+- name: Enable and start API
+  ansible.builtin.systemd:
+    name: papangmetrics-api
+    state: started
+    enabled: true
+    daemon_reload: true
+  become: true

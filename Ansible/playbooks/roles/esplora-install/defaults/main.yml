@@ -94,8 +94,6 @@ esplora_hostname: "esplora.{{ domain_name }}"
 # freellm_allowed_proxies).
 esplora_allowed_proxies: "{{ groups['proxies'] | default([]) }}"
 
-# Garde-fou anti-boucle de crash — même raisonnement que BRK (brk-install/
-# defaults) : la fenêtre doit rester nettement supérieure à
-# RestartSec × burst, sinon la limite ne se déclenche jamais.
-esplora_start_limit_interval: 1800
-esplora_start_limit_burst: 5
+# Plafond (en secondes) de l'attente entre deux redémarrages, sans limite au
+# nombre d'essais (voir esplora.service).
+esplora_restart_max_delay: 300

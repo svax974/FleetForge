@@ -1,0 +1,21 @@
+---
+# Unité systemd de l'ETL : importée par main.yml, et jouée seule par
+# update-service-units.yml (sans toucher au code ni à la base).
+
+- name: Deploy ETL systemd service
+  ansible.builtin.template:
+    src: papangmetrics-etl.service
+    dest: /etc/systemd/system/papangmetrics-etl.service
+    owner: root
+    group: root
+    mode: '0644'
+  become: true
+  notify: restart papangmetrics-etl
+
+- name: Enable and start ETL
+  ansible.builtin.systemd:
+    name: papangmetrics-etl
+    state: started
+    enabled: true
+    daemon_reload: true
+  become: true

@@ -1,0 +1,35 @@
+---
+# Repose les unités systemd de BRK et de PapangMetrics (politique de redémarrage)
+# SANS toucher au binaire, au code, à la base ni à la supervision.
+#
+#   ./play.sh papanglabs update-service-units.yml --check --diff
+#   ./play.sh papanglabs update-service-units.yml          # redémarre les services dont l'unité change
+#   ./play.sh papanglabs update-service-units.yml -e brk_restart_on_change=false -e pm_restart_on_change=false
+#                                                          # daemon-reload seul : suffit à la politique de redémarrage
+#
+# BRK est visé par son GROUPE : deploy-brk.yml ne connaît que brk1, pas brk2 qui
+# sert l'ETL.
+- name: Unité BRK
+  hosts: brks
+  remote_user: "{{ remote_username }}"
+  gather_facts: false
+  tasks:
+    - name: BRK systemd unit
+      ansible.builtin.include_role:
+        name: brk-install
+        tasks_from: unit
+
+- name: Unités PapangMetrics
+  hosts: papangmetrics1
+  remote_user: "{{ remote_username }}"
+  gather_facts: false
+  tasks:
+    - name: API systemd unit
+      ansible.builtin.include_role:
+        name: papangmetrics-api-install
+        tasks_from: unit
+
+    - name: ETL systemd unit
+      ansible.builtin.include_role:
+        name: papangmetrics-etl-install
+        tasks_from: unit

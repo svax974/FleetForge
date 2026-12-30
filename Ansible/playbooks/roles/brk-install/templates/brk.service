@@ -3,15 +3,12 @@ Description=Bitcoin Research Kit (BRK)
 After=network-online.target
 Wants=network-online.target
 
-# Une boucle de crash doit finir par échouer franchement.
-#
-# Avec le défaut systemd (5 démarrages sur une fenêtre de 10 s) et RestartSec=30,
-# la limite ne peut structurellement JAMAIS être atteinte : 5 redémarrages
-# prennent 150 s. C'est ce qui a permis, les 3-4 août 2026, 344 redémarrages
-# consécutifs pendant que `systemctl is-active` répondait `active` en permanence.
-# La fenêtre doit donc être cohérente avec RestartSec.
-StartLimitIntervalSec={{ brk_start_limit_interval }}
-StartLimitBurst={{ brk_start_limit_burst }}
+# Jamais d'abandon : BRK sort en erreur tant que bitcoind n'est pas prêt. Le 30/12/2026,
+# après un arrêt brutal de la machine, une limite de 5 essais l'a laissé à terre
+# (`failed`) alors que le nœud est revenu quelques minutes plus tard. Une boucle de
+# crash, elle, est remontée par l'alerte SystemdUnitRestartLoop, qui compte les
+# redémarrages (les 3-4 août 2026 : 344 redémarrages sous une unité `active`).
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -21,6 +18,9 @@ Environment=HOME={{ brk_home }}
 ExecStart={{ brk_home }}/.cargo/bin/brk
 Restart=always
 RestartSec=30
+# Attente croissante, de RestartSec au plafond : ni abandon, ni martèlement.
+RestartSteps=5
+RestartMaxDelaySec={{ brk_restart_max_delay }}
 # Initial sync is heavy (CPU + IO). Give it room.
 Nice=5
 

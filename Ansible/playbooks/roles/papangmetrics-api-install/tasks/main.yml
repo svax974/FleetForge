@@ -2,23 +2,8 @@
 # Install the PapangMetrics API systemd service. Assumes papangmetrics-deploy
 # has already pushed the code + built + written .env.
 
-- name: Deploy API systemd service
-  ansible.builtin.template:
-    src: papangmetrics-api.service
-    dest: /etc/systemd/system/papangmetrics-api.service
-    owner: root
-    group: root
-    mode: '0644'
-  become: true
-  notify: restart papangmetrics-api
-
-- name: Enable and start API
-  ansible.builtin.systemd:
-    name: papangmetrics-api
-    state: started
-    enabled: true
-    daemon_reload: true
-  become: true
+- name: API systemd unit
+  ansible.builtin.import_tasks: unit.yml
 
 # ── Enregistrement de la cible auprès de Prometheus ────────────────────────
 # Sans ce fichier, Prometheus ne scrape rien et les alertes (dont brk_up et

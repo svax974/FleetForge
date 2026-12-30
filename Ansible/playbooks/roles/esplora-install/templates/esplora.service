@@ -3,10 +3,9 @@ Description=Esplora indexer (electrs)
 After=network-online.target
 Wants=network-online.target
 
-# Même garde-fou que BRK (brk.service) : la fenêtre doit rester cohérente
-# avec RestartSec, sinon la limite de redémarrages ne se déclenche jamais.
-StartLimitIntervalSec={{ esplora_start_limit_interval }}
-StartLimitBurst={{ esplora_start_limit_burst }}
+# Même politique que BRK (brk.service) : jamais d'abandon tant que le nœud n'est
+# pas prêt, la boucle de crash étant remontée par SystemdUnitRestartLoop.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -25,6 +24,8 @@ ExecStart={{ esplora_bin }} --network mainnet --timestamp \
   --monitoring-addr {{ esplora_monitoring_bind }}:{{ esplora_monitoring_port }}
 Restart=always
 RestartSec=30
+RestartSteps=5
+RestartMaxDelaySec={{ esplora_restart_max_delay }}
 # L'import initial (P2P + construction de l'index d'adresses) est lourd en
 # CPU/IO, comme la synchronisation de BRK.
 Nice=5

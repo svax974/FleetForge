@@ -106,6 +106,11 @@ prom_alert_netdev_mbps: 500
 # remonter ferait sonner l'alerte en permanence, ce qui apprendrait à l'ignorer.
 prom_alert_systemd_ignored_units: "systemd-networkd-wait-online.service"
 
+# SystemdUnitRestartLoop : au-delà, une unité est tenue pour en boucle. Un reboot
+# où une dépendance met quelques minutes à revenir en produit moins (attentes
+# croissantes) ; une boucle permanente plafonnée à 300 s en produit plus de 10.
+prom_alert_unit_restarts_per_hour: 6
+
 # ── BRK / PapangMetrics (groupe `papangmetrics`) ──────────────────────────────
 # Job de référence pour les métriques BRK. L'API et l'ETL exposent les mêmes
 # séries (brk_up, brk_height, etl_block_lag) ; sans ce filtre chaque incident

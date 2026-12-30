@@ -136,25 +136,10 @@
 #   ./play.sh papanglabs deploy-brk.yml --tags unit
 # Le rôle complet relance `cargo install brk_cli` (10-20 min, et met à jour la
 # version), ce qu'on ne veut pas quand on ne change qu'une directive systemd.
-# ATTENTION : ce tag REDÉMARRE BRK. À n'appliquer qu'entre deux phases lourdes.
-- name: Deploy BRK systemd service
-  ansible.builtin.template:
-    src: brk.service
-    dest: /etc/systemd/system/brk.service
-    owner: root
-    group: root
-    mode: '0644'
-  become: true
-  notify: restart brk
-  tags: [unit]
-
-- name: Enable and start BRK
-  ansible.builtin.systemd:
-    name: brk
-    state: started
-    enabled: true
-    daemon_reload: true
-  become: true
+# ATTENTION : ce tag REDÉMARRE BRK si l'unité change (voir `brk_restart_on_change`).
+# `update-service-units.yml` joue ces mêmes tâches sur tous les hôtes BRK.
+- name: BRK systemd unit
+  ansible.builtin.import_tasks: unit.yml
   tags: [unit]
 
 # Tagué `logs` pour pouvoir être posé seul :

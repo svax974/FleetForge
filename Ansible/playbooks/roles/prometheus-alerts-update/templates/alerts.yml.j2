@@ -62,6 +62,18 @@ groups:
         annotations:
           summary: "Unité systemd en échec : {{ '{{' }} $labels.name {{ '}}' }} sur {{ '{{' }} $labels.instance {{ '}}' }}"
           description: "L'unité est en état failed. Avec StartLimitBurst configuré, c'est ce qui remonte une boucle de crash."
+
+      # Les unités sans limite de démarrage (BRK, PapangMetrics, Esplora : une dépendance absente au boot ne doit
+      # pas les laisser à terre) ne passent jamais en `failed` : ce compteur est ce qui remonte leur boucle de
+      # crash. Il n'existe que sur les hôtes dont node_exporter porte --collector.systemd.enable-restarts-metrics.
+      - alert: SystemdUnitRestartLoop
+        expr: increase(node_systemd_service_restart_total{name!~"{{ prom_alert_systemd_ignored_units }}"}[1h]) > {{ prom_alert_unit_restarts_per_hour }}
+        keep_firing_for: {{ prom_alert_flap_grace }}
+        labels:
+          severity: critical
+        annotations:
+          summary: "Redémarrages en boucle : {{ '{{' }} $labels.name {{ '}}' }} sur {{ '{{' }} $labels.instance {{ '}}' }}"
+          description: "Plus de {{ prom_alert_unit_restarts_per_hour }} redémarrages en une heure. `journalctl -u {{ '{{' }} $labels.name {{ '}}' }}` sur l'hôte."
 {% for job in prom_expected_jobs | default([]) %}
 
       # Un job SANS CIBLE n'alerte jamais : TargetDown ne peut pas se déclencher sur une cible qui n'existe pas,

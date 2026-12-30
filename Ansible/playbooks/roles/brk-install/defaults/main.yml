@@ -49,12 +49,13 @@ brk_rpc_password: >-
 # Native CPU optimizations for the ~4-7h initial sync + continuous compute.
 brk_rustflags: "-C target-cpu=native"
 
-# Garde-fou anti-boucle de crash. La fenêtre DOIT rester nettement supérieure à
-# RestartSec × burst (30 s × 5 = 150 s), sinon la limite ne se déclenche jamais.
-# À 5 échecs en 30 min, l'unité passe en `failed` et devient donc détectable
-# (alerte SystemdUnitFailed côté Prometheus).
-brk_start_limit_interval: 1800
-brk_start_limit_burst: 5
+# Plafond (en secondes) de l'attente entre deux redémarrages. Aucune limite au
+# nombre d'essais (voir brk.service) : la boucle de crash est alertée.
+brk_restart_max_delay: 300
+# `-e brk_restart_on_change=false` pose une unité ou une configuration sans
+# redémarrer BRK (utile pendant une réindexation, ou pour la seule politique de
+# redémarrage, qu'un daemon-reload suffit à prendre en compte).
+brk_restart_on_change: true
 
 # ── Journalisation ─────────────────────────────────────────────────────────
 # BRK tient ses propres fichiers dans {{ brk_dir }}/logs/. Envoyer en plus sa

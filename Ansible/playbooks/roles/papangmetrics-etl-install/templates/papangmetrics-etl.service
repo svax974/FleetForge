@@ -3,10 +3,10 @@ Description=PapangMetrics ETL worker (BRK -> TimescaleDB)
 After=network-online.target
 Wants=network-online.target
 
-# Voir brk.service : sans fenêtre explicite, RestartSec dépasse le défaut de 10 s
-# et la limite ne se déclenche jamais — une boucle de crash resterait `active`.
-StartLimitIntervalSec={{ pm_start_limit_interval }}
-StartLimitBurst={{ pm_start_limit_burst }}
+# Jamais d'abandon : l'ETL sort en erreur tant que la base n'est pas joignable (le
+# 30/12/2026, 3 redémarrages sur les 5 alors permis avant le retour du réseau). Une
+# boucle de crash est remontée par l'alerte SystemdUnitRestartLoop.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -17,6 +17,8 @@ EnvironmentFile={{ pm_dir }}/.env
 ExecStart=/usr/bin/node {{ pm_dir }}/dist/main.etl.js
 Restart=always
 RestartSec=15
+RestartSteps=5
+RestartMaxDelaySec={{ pm_restart_max_delay }}
 
 [Install]
 WantedBy=multi-user.target
