@@ -137,24 +137,25 @@ openclaw_default_model: ""
 # mémoire). Vide = rien n'est posé.
 openclaw_utility_model: "{{ openclaw_default_model }}"
 
-# ── Heartbeat : surveillance du parc ────────────────────────────────────────
-# Le heartbeat interroge Alertmanager et Prometheus et signale sur Telegram.
-# Tout ce qui décrit le parc (adresse d'Alertmanager, hôtes et services
-# surveillés) est LU DANS L'INVENTAIRE au rendu du prompt
-# (templates/heartbeat-prompt.j2) : rien n'est écrit en dur, un hôte ou un
-# service ajouté/retiré de l'inventaire change la consigne au déploiement
-# suivant. Aucune exclusion : tout ce qui est ouvert est rapporté.
-#
-# Désactivé tant que `openclaw_heartbeat_to` est vide (sauté entièrement).
-# Ici on ne règle que la ROUTE du heartbeat ; le canal Telegram lui-même
-# (jeton du bot) se pose plus bas (`openclaw_telegram_bot_token`). Sans `accountId`, OpenClaw résout le compte
-# `default` — non configuré — et le heartbeat reste `skipped: no-route`
+# ── Budget de jetons (tasks/token-budget.yml) ───────────────────────────────
+# Heartbeat natif d'OpenClaw (automation `heartbeat-<agent>`, active à l'installation
+# sur papanglabs). `false` : le rôle le désactive à CHAQUE déploiement.
+openclaw_native_heartbeat_enabled: false
+# Longueur maximale d'une réponse du modèle, en jetons
+# (`agents.defaults.params.maxTokens`). 0 = laissée à OpenClaw.
+openclaw_max_output_tokens: 8000
+
+# ── Route des messages de veille ────────────────────────────────────────────
+# Destinataire Telegram des messages de `fleet-watch` (les noms « heartbeat »
+# datent du heartbeat natif, qui n'est plus réglé ici). Vide = rien n'est envoyé.
+# Le canal lui-même (jeton du bot) se pose plus bas (`openclaw_telegram_bot_token`).
+# Sans `accountId`, OpenClaw résout le compte `default`, non configuré
 # (constaté le 05/10/2026).
 openclaw_heartbeat_to: ""
 openclaw_heartbeat_target: telegram
 # Compte du canal qui porte le bot (multi-comptes Telegram).
 openclaw_heartbeat_account_id: ""
-# Modèle FIXE du heartbeat (`provider/model`, cf. `openclaw models list`).
+# Modèle FIXE d'analyse de la veille (`provider/model`, cf. `openclaw models list`).
 # Vide = modèle par défaut de l'agent. À ne JAMAIS laisser sur un routeur
 # `llm-proxy/auto:*` : il change de modèle à CHAQUE appel, y compris d'un tour
 # à l'autre d'une même exécution. Constaté le 09/10/2026 : modèles « flash »
@@ -174,8 +175,7 @@ openclaw_prometheus_monitor_enabled: true
 # change ou persiste plus de `openclaw_fleetwatch_renotify_hours`. Le modèle
 # analyse alors et PROPOSE des solutions, sans rien appliquer. Toujours
 # installée (script, configuration, automation), même sans route Telegram : sans
-# `openclaw_heartbeat_to` (même route que le heartbeat), elle n'envoie rien et
-# ne consomme rien ; seul le heartbeat natif reste alors en place.
+# `openclaw_heartbeat_to`, elle n'envoie rien et ne consomme rien.
 # Veille de CE parc par fleet-watch (le parc du play : `parc_name`).
 # INTERRUPTEUR À CHAUD : cette variable ne fixe que l'état INITIAL, à la
 # création de l'automation (`false` : créée en pause, `true` : active). Ensuite

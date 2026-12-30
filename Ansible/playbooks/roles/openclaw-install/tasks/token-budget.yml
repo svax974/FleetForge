@@ -1,0 +1,50 @@
+---
+# Budget de jetons d'OpenClaw. Constat du 30/12/2026 (papanglabs) : le heartbeat natif rejouait toute la session
+# principale toutes les 30 min pour répondre NO_REPLY ; le contexte est passé de 17 000 à 452 000 jetons, 9,86 $ en
+# moins de dix jours. Depuis OpenClaw 2026.12 ce n'est plus un réglage (`agents.defaults.heartbeat` est refusé) mais
+# une automation `heartbeat-<agent>`, que le rôle désactive. La veille du parc est faite par `fleet-watch`, qui
+# n'appelle le modèle que sur changement.
+
+# Sans plafond, OpenClaw demande la réponse maximale du modèle (262 144 jetons pour Mistral 5 Flash) et le
+# fournisseur refuse la requête dès que le crédit est bas.
+- name: Cap the model answer length
+  ansible.builtin.command:
+    cmd: >-
+      {{ openclaw_binary | quote }} config set agents.defaults.params.maxTokens
+      {{ openclaw_max_output_tokens | int | string | quote }} --strict-json
+    chdir: "{{ openclaw_home }}"
+  become: true
+  become_user: "{{ openclaw_user }}"
+  environment:
+    HOME: "{{ openclaw_home }}"
+  changed_when: true
+  when: openclaw_max_output_tokens | int > 0
+
+# `list` sans `--all` ne rend que les automations actives : rien à désactiver au rejeu suivant.
+- name: List the active automations
+  ansible.builtin.command:
+    cmd: "{{ openclaw_binary | quote }} automations list --json"
+    chdir: "{{ openclaw_home }}"
+  become: true
+  become_user: "{{ openclaw_user }}"
+  environment:
+    HOME: "{{ openclaw_home }}"
+  register: openclaw_active_automations
+  changed_when: false
+  check_mode: false
+  when: not (openclaw_native_heartbeat_enabled | bool)
+
+- name: Disable the native heartbeat automations
+  ansible.builtin.command:
+    cmd: "{{ openclaw_binary | quote }} automations disable {{ item | quote }}"
+    chdir: "{{ openclaw_home }}"
+  become: true
+  become_user: "{{ openclaw_user }}"
+  environment:
+    HOME: "{{ openclaw_home }}"
+  changed_when: true
+  loop: >-
+    {{ (openclaw_active_automations.stdout | from_json).jobs | default([])
+       | selectattr('name', 'defined') | selectattr('name', 'match', 'heartbeat-')
+       | selectattr('enabled') | map(attribute='id') | list }}
+  when: not (openclaw_native_heartbeat_enabled | bool)

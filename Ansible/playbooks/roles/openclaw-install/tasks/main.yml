@@ -362,6 +362,11 @@
   when: openclaw_custom_provider_name | length > 0
   notify: restart openclaw gateway
 
+# Plafond des réponses et heartbeat natif désactivé (voir le fichier).
+- name: Token budget
+  ansible.builtin.import_tasks: token-budget.yml
+  tags: [token-budget]
+
 # Canal Telegram (optionnel : jeton vide = sauté). Fichier de batch en 0600 et
 # `no_log`, jamais en argv : le jeton du bot donne le contrôle complet du bot
 # et serait lisible par tout compte via `ps`. Les chemins sont des FEUILLES :
@@ -401,44 +406,6 @@
   no_log: true
   when: openclaw_telegram_bot_token | length > 0
   notify: restart openclaw gateway
-
-# Route et consigne du heartbeat (optionnel : `openclaw_heartbeat_to` vide =
-# sauté). Fichier de batch + `--strict-json` : le prompt contient des
-# apostrophes, ingérables dans un argv entre quotes, et `to` doit rester une
-# CHAÎNE (l'identifiant Telegram, passé nu, est lu comme un nombre et la
-# validation échoue : « expected string, received number »). La gateway relit
-# cette section à chaud — pas de `notify` de redémarrage.
-- name: Deploy the heartbeat batch file
-  ansible.builtin.copy:
-    dest: "{{ openclaw_home }}/.heartbeat-batch.json"
-    owner: "{{ openclaw_user }}"
-    group: "{{ openclaw_user }}"
-    mode: '0600'
-    content: >-
-      {{ ([{"path": "agents.defaults.heartbeat.target", "value": openclaw_heartbeat_target},
-          {"path": "agents.defaults.heartbeat.accountId", "value": openclaw_heartbeat_account_id},
-          {"path": "agents.defaults.heartbeat.to", "value": openclaw_heartbeat_to | string},
-          {"path": "agents.defaults.heartbeat.isolatedSession", "value": true},
-          {"path": "agents.defaults.heartbeat.lightContext", "value": false},
-          {"path": "agents.defaults.heartbeat.prompt", "value": lookup('ansible.builtin.template', 'heartbeat-prompt.j2') | trim}]
-         + ([{"path": "agents.defaults.heartbeat.model", "value": openclaw_heartbeat_model}]
-            if openclaw_heartbeat_model | length > 0 else [])) | to_json }}
-  become: true
-  become_user: "{{ openclaw_user }}"
-  when: openclaw_heartbeat_to | string | length > 0
-
-- name: Configure the heartbeat route and prompt
-  ansible.builtin.command:
-    cmd: >-
-      {{ openclaw_binary | quote }} config set --batch-file {{ openclaw_home | quote }}/.heartbeat-batch.json
-      --strict-json
-    chdir: "{{ openclaw_home }}"
-  become: true
-  become_user: "{{ openclaw_user }}"
-  environment:
-    HOME: "{{ openclaw_home }}"
-  changed_when: true
-  when: openclaw_heartbeat_to | string | length > 0
 
 # Accès du modèle au parc, en lecture seule (voir defaults).
 - name: Ensure the .ssh directory of {{ openclaw_user }} exists
@@ -708,10 +675,9 @@
     or current.allowlist | default([]) | map(attribute='pattern', default='') | list != [openclaw_fleet_ssh]
     or current.allowlist | default([]) | map(attribute='argPattern', default='') | list != [arg_pattern]
 
-# Veille du parc : remplace le heartbeat LLM (voir defaults). Le heartbeat natif
-# est mis à 0m ; l'automation `fleet-watch` (commande, sans modèle) le remplace
-# et ne réveille le modèle que sur changement d'alertes. `--declaration-key`
-# rend l'ajout idempotent.
+# Veille du parc : remplace le heartbeat LLM (désactivé plus haut, `token-budget.yml`).
+# L'automation `fleet-watch` (commande, sans modèle) ne réveille le modèle que sur
+# changement d'alertes. `--declaration-key` rend l'ajout idempotent.
 - name: Deploy the fleet-watch script and its configuration
   ansible.builtin.copy:
     src: fleet-watch.py
@@ -729,17 +695,6 @@
     mode: '0640'
     content: "{{ lookup('ansible.builtin.template', 'fleet-watch.json.j2') }}"
   become: true
-
-- name: Disable the native LLM heartbeat
-  ansible.builtin.command:
-    cmd: "{{ openclaw_binary | quote }} config set agents.defaults.heartbeat.every 0m"
-    chdir: "{{ openclaw_home }}"
-  become: true
-  become_user: "{{ openclaw_user }}"
-  environment:
-    HOME: "{{ openclaw_home }}"
-  changed_when: true
-  when: openclaw_heartbeat_to | string | length > 0
 
 # Interrupteur À CHAUD : l'automation est créée UNE fois, puis son état
 # (actif/en pause, fréquence comprise) appartient à l'opérateur — panneau
