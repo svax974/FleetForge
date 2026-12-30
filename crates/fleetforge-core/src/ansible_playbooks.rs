@@ -206,7 +206,7 @@ fn get_playbook_metadata(name: &str) -> (String, String) {
         "duplicate-timescale" => ("Duplication TimescaleDB".into(), "Copie la base d'indicateurs d'un serveur TimescaleDB vers un autre (dump frais puis restauration). -e confirm=yes ; freeze=yes arrête l'ETL/API pour une bascule.".into()),
         "remove-timescaledb" => ("Suppression TimescaleDB".into(), "Arrête TimescaleDB et ses sauvegardes sur `timescale` (conserve les données).".into()),
         "purge-timescaledb" => ("Purge TimescaleDB".into(), "Supprime TimescaleDB, ses données ET ses sauvegardes. Destructif — exige -e confirm=yes.".into()),
-        "deploy-brk" => ("Déploiement BRK".into(), "Configure le nœud (server=1, ZMQ, prune=0) puis installe et lance BRK sur rpcbtc1.".into()),
+        "deploy-brk" => ("Déploiement BRK".into(), "Configure les nœuds (server=1, ZMQ, prune=0) puis installe et lance BRK sur les hôtes du groupe brks (brk1, brk2). --limit brk2,rpcbtc2 pour n'en traiter qu'un.".into()),
         "remove-brk" => ("Suppression BRK".into(), "Supprime BRK (conserve les données calculées).".into()),
         "purge-brk" => ("Purge BRK".into(), "Supprime BRK et ses données calculées. Destructif.".into()),
         "deploy-esplora" => ("Déploiement Esplora".into(), "Configure le nœud (server=1, ZMQ, prune=0, comme BRK) puis construit et installe Esplora (mempool/electrs) sur l'entrée d'inventaire `esplora1` (co-localisée avec rpcbtc1/brk1), filtre son API REST (whitelist + hôtes de l'inventaire), publie le CNAME esplora.papanglabs.com vers le front des proxies, et pose sa supervision (endpoint Prometheus natif d'electrs). Exige un nœud fully synced. Le vhost appartient à update-proxy.yml.".into()),

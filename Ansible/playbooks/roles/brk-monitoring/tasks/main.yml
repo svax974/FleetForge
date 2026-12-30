@@ -34,6 +34,8 @@
   delay: 5
   until: brk_probe.status is defined and brk_probe.status == 200
   changed_when: false
+  # En `--check` la sonde n'est pas posée : rien à interroger, ni à rapporter.
+  when: not ansible_check_mode
   tags: [monitoring]
 
 - name: Report the probe result
@@ -42,4 +44,5 @@
       {{ brk_probe.content.split('\n')
          | select('search', 'service="brk"')
          | list }}
+  when: not ansible_check_mode
   tags: [monitoring]

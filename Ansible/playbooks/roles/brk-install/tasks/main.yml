@@ -49,6 +49,8 @@
   retries: 60
   delay: 10
   changed_when: false
+  # Lecture seule : sautée en `--check`, l'assertion suivante analyserait du vide et la simulation s'arrêterait là.
+  check_mode: false
 
 - name: Assert node is fully synced (verificationprogress >= 99.99%)
   ansible.builtin.assert:

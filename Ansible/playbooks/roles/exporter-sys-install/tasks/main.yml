@@ -30,6 +30,8 @@
     owner: root
     group: root
     mode: '0755'
+  # En `--check` rien n'est téléchargé : sans cette garde la simulation s'arrête ici, avant le diff du service.
+  when: not ansible_check_mode
 
 - name: Remove node_exporter archive directory
   ansible.builtin.file:

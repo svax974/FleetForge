@@ -37,7 +37,7 @@
 # Les contrôles bloquants portent le tag `always` : ils s'appliquent même à un
 # rejeu ciblé par `--tags`.
 - name: Contrôle préalable
-  hosts: rpcbtc1:brk1:papangmetrics1:timescale1
+  hosts: rpcbtc1:brks:papangmetrics1:timescale1
   remote_user: "{{ remote_username }}"
   roles:
     - role: host-preflight
@@ -70,9 +70,11 @@
 # ── 2. BRK ─────────────────────────────────────────────────────────────────
 # Les prérequis bitcoind (server=1, ZMQ, prune=0) sont déjà posés par la section
 # « Nœud Bitcoin » ci-dessus (`rpcbtc-setup` sur rpcbtc1). BRK vit sur son propre
-# hôte d'inventaire `brk1` (même machine que le nœud aujourd'hui).
+# hôte d'inventaire (groupe `brks`, même machine que son nœud). `brk2` est
+# celui que lit PapangMetrics : son nœud (`rpcbtc2`) doit déjà exister, les
+# sections « Nœud Bitcoin » ci-dessus n'installant que `rpcbtc1`.
 - name: BRK
-  hosts: brk1
+  hosts: brks
   remote_user: "{{ remote_username }}"
   roles:
     - brk-install
