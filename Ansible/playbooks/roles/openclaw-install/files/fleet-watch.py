@@ -114,6 +114,19 @@ def resolve_machine(instance: str) -> str | None:
     return max(prefixes, key=len) if prefixes else None
 
 
+def check_prometheus(state: dict, alive: bool, now: float) -> None:
+    """Sans la `Watchdog` toujours active, Prometheus ne dit plus rien : une liste vide n'est pas du calme. Deux
+    passages de suite : un Alertmanager qui redémarre ne l'a pas encore reçue."""
+    if alive:
+        state.pop("blind_passes", None)
+        state.pop("blind_told", None)
+        return
+    state["blind_passes"] = state.get("blind_passes", 0) + 1
+    if (state["blind_passes"] >= 2 and now - state.get("blind_told", 0) >= CONF["renotify_hours"] * 3600
+            and send("⚠️ Prometheus ne transmet plus rien à Alertmanager : le parc n'est plus surveillé.")):
+        state["blind_told"] = now
+
+
 def main() -> int:
     if not CONF["to"]:
         # Automation installée avant la route Telegram : rien à interroger ni à
@@ -134,6 +147,11 @@ def main() -> int:
         return 0
 
     state.pop("am_down", None)
+    heartbeat = [a for a in alerts if a["labels"].get("alertname") == "Watchdog"]
+    alerts = [a for a in alerts if a not in heartbeat]
+    if CONF.get("expect_watchdog"):
+        # Une liste coupée par la passerelle a pu la laisser de côté : la moins grave sort en dernier.
+        check_prometheus(state, bool(heartbeat) or CONF.get("left_out", 0) > 0, now)
     ignored = set(CONF["ignore"])
     open_alerts = [
         a for a in alerts
@@ -194,7 +212,8 @@ def main() -> int:
         sent = send(f"{reply}\n{more}".strip())
     # Message non parti : retenté dans une heure, pas à chaque passage (chaque reprise relance une analyse payante).
     notified_at = now if sent else now - CONF["renotify_hours"] * 3600 + 3600
-    common.save_state(STATE_FILE, {"fingerprint": fingerprint, "notified_at": notified_at})
+    state.pop("quiet", None)
+    common.save_state(STATE_FILE, {**state, "fingerprint": fingerprint, "notified_at": notified_at})
     return 0
 
 

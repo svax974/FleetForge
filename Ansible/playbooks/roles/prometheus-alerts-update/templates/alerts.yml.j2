@@ -74,6 +74,34 @@ groups:
         annotations:
           summary: "Redémarrages en boucle : {{ '{{' }} $labels.name {{ '}}' }} sur {{ '{{' }} $labels.instance {{ '}}' }}"
           description: "Plus de {{ prom_alert_unit_restarts_per_hour }} redémarrages en une heure. `journalctl -u {{ '{{' }} $labels.name {{ '}}' }}` sur l'hôte."
+{% if prom_alert_reboot_window_seconds | int > 0 %}
+
+      # Des services qui repartent seuls ne laissent aucune trace dans les alertes : cinq machines ont redémarré
+      # brutalement en une journée sans que rien le dise. La fenêtre dépasse la période de la veille OpenClaw, qui
+      # doit la trouver encore active. `category: reboot` la sort des inhibitions : au retour d'un redémarrage, un
+      # service resté à terre la ferait taire précisément quand elle compte.
+      - alert: HostRebooted
+        # Pas `node_boot_time_seconds` : les exporters du parc n'activent que quelques collecteurs, sans `stat`.
+        # Les compteurs processeur du noyau, eux, ne repartent de zéro qu'au démarrage de la machine.
+        expr: max by (instance) (resets(node_cpu_seconds_total{mode="system"}[{{ prom_alert_reboot_window_seconds | int }}s])) > 0
+        labels:
+          severity: warning
+          category: reboot
+        annotations:
+          summary: "Machine redémarrée : {{ '{{' }} $labels.instance {{ '}}' }}"
+          description: "Redémarrée il y a moins de {{ (prom_alert_reboot_window_seconds | int) // 60 }} min. Si ce redémarrage n'était pas prévu, chercher sa cause (hébergeur, noyau, alimentation) et vérifier les services."
+{% endif %}
+{% if prom_alert_watchdog_enabled | bool %}
+
+      # Toujours active, et jamais envoyée (route `blackhole` d'Alertmanager) : c'est son ABSENCE qui parle. Sans
+      # elle, un Prometheus arrêté donne la même liste vide qu'un parc sans problème.
+      - alert: Watchdog
+        expr: vector(1)
+        labels:
+          severity: none
+        annotations:
+          summary: "Prometheus évalue ses règles et joint Alertmanager."
+{% endif %}
 {% for job in prom_expected_jobs | default([]) %}
 
       # Un job SANS CIBLE n'alerte jamais : TargetDown ne peut pas se déclencher sur une cible qui n'existe pas,

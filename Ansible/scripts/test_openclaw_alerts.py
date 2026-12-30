@@ -203,8 +203,8 @@ class Watch(unittest.TestCase):
     def path(self, name):
         return os.path.join(self.folder.name, name)
 
-    def run_watch(self):
-        config = {"source": "gate", "ignore": ["muted"], "hosts": {"box": {"ip": "10.0.0.1", "roles": []}},
+    def run_watch(self, **more):
+        config = {**more, "source": "gate", "ignore": ["muted"], "hosts": {"box": {"ip": "10.0.0.1", "roles": []}},
                   "gate": {"command": self.path("fleet-ssh"), "host": "am1", "port": self.am.port, "timeout": 20},
                   "renotify_hours": 6, "state_file": self.path("state.json"), "binary": self.path("openclaw"),
                   "agent": "watch", "channel": "telegram", "account": "", "to": "42", "model": "", "thinking": "off",
@@ -222,15 +222,28 @@ class Watch(unittest.TestCase):
         return calls
 
     def test_open_alerts_reach_the_agent_then_the_channel_once(self):
-        self.am.alerts = [alert("Down", "box", "critical"), alert("Noise", "muted")]
+        self.am.alerts = [alert("Down", "box", "critical"), alert("Noise", "muted"), alert("Watchdog", "", "none")]
         calls = self.run_watch()
         self.assertEqual([call[0] for call in calls], ["agent", "message"])
         with open(self.path("state.msg"), encoding="utf-8") as handle:
             message = handle.read()
         self.assertIn('"machine": "box"', message)
         self.assertNotIn("Noise", message)
+        self.assertNotIn("Watchdog", message)
         self.assertEqual(calls[1], ["message", "send", "--channel", "telegram", "--target", "42", "-m", "analyse"])
         self.assertEqual(self.run_watch(), [])
+
+    def test_a_missing_watchdog_is_said_after_two_passes_and_costs_no_call(self):
+        self.am.alerts = [alert("Watchdog", "", "none")]
+        self.assertEqual(self.run_watch(expect_watchdog=True), [])
+        self.am.alerts = []
+        self.assertEqual(self.run_watch(expect_watchdog=True), [])
+        calls = self.run_watch(expect_watchdog=True)
+        self.assertEqual([call[0] for call in calls], ["message"])
+        self.assertIn("Prometheus", calls[0][-1])
+        self.assertEqual(self.run_watch(expect_watchdog=True), [])
+        self.am.alerts = [alert("Watchdog", "", "none")]
+        self.assertEqual(self.run_watch(expect_watchdog=True), [])
 
     def test_nothing_open_costs_nothing(self):
         self.am.alerts = [alert("Noise", "muted")]

@@ -24,11 +24,14 @@ route:
   group_wait: {{ alertmanager_group_wait }}
   group_interval: {{ alertmanager_group_interval }}
   repeat_interval: {{ alertmanager_repeat_interval }}
+  routes:
+    # `Watchdog` est toujours active : elle ne part nulle part, on surveille sa présence dans Alertmanager.
+    - receiver: 'blackhole'
+      matchers: ['alertname = Watchdog']
 {% if alertmanager_agenthub_webhook_url | default('') | length > 0 %}
   # Chaque alerte part vers AgentHub ET par e-mail : une route sans
   # correspondance prend tout, `continue` la fait passer à la suivante au lieu
   # de s'arrêter à la première qui l'accepte. Regroupement et rappels hérités.
-  routes:
     - receiver: 'agenthub'
       continue: true
     - receiver: 'email'
@@ -40,7 +43,7 @@ inhibit_rules:
   # Sauf la veille d'intrusion : `TargetDown` vaut pour N'IMPORTE quel service de la machine ; un seul arrêté, au besoin
   # par l'intrus, tairait « connexion depuis une source inconnue ».
   - source_matchers: [ 'alertname = TargetDown' ]
-    target_matchers: [ 'severity =~ "warning|critical"', 'category != intrusion' ]
+    target_matchers: [ 'severity =~ "warning|critical"', 'category !~ "intrusion|reboot"' ]
     equal: ['instance']
 
   # Un avertissement sur une instance qui porte déjà une alerte critique
@@ -57,10 +60,11 @@ inhibit_rules:
   # La veille d'intrusion est hors de cette règle, des deux côtés (`category: intrusion`) : un constat reste
   # jusqu'à son acceptation et tairait les avertissements de la machine ; ses avertissements ne décrivent aucune autre panne.
   - source_matchers: [ 'severity = critical', 'category != intrusion' ]
-    target_matchers: [ 'severity = warning', 'category != intrusion' ]
+    target_matchers: [ 'severity = warning', 'category !~ "intrusion|reboot"' ]
     equal: ['instance']
 
 receivers:
+  - name: 'blackhole'
   - name: 'email'
 {% if alertmanager_email_to | length > 0 %}
     email_configs:

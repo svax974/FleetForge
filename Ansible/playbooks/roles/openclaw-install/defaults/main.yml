@@ -398,3 +398,6 @@ openclaw_main_agent_tools:
   exec:
     mode: allowlist
     notifyOnExit: false
+
+# La veille exige l'alerte `Watchdog` (règles : `prom_alert_watchdog_enabled`) et dit quand elle disparaît.
+openclaw_fleetwatch_expect_watchdog: false

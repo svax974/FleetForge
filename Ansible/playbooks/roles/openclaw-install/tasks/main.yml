@@ -893,6 +893,36 @@
       'fleet-journal' not in ((openclaw_automations.stdout | from_json).jobs | default([])
         | map(attribute='declarationKey', default='') | list)
 
+# Un script de veille qui plante ne dit rien de lui-même : sans cela, la surveillance s'éteindrait sans bruit.
+- name: List the automations again, the new ones included
+  ansible.builtin.command:
+    cmd: "{{ openclaw_as_user }} {{ openclaw_binary | quote }} automations list --all --json"
+  become: true
+  register: openclaw_automations_now
+  changed_when: false
+  check_mode: false
+  when: openclaw_heartbeat_to | string | length > 0
+  tags: [fleet-watch]
+
+- name: Alert when a watch script itself keeps failing
+  ansible.builtin.command:
+    cmd: >-
+      {{ openclaw_as_user }} {{ openclaw_binary | quote }} automations edit {{ item.id | quote }}
+      --failure-alert --failure-alert-after 2 --failure-alert-cooldown 6h
+      --failure-alert-channel {{ openclaw_heartbeat_target | quote }}
+      --failure-alert-to {{ openclaw_heartbeat_to | string | quote }}
+  become: true
+  changed_when: true
+  loop: >-
+    {{ (openclaw_automations_now.stdout | default('{}') | from_json).jobs | default([])
+       | selectattr('declarationKey', 'defined')
+       | selectattr('declarationKey', 'in', ['fleet-watch', 'fleet-journal']) | list }}
+  loop_control:
+    label: "{{ item.name }}"
+  when: >-
+    (item.failureAlert | default({}, true)).to | default('') | string != openclaw_heartbeat_to | string
+  tags: [fleet-watch]
+
 # Un texte de journal peut glisser une URL dans une analyse : Telegram irait la charger pour en faire un aperçu.
 - name: Read the Telegram link preview setting
   ansible.builtin.command:

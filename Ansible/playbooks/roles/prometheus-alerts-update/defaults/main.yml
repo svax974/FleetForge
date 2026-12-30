@@ -44,6 +44,11 @@ prom_alert_target_down_for: "5m"
 # Le prix est une résolution annoncée avec ce retard — sans conséquence, la
 # valeur d'un RESOLVED n'étant pas dans sa fraîcheur.
 prom_alert_flap_grace: "15m"
+
+# Durée pendant laquelle un redémarrage de machine reste signalé ; 0 : pas d'alerte.
+prom_alert_reboot_window_seconds: 0
+# Alerte toujours active, dont un lecteur d'Alertmanager (veille OpenClaw) surveille la présence.
+prom_alert_watchdog_enabled: false
 prom_alert_disk_free_pct: 8
 # Plancher absolu, combiné au pourcentage ci-dessus (voir le commentaire dans
 # alerts.yml.j2). En dessous de 50 Go, aucun de nos hôtes n'a de marge réelle,
