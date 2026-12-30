@@ -1,0 +1,16 @@
+---
+# Écrit un fichier PAR le compte d'OpenClaw, jamais par root : un lien posé à cet endroit serait suivi.
+# Entrées : openclaw_file_dest, openclaw_file_content, openclaw_file_mode ; facultatives : openclaw_file_secret,
+# openclaw_file_notify (handlers, liste).
+- name: Write a file of the OpenClaw account
+  ansible.builtin.command:
+    cmd: >-
+      {{ openclaw_as_user }} python3 -I {{ openclaw_put_file | quote }}
+      {{ openclaw_file_dest | quote }} {{ openclaw_file_mode | quote }}
+    stdin: "{{ openclaw_file_content }}"
+    stdin_add_newline: false
+  become: true
+  register: openclaw_file_write
+  changed_when: openclaw_file_write.stdout | default('') == 'changed'
+  no_log: "{{ openclaw_file_secret | default(false) }}"
+  notify: "{{ openclaw_file_notify | default([]) }}"

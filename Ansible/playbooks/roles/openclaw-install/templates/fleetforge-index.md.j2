@@ -12,14 +12,14 @@ Règles d'alerte : Ansible/playbooks/roles/prometheus-alerts-update/templates/al
 
 ## Playbooks — Ansible/playbooks/
 
-{% for name in openclaw_repo_playbooks.files | map(attribute='path') | map('basename') | sort %}
+{% for name in openclaw_repo_playbooks.stdout_lines | map('basename') | sort %}
 - {{ name }}
 {% endfor %}
 
 ## Rôles — Ansible/playbooks/roles/<rôle>/<fichier>
 
 {% set ns = namespace(roles={}) %}
-{% for path in openclaw_repo_role_files.files | map(attribute='path') | sort %}
+{% for path in openclaw_repo_role_files.stdout_lines | sort %}
 {% set parts = (path | relpath(openclaw_repo_dir ~ '/Ansible/playbooks/roles')).split('/', 1) %}
 {% set _ = ns.roles.setdefault(parts[0], []).append(parts[1]) %}
 {% endfor %}

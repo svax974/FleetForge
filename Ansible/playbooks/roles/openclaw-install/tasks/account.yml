@@ -1,0 +1,65 @@
+---
+# Compte d'OpenClaw. Constat du 30/12/2026 (papanglabs) : sous le compte d'administration, l'agent `main` avait des
+# commandes libres avec `sudo`, `docker` et, à portée de lecture, la clé de contrôle du parc et le mot de passe du
+# coffre. Une erreur du modèle, ou une consigne glissée dans un journal, donnait le parc entier.
+# `openclaw_user` = compte d'administration : rien à faire (parcs d'avant l'isolement).
+- name: Dedicated OpenClaw account
+  when: openclaw_user != remote_username
+  block:
+    # `append: false` et `groups: []` : tout groupe ajouté à la main (sudo, docker) est retiré au rejeu.
+    - name: Create the dedicated account, without password nor extra group
+      ansible.builtin.user:
+        name: "{{ openclaw_user }}"
+        home: "{{ openclaw_home }}"
+        shell: /bin/bash
+        password_lock: true
+        groups: []
+        append: false
+      become: true
+
+    - name: Close its home to the other accounts
+      ansible.builtin.file:
+        path: "{{ openclaw_home }}"
+        state: directory
+        owner: "{{ openclaw_user }}"
+        group: "{{ openclaw_user }}"
+        mode: "0750"
+      become: true
+
+    - name: Read the groups of the dedicated account
+      ansible.builtin.command:
+        cmd: "id -nG {{ openclaw_user | quote }}"
+      register: openclaw_account_groups
+      changed_when: false
+      check_mode: false
+
+    - name: Read what the dedicated account may run through sudo
+      ansible.builtin.command:
+        cmd: "sudo -n -l -U {{ openclaw_user | quote }}"
+      environment:
+        LC_ALL: C
+      become: true
+      register: openclaw_account_sudo
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Refuse an account holding any privilege
+      ansible.builtin.assert:
+        that:
+          - openclaw_account_groups.stdout.split() == [openclaw_user]
+          - "'is not allowed to run sudo' in openclaw_account_sudo.stdout"
+        fail_msg: >-
+          Le compte {{ openclaw_user }} d'OpenClaw ne doit avoir ni groupe supplémentaire ni règle sudo :
+          groupes « {{ openclaw_account_groups.stdout }} », sudo « {{ openclaw_account_sudo.stdout }} ».
+        quiet: true
+
+# `openclaw_as_user` a besoin de ce dossier, y compris quand le compte est celui d'administration.
+- name: Look up the OpenClaw account UID
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ openclaw_user }}"
+
+- name: Set the XDG runtime dir fact
+  ansible.builtin.set_fact:
+    openclaw_xdg_runtime_dir: "/run/user/{{ ansible_facts.getent_passwd[openclaw_user][1] }}"

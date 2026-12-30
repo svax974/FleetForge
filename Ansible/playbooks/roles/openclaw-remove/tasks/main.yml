@@ -13,16 +13,15 @@
     openclaw_xdg_runtime_dir: "/run/user/{{ ansible_facts.getent_passwd[openclaw_user][1] }}"
   when: (ansible_facts.getent_passwd | default({}))[openclaw_user] | default(none) is not none
 
+# La commande descend sous le compte, pas le module : Ansible croirait la sortie d'un module lancé par ce compte.
 - name: Stop and disable the OpenClaw gateway unit
-  ansible.builtin.systemd:
-    scope: user
-    name: openclaw-gateway
-    state: stopped
-    enabled: false
+  ansible.builtin.command:
+    cmd: >-
+      setsid -w sh -c '[ -p /dev/stdin ] || exec </dev/null; exec "$@"' sh
+      runuser -u {{ openclaw_user | quote }} -- env XDG_RUNTIME_DIR={{ openclaw_xdg_runtime_dir | quote }}
+      systemctl --user disable --now openclaw-gateway
   become: true
-  become_user: "{{ openclaw_user }}"
-  environment:
-    XDG_RUNTIME_DIR: "{{ openclaw_xdg_runtime_dir | default('/run/user/0') }}"
+  changed_when: true
   when: openclaw_xdg_runtime_dir is defined
   failed_when: false
 

@@ -10,25 +10,17 @@
 - name: Cap the model answer length
   ansible.builtin.command:
     cmd: >-
-      {{ openclaw_binary | quote }} config set agents.defaults.params.maxTokens
+      {{ openclaw_as_user }} {{ openclaw_binary | quote }} config set agents.defaults.params.maxTokens
       {{ openclaw_max_output_tokens | int | string | quote }} --strict-json
-    chdir: "{{ openclaw_home }}"
   become: true
-  become_user: "{{ openclaw_user }}"
-  environment:
-    HOME: "{{ openclaw_home }}"
   changed_when: true
   when: openclaw_max_output_tokens | int > 0
 
 # `list` sans `--all` ne rend que les automations actives : rien à désactiver au rejeu suivant.
 - name: List the active automations
   ansible.builtin.command:
-    cmd: "{{ openclaw_binary | quote }} automations list --json"
-    chdir: "{{ openclaw_home }}"
+    cmd: "{{ openclaw_as_user }} {{ openclaw_binary | quote }} automations list --json"
   become: true
-  become_user: "{{ openclaw_user }}"
-  environment:
-    HOME: "{{ openclaw_home }}"
   register: openclaw_active_automations
   changed_when: false
   check_mode: false
@@ -36,12 +28,8 @@
 
 - name: Disable the native heartbeat automations
   ansible.builtin.command:
-    cmd: "{{ openclaw_binary | quote }} automations disable {{ item | quote }}"
-    chdir: "{{ openclaw_home }}"
+    cmd: "{{ openclaw_as_user }} {{ openclaw_binary | quote }} automations disable {{ item | quote }}"
   become: true
-  become_user: "{{ openclaw_user }}"
-  environment:
-    HOME: "{{ openclaw_home }}"
   changed_when: true
   loop: >-
     {{ (openclaw_active_automations.stdout | from_json).jobs | default([])

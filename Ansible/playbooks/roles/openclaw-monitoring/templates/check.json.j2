@@ -4,5 +4,6 @@
   "extra_checks": [
     {"name": "ready", "kind": "http", "url": "{{ openclaw_url }}/readyz", "status": [200], "timeout": 10}
   ],
-  "metrics_command": ["cat", "{{ openclaw_modelprobe_metric_file }}"]
+  "metrics_command": {{ ['/bin/sh', '-c', 'dd if=' ~ (openclaw_modelprobe_metric_file | quote)
+    ~ " iflag=nofollow,nonblock bs=64k count=1 status=none | grep -E '^(# (HELP|TYPE) )?openclaw_model'"] | to_json }}
 }

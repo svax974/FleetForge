@@ -6,4 +6,10 @@
 # ({{ openclaw_prefix }}), pas dans le PATH système : ce wrapper évite de
 # retaper `sudo -u {{ openclaw_user }}` à chaque commande d'administration
 # (devices, dashboard, doctor...).
+# Le compte lui-même (plugin prometheus-monitor) n'a pas de sudo : il lance le binaire directement.
+if [ "$(id -un)" = {{ openclaw_user | quote }} ]; then
+  HOME={{ openclaw_home | quote }} exec {{ openclaw_binary }} "$@"
+fi
+# Depuis un dossier que ce compte ne peut pas lire (home d'un autre compte), Node ne démarre pas.
+sudo -u {{ openclaw_user }} test -r . 2>/dev/null || cd /
 exec sudo -u {{ openclaw_user }} -H env HOME={{ openclaw_home }} {{ openclaw_binary }} "$@"

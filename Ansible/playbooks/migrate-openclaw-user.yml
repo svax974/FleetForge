@@ -1,0 +1,185 @@
+---
+# Déplace une installation d'OpenClaw du compte d'administration vers son compte dédié (`openclaw_user` du parc),
+# UNE fois : sans état sous le compte d'administration, rien n'est fait.
+#
+#   ./play.sh papanglabs migrate-openclaw-user.yml
+#   ./play.sh papanglabs deploy-openclaw.yml          # à enchaîner : unité, commande, sondes, agents
+#
+# OpenClaw est arrêté entre les deux. L'ancien état est CONSERVÉ, renommé `.openclaw.before-isolation` (il contient
+# des secrets). Retour arrière : arrêter la nouvelle unité, le renommer `.openclaw`, réactiver l'unité.
+- name: Move OpenClaw to its dedicated account
+  hosts: openclaw
+  remote_user: "{{ remote_username }}"
+  gather_facts: false
+  vars:
+    openclaw_old_home: "/home/{{ remote_username }}"
+  tasks:
+    - name: Ensure the dedicated account exists
+      ansible.builtin.include_role:
+        name: openclaw-install
+        tasks_from: account
+        public: true
+
+    - name: Refuse to run without a dedicated account
+      ansible.builtin.assert:
+        that:
+          - openclaw_user != remote_username
+          - openclaw_home == '/home/' ~ openclaw_user
+        fail_msg: "Poser `openclaw_user` (compte dédié) dans le group_vars du parc avant de migrer."
+
+    - name: Look for a state under the administration account
+      ansible.builtin.stat:
+        path: "{{ openclaw_old_home }}/.openclaw/openclaw.json"
+      become: true
+      register: openclaw_old_state
+
+    - name: Migrate
+      when: openclaw_old_state.stat.exists
+      vars:
+        openclaw_new_home: "{{ openclaw_staging.stdout }}/home"
+      block:
+        - name: Check rsync is there before stopping anything
+          ansible.builtin.command: rsync --version
+          changed_when: false
+          check_mode: false
+
+        - name: Look up the administration account UID
+          ansible.builtin.getent:
+            database: passwd
+            key: "{{ remote_username }}"
+
+        - name: Stop and disable the old gateway
+          ansible.builtin.systemd:
+            scope: user
+            name: openclaw-gateway
+            state: stopped
+            enabled: false
+          environment:
+            XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd[remote_username][1] }}"
+
+        - name: Stop everything the dedicated account runs or has scheduled
+          ansible.builtin.shell: |
+            set -u
+            loginctl disable-linger {{ openclaw_user | quote }} || true
+            loginctl terminate-user {{ openclaw_user | quote }} || true
+            crontab -r -u {{ openclaw_user | quote }} 2>/dev/null || true
+            pkill -KILL -u {{ openclaw_user | quote }}
+            [ $? -le 1 ]
+          become: true
+          changed_when: false
+
+        # Un sas laissé par un essai interrompu contient une copie de l'état, secrets compris. Seul ce playbook en crée,
+        # à root : l'original est toujours sous le compte d'administration tant que la migration n'est pas finie.
+        - name: Remove the airlocks left by an interrupted attempt
+          ansible.builtin.command:
+            argv: [find, /home, -maxdepth, "1", -type, d, -user, root, -name, "{{ openclaw_user }}.staging.*",
+                   -exec, rm, -rf, --, "{}", +]
+          become: true
+          changed_when: false
+
+        # Le nouveau home est assemblé à l'intérieur d'un sas réservé à root, puis échangé : root n'écrit jamais dans un dossier
+        # que le compte peut modifier, où il suivrait ses liens (rejeu après un retour arrière compris).
+        - name: Prepare an airlock only root can enter
+          ansible.builtin.command:
+            argv: [mktemp, -d, "{{ openclaw_home }}.staging.XXXXXX"]
+          become: true
+          register: openclaw_staging
+          changed_when: true
+
+        - name: Start the new home from the account skeleton
+          ansible.builtin.command:
+            argv: [cp, -a, /etc/skel, "{{ openclaw_new_home }}"]
+          become: true
+          changed_when: true
+
+        - name: Copy the state (temporary files left behind)
+          ansible.builtin.command:
+            argv: [rsync, -a, --exclude=/tmp/, "{{ openclaw_old_home }}/.openclaw/", "{{ openclaw_new_home }}/.openclaw/"]
+          become: true
+          changed_when: true
+
+        - name: Ensure the .ssh directory of the new home
+          ansible.builtin.file:
+            path: "{{ openclaw_new_home }}/.ssh"
+            state: directory
+            mode: "0700"
+          become: true
+
+        # La seule clé d'OpenClaw (lecture seule du parc) : les autres clés du compte d'administration y restent.
+        - name: Look for the files of OpenClaw outside its state
+          ansible.builtin.stat:
+            path: "{{ openclaw_old_home }}/{{ item }}"
+          loop: [.ssh/id_openclaw, .ssh/id_openclaw.pub, .ssh/known_hosts_fleet, .gateway_token, .openclaw.env]
+          become: true
+          register: openclaw_side_files
+
+        - name: Copy them
+          ansible.builtin.copy:
+            remote_src: true
+            src: "{{ openclaw_old_home }}/{{ item }}"
+            dest: "{{ openclaw_new_home }}/{{ item }}"
+            mode: "{{ '0644' if item.endswith('.pub') else '0600' }}"
+          loop: "{{ openclaw_side_files.results | selectattr('stat.exists') | map(attribute='item') | list }}"
+          become: true
+
+        # Avant de remettre la copie au compte : une transcription a pu garder la clé de contrôle du parc ou le mot de
+        # passe du coffre, lus quand l'agent tournait sous le compte d'administration.
+        - name: Refuse to hand over a state that carries a secret of the administration account
+          ansible.builtin.script:
+            cmd: >-
+              {{ (playbook_dir ~ '/roles/openclaw-install/files/scan_secrets.py') | quote }}
+              {{ (openclaw_new_home ~ '/.openclaw') | quote }} {{ openclaw_old_home | quote }}
+            executable: /usr/bin/python3
+          become: true
+          register: openclaw_secret_scan
+          changed_when: false
+
+        - name: Report what was searched
+          ansible.builtin.debug:
+            var: openclaw_secret_scan.stdout_lines
+
+        - name: Hand the new home to the dedicated account
+          ansible.builtin.command:
+            argv: [chown, -R, -h, "{{ openclaw_user }}:{{ openclaw_user }}", "{{ openclaw_new_home }}"]
+          become: true
+          changed_when: true
+
+        # Deux renommages dans /home, qui est à root : le home précédent est conservé, fermé au compte.
+        - name: Swap the new home in place of the account home
+          ansible.builtin.shell: |
+            set -eu
+            aside={{ openclaw_home | quote }}.before-migration-$(date +%s)
+            mv -T -- {{ openclaw_home | quote }} "$aside"
+            chown root:root -- "$aside"
+            chmod 0700 -- "$aside"
+            chmod 0750 -- {{ openclaw_new_home | quote }}
+            mv -T -- {{ openclaw_new_home | quote }} {{ openclaw_home | quote }}
+            rmdir -- {{ openclaw_staging.stdout | quote }}
+          become: true
+          changed_when: true
+
+        # Sous le compte, plus à root : la réécriture ouvre des fichiers et des liens que ce compte maîtrise.
+        - name: Rewrite the paths of the copied state
+          ansible.builtin.command:
+            cmd: >-
+              {{ openclaw_as_user }} python3 -I - {{ openclaw_old_home | quote }} {{ openclaw_home | quote }}
+              {{ (openclaw_home ~ '/.openclaw') | quote }}
+            stdin: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/roles/openclaw-install/files/rehome_state.py') }}"
+          become: true
+          changed_when: true
+
+        # OpenClaw lie son magasin d'identifiants à l'inode de la base d'état : après la copie, il refuse toute commande
+        # (« Client credential migration is incomplete or stale ») tant que cette réparation ciblée n'est pas passée.
+        - name: Bind the client credential store to the copied state database
+          ansible.builtin.command:
+            cmd: >-
+              {{ openclaw_as_user }} {{ openclaw_binary | quote }} doctor --fix --non-interactive --client-credentials
+          become: true
+          changed_when: true
+
+        # En dernier : tant que ce renommage n'a pas eu lieu, un rejeu reprend la migration.
+        - name: Set the old state aside (kept, not deleted)
+          ansible.builtin.command:
+            argv: [mv, "{{ openclaw_old_home }}/.openclaw", "{{ openclaw_old_home }}/.openclaw.before-isolation"]
+            creates: "{{ openclaw_old_home }}/.openclaw.before-isolation"
+          become: true

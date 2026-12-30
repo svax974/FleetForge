@@ -8,8 +8,22 @@
 # --user (`openclaw gateway install`), pas une unité système — c'est le mode
 # officiellement documenté pour un compte non-root sans accès root permanent.
 
+# Compte qui fait tourner OpenClaw. Un nom distinct du compte d'administration (papanglabs : `openclaw`) crée un
+# compte sans mot de passe, sans groupe ni sudo (`tasks/account.yml`) ; une installation existante se déplace une
+# fois avec `migrate-openclaw-user.yml`.
 openclaw_user: "{{ remote_username }}"
 openclaw_home: "/home/{{ openclaw_user }}"
+# Toute commande qui touche au dossier du compte passe par ce préfixe : le MODULE reste à root (Ansible croit ce que
+# ses modules répondent, `ansible_facts` compris), seule la commande descend. Jamais de `become_user` vers ce compte,
+# ni de HOME ou de PYTHON* dans `environment:` (le python de root les lirait).
+# Entrée standard : seul un tube passe. Sans donnée à transmettre, la commande hériterait sinon du terminal SSH du
+# module, où le compte écrirait une fausse réponse à la place du module (`setsid` ne ferme pas ce descripteur).
+openclaw_as_user: >-
+  setsid -w sh -c '[ -p /dev/stdin ] || exec </dev/null; exec "$@"' sh
+  runuser -u {{ openclaw_user | quote }} -- env -C {{ openclaw_home | quote }}
+  HOME={{ openclaw_home | quote }} XDG_RUNTIME_DIR={{ openclaw_xdg_runtime_dir | quote }}
+# Outil à root qui écrit, sous ce compte, le contenu reçu sur l'entrée standard (`tasks/put-file.yml`).
+openclaw_put_file: /usr/local/lib/openclaw-install/put-file.py
 # Préfixe par défaut d'install-cli.sh : binaire sous <prefix>/bin/openclaw,
 # Node embarqué sous <prefix>/tools/. On garde le défaut plutôt que de forcer
 # --prefix : c'est aussi ce que `openclaw onboard`/`gateway install` attendent
@@ -346,3 +360,23 @@ openclaw_fleet_ssh_config: /etc/openclaw/fleet-ssh.conf
 # rôle (même piège que openclaw_custom_provider_api_key).
 openclaw_telegram_account: "{{ openclaw_heartbeat_account_id }}"
 openclaw_telegram_bot_token: ""
+
+# ── Agent `main` ────────────────────────────────────────────────────────────
+# `true` : l'agent du canal de discussion n'a plus de commande libre (liste blanche fleet-ssh, comme `watch`), ni
+# accès aux automations, à la gateway ou aux réglages, ni mode élevé ; il n'écrit que dans son espace de travail.
+# La frontière reste le compte dédié : ceci limite ce qu'une consigne injectée peut lui faire faire.
+openclaw_restrict_main_agent: false
+openclaw_main_agent_tools:
+  # Liste explicite, pas une liste d'interdits : un outil ajouté par une version d'OpenClaw reste fermé.
+  profile: minimal
+  alsoAllow: >-
+    {{ ['ls', 'read', 'write', 'edit', 'apply_patch', 'exec', 'process', 'message', 'ask_user',
+        'group:memory', 'group:web'] + openclaw_watch_prometheus_tools }}
+  deny: [gateway, group:automation]
+  fs:
+    workspaceOnly: true
+  elevated:
+    enabled: false
+  exec:
+    mode: allowlist
+    notifyOnExit: false

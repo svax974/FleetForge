@@ -53,7 +53,8 @@ def play(**extra):
         with open(playbook, "w", encoding="utf-8") as handle:
             handle.write(PLAYBOOK)
         variables = {"ansible_become": False, "openclaw_binary": fake, "openclaw_home": folder,
-                     "openclaw_user": "nobody", "ansible_python_interpreter": "{{ ansible_playbook_python }}", **extra}
+                     "openclaw_user": "nobody", "openclaw_as_user": "",
+                     "ansible_python_interpreter": "{{ ansible_playbook_python }}", **extra}
         env = dict(os.environ, ANSIBLE_ROLES_PATH=ROLES, OBJC_DISABLE_INITIALIZE_FORK_SAFETY="YES")
         result = subprocess.run(["ansible-playbook", "-i", "localhost,", "-c", "local", playbook,
                                  "-e", json.dumps(variables)],
@@ -85,7 +86,7 @@ class NoRemovedSetting(unittest.TestCase):
         for name in os.listdir(TASKS):
             with open(os.path.join(TASKS, name), encoding="utf-8") as handle:
                 code = "\n".join(line for line in handle.read().splitlines() if not line.lstrip().startswith("#"))
-            self.assertIsNone(re.search(r"(config set|\"path\":)\s*\"?agents\.defaults\.heartbeat", code), name)
+            self.assertIsNone(re.search(r"(config set|\"path\":)\s*\"?(agents\.defaults\.heartbeat|skills\.workshop)", code), name)
 
 
 if __name__ == "__main__":

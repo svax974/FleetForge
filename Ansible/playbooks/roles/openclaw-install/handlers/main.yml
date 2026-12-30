@@ -1,10 +1,6 @@
 ---
 - name: restart openclaw gateway
-  ansible.builtin.systemd:
-    scope: user
-    name: openclaw-gateway
-    state: restarted
+  ansible.builtin.command:
+    cmd: "{{ openclaw_as_user }} systemctl --user restart openclaw-gateway"
   become: true
-  become_user: "{{ openclaw_user }}"
-  environment:
-    XDG_RUNTIME_DIR: "{{ openclaw_xdg_runtime_dir }}"
+  changed_when: true

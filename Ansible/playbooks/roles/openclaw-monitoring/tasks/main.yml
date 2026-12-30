@@ -64,6 +64,9 @@
   tags: [monitoring]
 
 # ── Sonde svcprobe ──────────────────────────────────────────────────────────
+# `dd iflag=nofollow` borné et filtré, et non `cat` : svcprobe tourne en root et publie ce qu'il lit, dans un dossier
+# qui appartient au compte d'OpenClaw. Un lien ou un tube posé à la place du fichier ne doit rien lui faire publier
+# d'autre, ni le bloquer ; seules les lignes `openclaw_model…` passent.
 - name: Deploy the OpenClaw probe
   ansible.builtin.template:
     src: check.json.j2

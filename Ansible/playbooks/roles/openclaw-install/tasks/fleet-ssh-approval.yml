@@ -1,0 +1,52 @@
+---
+# Le document d'approbations de l'hôte fait foi pour l'exécution (le mode `allowlist` de la config n'en est que la
+# demande). Mode allowlist + ask off : une commande hors liste est REFUSÉE aussitôt, sans attendre une approbation
+# que personne ne donnera. Seul fleet-ssh passe, et seulement sous la forme `<instance> <mot> …` — aucun argument en
+# option, ni caractère de shell. Joué une fois par agent restreint (`openclaw_restricted_agent`) : le document est
+# relu à chaque fois, l'écriture précédente y figure. Quand `main` est restreint, le défaut passe à `deny` et la liste
+# commune (`*`) est vidée ; l'entrée d'un autre agent, créé à la main, reste telle quelle.
+- name: Read the exec approvals document
+  ansible.builtin.command:
+    cmd: "{{ openclaw_as_user }} {{ openclaw_binary | quote }} approvals get --json"
+  become: true
+  register: openclaw_approvals_raw
+  changed_when: false
+  check_mode: false
+  no_log: true  # le document porte le jeton de la socket d'approbation
+
+- name: Allow only fleet-ssh to the agent
+  vars:
+    approvals: "{{ (openclaw_approvals_raw.stdout | from_json).file | default({'version': 1}) }}"
+    current: "{{ approvals.get('agents', {}).get(openclaw_restricted_agent, {}) }}"
+    arg_pattern: >-
+      ^(?:{{ openclaw_fleet_hosts | map('regex_escape') | join('|') }})(?: [A-Za-z0-9_.@:/=?&%+,][A-Za-z0-9_.@:/=?&%+,-]*)+$
+    desired:
+      security: allowlist
+      ask: "off"
+      askFallback: deny
+      autoAllowSkills: false
+      allowlist:
+        - pattern: "{{ openclaw_fleet_ssh }}"
+          argPattern: "{{ arg_pattern }}"
+    lockdown: >-
+      {{ {'defaults': {'security': 'deny'}, 'agents': {'*': {'allowlist': []}}}
+         if openclaw_restrict_main_agent | bool else {} }}
+    locked_down: >-
+      {{ not (openclaw_restrict_main_agent | bool)
+         or (approvals.get('defaults', {}).get('security', '') == 'deny'
+             and approvals.get('agents', {}).get('*', {}).get('allowlist', []) | length == 0) }}
+  ansible.builtin.command:
+    cmd: "{{ openclaw_as_user }} {{ openclaw_binary | quote }} approvals set --stdin"
+    stdin: >-
+      {{ approvals | combine(lockdown, recursive=True)
+         | combine({'agents': {openclaw_restricted_agent: desired}}, recursive=True) | to_json }}
+  become: true
+  changed_when: true
+  no_log: true
+  when: >-
+    not (locked_down | bool)
+    or current.security | default('') != 'allowlist'
+    or current.ask | default('') != 'off'
+    or current.askFallback | default('') != 'deny'
+    or current.allowlist | default([]) | map(attribute='pattern', default='') | list != [openclaw_fleet_ssh]
+    or current.allowlist | default([]) | map(attribute='argPattern', default='') | list != [arg_pattern]

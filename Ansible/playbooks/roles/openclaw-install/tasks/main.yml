@@ -1,6 +1,6 @@
 ---
 # Installe OpenClaw NATIVEMENT (CLI officiel, `install-cli.sh`) sous le compte
-# `srvc`, démon géré par une unité systemd --user. Idempotent : si déjà
+# `openclaw_user` (compte dédié sans privilège : `account.yml`), démon géré par une unité systemd --user. Idempotent : si déjà
 # onboardé, seuls la config des proxies de confiance et le contrôle de santé
 # rejouent.
 
@@ -60,33 +60,79 @@
     state: present
   become: true
 
-# UID de srvc, nécessaire à chaque appel `systemctl --user` hors session
+- name: Dedicated account
+  ansible.builtin.import_tasks: account.yml
+  tags: [always]
+
+# Une installation neuve à côté d'un état resté sous le compte d'administration laisserait l'ancienne gateway en
+# service et repartirait de zéro.
+- name: Look for a state left under the administration account
+  ansible.builtin.stat:
+    path: "/home/{{ remote_username }}/.openclaw/openclaw.json"
+  become: true
+  register: openclaw_unmigrated_state
+  when: openclaw_user != remote_username
+  tags: [always]
+
+- name: Refuse to install beside a state not migrated yet
+  ansible.builtin.assert:
+    that: not (openclaw_unmigrated_state.stat.exists | default(false))
+    fail_msg: >-
+      Un état d'OpenClaw existe sous {{ remote_username }} : jouer d'abord migrate-openclaw-user.yml.
+    quiet: true
+  tags: [always]
+
+# UID du compte d'OpenClaw, nécessaire à chaque appel `systemctl --user` hors session
 # interactive (XDG_RUNTIME_DIR=/run/user/<uid>) — Ansible se connecte en SSH
 # non interactif, aucun bus de session n'est déjà exporté dans l'environnement.
-- name: Look up the srvc UID
-  ansible.builtin.getent:
-    database: passwd
-    key: "{{ openclaw_user }}"
+# Sans lingering, ni bus `systemctl --user` hors session ouverte, ni service qui survit au déploiement.
+- name: Enable lingering for the OpenClaw account
+  ansible.builtin.command:
+    cmd: "loginctl enable-linger {{ openclaw_user | quote }}"
+    creates: "/var/lib/systemd/linger/{{ openclaw_user }}"
+  become: true
   tags: [always]
-- name: Set the XDG runtime dir fact
-  ansible.builtin.set_fact:
-    openclaw_xdg_runtime_dir: "/run/user/{{ ansible_facts.getent_passwd[openclaw_user][1] }}"
+
+- name: Wait for the user bus of the OpenClaw account
+  ansible.builtin.wait_for:
+    path: "{{ openclaw_xdg_runtime_dir }}/bus"
+    timeout: 60
+  become: true
+  tags: [always]
+
+- name: Ensure the directory of the helper exists
+  ansible.builtin.file:
+    path: "{{ openclaw_put_file | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+  tags: [always]
+
+# L'outil qui écrit les fichiers du compte d'OpenClaw : à root, il n'est pas modifiable par ce compte.
+- name: Install the helper that writes files as the OpenClaw account
+  ansible.builtin.copy:
+    src: put-file.py
+    dest: "{{ openclaw_put_file }}"
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
   tags: [always]
 
 # Auto-suffisant : Node embarqué sous le préfixe, aucune dépendance au
 # Node/npm du système (à l'image de la préférence de ce dépôt pour des
 # binaires autonomes plutôt que des mirroirs/paquets tiers — cf. astar-install).
 - name: Install the OpenClaw CLI (official installer)
-  ansible.builtin.shell: |
-    set -euo pipefail
-    curl -fsSL https://openclaw.ai/install-cli.sh | bash -s -- --no-onboard
-  args:
-    executable: /bin/bash
+  vars:
+    script: >-
+      set -euo pipefail; curl -fsSL https://openclaw.ai/install-cli.sh | bash -s -- --no-onboard
+  ansible.builtin.command:
+    cmd: "{{ openclaw_as_user }} bash -c {{ script | quote }}"
+    expand_argument_vars: false
     creates: "{{ openclaw_binary }}"
   become: true
-  become_user: "{{ openclaw_user }}"
-  environment:
-    HOME: "{{ openclaw_home }}"
 
 # Runtime Node ÉPINGLÉ. L'installeur ci-dessus n'agit qu'à la première
 # installation (`creates:`) : sans ce bloc, le Node embarqué ne bougerait jamais
@@ -101,38 +147,28 @@
   ansible.builtin.stat:
     path: "{{ openclaw_node_binary }}"
   become: true
-  become_user: "{{ openclaw_user }}"
   register: openclaw_node_pinned
   tags: [node]
 
 - name: Install the pinned Node runtime and the CLI under it (official installer, service untouched)
-  ansible.builtin.shell: |
-    set -euo pipefail
-    curl -fsSL https://openclaw.ai/install-cli.sh | bash -s -- --no-onboard --runtime-only --node-version {{ openclaw_node_version | quote }}
-  args:
-    executable: /bin/bash
+  vars:
+    script: >-
+      set -euo pipefail; curl -fsSL https://openclaw.ai/install-cli.sh | bash -s -- --no-onboard --runtime-only --node-version {{ openclaw_node_version | quote }}
+  ansible.builtin.command:
+    cmd: "{{ openclaw_as_user }} bash -c {{ script | quote }}"
+    expand_argument_vars: false
   become: true
-  become_user: "{{ openclaw_user }}"
-  environment:
-    HOME: "{{ openclaw_home }}"
   when: not openclaw_node_pinned.stat.exists
   tags: [node]
 
 - name: Check which Node runtime the gateway unit points at
-  ansible.builtin.shell: |
-    if systemctl --user cat openclaw-gateway >/dev/null 2>&1 \
-       && ! systemctl --user cat openclaw-gateway | grep -q -- {{ ('^ExecStart=' ~ (openclaw_node_binary | regex_escape('posix_basic')) ~ ' ') | quote }}; then
-      echo stale
-    else
-      echo ok
-    fi
-  args:
-    executable: /bin/bash
+  vars:
+    script: >-
+      if systemctl --user cat openclaw-gateway >/dev/null 2>&1 && ! systemctl --user cat openclaw-gateway | grep -q -- {{ ('^ExecStart=' ~ (openclaw_node_binary | regex_escape('posix_basic')) ~ ' ') | quote }}; then echo stale; else echo ok; fi
+  ansible.builtin.command:
+    cmd: "{{ openclaw_as_user }} bash -c {{ script | quote }}"
+    expand_argument_vars: false
   become: true
-  become_user: "{{ openclaw_user }}"
-  environment:
-    HOME: "{{ openclaw_home }}"
-    XDG_RUNTIME_DIR: "{{ openclaw_xdg_runtime_dir }}"
   register: openclaw_unit_node
   changed_when: false
   check_mode: false  # read-only probe: its result decides the next task, also in --check
@@ -140,13 +176,9 @@
 
 - name: Point the gateway unit at the pinned Node runtime (restarts the gateway)
   ansible.builtin.command:
-    cmd: "{{ openclaw_binary | quote }} gateway install --force --runtime-path {{ openclaw_node_binary | quote }}"
-    chdir: "{{ openclaw_home }}"
+    cmd: >-
+      {{ openclaw_as_user }} {{ openclaw_binary | quote }} gateway install --force --runtime-path {{ openclaw_node_binary | quote }}
   become: true
-  become_user: "{{ openclaw_user }}"
-  environment:
-    HOME: "{{ openclaw_home }}"
-    XDG_RUNTIME_DIR: "{{ openclaw_xdg_runtime_dir }}"
   changed_when: true
   when: openclaw_unit_node.stdout | trim == 'stale'
   tags: [node]
@@ -155,21 +187,28 @@
 # chaque exécution invaliderait silencieusement tout accès Control UI déjà
 # distribué, sans que rien ne l'explique.
 - name: Generate the gateway token on first run
-  ansible.builtin.shell:
-    cmd: "umask 077 && openssl rand -hex 32 > {{ openclaw_home | quote }}/.gateway_token"
+  vars:
+    script: >-
+      umask 077 && openssl rand -hex 32 > .gateway_token
+  ansible.builtin.command:
+    cmd: "{{ openclaw_as_user }} bash -c {{ script | quote }}"
+    expand_argument_vars: false
     creates: "{{ openclaw_home }}/.gateway_token"
   become: true
-  become_user: "{{ openclaw_user }}"
 
 - name: Read the gateway token
-  ansible.builtin.slurp:
-    src: "{{ openclaw_home }}/.gateway_token"
+  ansible.builtin.command:
+    cmd: "{{ openclaw_as_user }} cat .gateway_token"
   become: true
   register: openclaw_gateway_token_raw
+  changed_when: false
+  check_mode: false
+  no_log: true
 
 - name: Set the gateway token fact
   ansible.builtin.set_fact:
-    openclaw_gateway_token: "{{ openclaw_gateway_token_raw.content | b64decode | trim }}"
+    openclaw_gateway_token: "{{ openclaw_gateway_token_raw.stdout | trim }}"
+  no_log: true
 
 - name: Check whether OpenClaw has already been onboarded
   ansible.builtin.stat:
@@ -187,18 +226,15 @@
 - name: Run the non-interactive onboarding
   ansible.builtin.command:
     cmd: >-
-      {{ openclaw_binary | quote }} onboard --non-interactive --accept-risk --skip-health
+      {{ openclaw_as_user }} {{ openclaw_binary | quote }} onboard --non-interactive --accept-risk --skip-health
       --mode local
       --auth-choice {{ openclaw_auth_choice | quote }}
       --secret-input-mode ref
       --gateway-auth token
       --gateway-token-ref-env OPENCLAW_GATEWAY_TOKEN
       --skip-channels
-    chdir: "{{ openclaw_home }}"
   become: true
-  become_user: "{{ openclaw_user }}"
   environment:
-    HOME: "{{ openclaw_home }}"
     OPENAI_API_KEY: "{{ openclaw_openai_api_key | trim }}"
     OPENCLAW_GATEWAY_TOKEN: "{{ openclaw_gateway_token }}"
   when: not openclaw_onboarded.stat.exists
@@ -213,33 +249,28 @@
 # clients (UI web, appareils appairés). Fichier `--batch-file` : la valeur ne
 # doit pas apparaître dans argv.
 - name: Write the gateway token into the configuration
-  ansible.builtin.copy:
-    dest: "{{ openclaw_home }}/.gateway-token-batch.json"
-    owner: "{{ openclaw_user }}"
-    group: "{{ openclaw_user }}"
-    mode: '0600'
-    content: "{{ [{'path': 'gateway.auth.token', 'value': openclaw_gateway_token}] | to_json }}"
-  become: true
-  no_log: true
+  ansible.builtin.include_tasks: put-file.yml
+  vars:
+    openclaw_file_dest: "{{ openclaw_home }}/.gateway-token-batch.json"
+    openclaw_file_content: "{{ [{'path': 'gateway.auth.token', 'value': openclaw_gateway_token}] | to_json }}"
+    openclaw_file_mode: "0600"
+    openclaw_file_secret: true
   when: not openclaw_onboarded.stat.exists
 
 - name: Apply the gateway token
   ansible.builtin.command:
-    cmd: "{{ openclaw_binary | quote }} config set --batch-file {{ openclaw_home | quote }}/.gateway-token-batch.json"
-    chdir: "{{ openclaw_home }}"
+    cmd: >-
+      {{ openclaw_as_user }} {{ openclaw_binary | quote }} config set --batch-file {{ openclaw_home | quote }}/.gateway-token-batch.json
   become: true
-  become_user: "{{ openclaw_user }}"
-  environment:
-    HOME: "{{ openclaw_home }}"
-  no_log: true
   changed_when: true
+  no_log: true
   when: not openclaw_onboarded.stat.exists
 
 - name: Remove the gateway token batch file
-  ansible.builtin.file:
-    path: "{{ openclaw_home }}/.gateway-token-batch.json"
-    state: absent
+  ansible.builtin.command:
+    cmd: "{{ openclaw_as_user }} rm -f .gateway-token-batch.json"
   become: true
+  changed_when: false
 
 # Rejoué à chaque exécution (pas seulement au premier onboarding) : c'est la
 # correction d'un défaut découvert en production, elle doit s'appliquer aussi
@@ -253,16 +284,12 @@
 - name: Configure the trusted reverse-proxy source, bind address and Control UI origin
   ansible.builtin.command:
     cmd: >-
-      {{ openclaw_binary | quote }} config set --batch-json
+      {{ openclaw_as_user }} {{ openclaw_binary | quote }} config set --batch-json
       {{ [{"path": "gateway.trustedProxies", "value": openclaw_trusted_proxies},
            {"path": "gateway.bind", "value": openclaw_gateway_bind},
            {"path": "gateway.port", "value": openclaw_port | int},
            {"path": "gateway.controlUi.allowedOrigins", "value": openclaw_control_ui_allowed_origins}] | to_json | quote }}
-    chdir: "{{ openclaw_home }}"
   become: true
-  become_user: "{{ openclaw_user }}"
-  environment:
-    HOME: "{{ openclaw_home }}"
   changed_when: true
   notify: restart openclaw gateway
 
@@ -274,17 +301,13 @@
 - name: Configure the memory search embeddings
   ansible.builtin.command:
     cmd: >-
-      {{ openclaw_binary | quote }} config set --batch-json
+      {{ openclaw_as_user }} {{ openclaw_binary | quote }} config set --batch-json
       {{ ([{"path": "memory.search.provider", "value": openclaw_memory_search_provider},
             {"path": "memory.search.model", "value": openclaw_memory_search_model},
             {"path": "memory.search.fallback", "value": openclaw_memory_search_fallback}]
            + ([{"path": "memory.search.remote.baseUrl", "value": openclaw_memory_search_base_url}]
               if openclaw_memory_search_base_url | length > 0 else [])) | to_json | quote }}
-    chdir: "{{ openclaw_home }}"
   become: true
-  become_user: "{{ openclaw_user }}"
-  environment:
-    HOME: "{{ openclaw_home }}"
   changed_when: true
   notify: restart openclaw gateway
   when: openclaw_memory_search_provider | length > 0
@@ -294,14 +317,10 @@
 - name: Configure background model work (Skill Workshop review, exec exit wake)
   ansible.builtin.command:
     cmd: >-
-      {{ openclaw_binary | quote }} config set --batch-json
-      {{ [{"path": "skills.workshop.autonomous.mode", "value": openclaw_skill_workshop_mode},
+      {{ openclaw_as_user }} {{ openclaw_binary | quote }} config set --batch-json
+      {{ [{"path": "plugins.entries.skill-workshop.config.autonomous.mode", "value": openclaw_skill_workshop_mode},
            {"path": "tools.exec.notifyOnExit", "value": openclaw_exec_notify_on_exit | bool}] | to_json | quote }}
-    chdir: "{{ openclaw_home }}"
   become: true
-  become_user: "{{ openclaw_user }}"
-  environment:
-    HOME: "{{ openclaw_home }}"
   changed_when: true
 
 # Modèle par défaut et modèle utilitaire (voir defaults). Rien de secret :
@@ -310,16 +329,12 @@
 - name: Configure the default and utility models
   ansible.builtin.command:
     cmd: >-
-      {{ openclaw_binary | quote }} config set --batch-json
+      {{ openclaw_as_user }} {{ openclaw_binary | quote }} config set --batch-json
       {{ (([{"path": "agents.defaults.model", "value": openclaw_default_model}]
              if openclaw_default_model | length > 0 else [])
            + ([{"path": "agents.defaults.utilityModel", "value": openclaw_utility_model}]
               if openclaw_utility_model | length > 0 else [])) | to_json | quote }}
-    chdir: "{{ openclaw_home }}"
   become: true
-  become_user: "{{ openclaw_user }}"
-  environment:
-    HOME: "{{ openclaw_home }}"
   changed_when: true
   when: openclaw_default_model | length > 0 or openclaw_utility_model | length > 0
 
@@ -330,42 +345,30 @@
 # `models.providers`. `no_log` sur les deux tâches : la clé transite par le
 # contenu du fichier ET par le module Ansible qui l'écrit.
 - name: Deploy the custom model provider batch file
-  ansible.builtin.copy:
-    dest: "{{ openclaw_home }}/.provider-batch.json"
-    owner: "{{ openclaw_user }}"
-    group: "{{ openclaw_user }}"
-    mode: '0600'
-    content: >-
+  ansible.builtin.include_tasks: put-file.yml
+  vars:
+    openclaw_file_dest: "{{ openclaw_home }}/.provider-batch.json"
+    openclaw_file_content: >-
       {{ [{"path": "models.providers." ~ openclaw_custom_provider_name,
            "value": {"baseUrl": openclaw_custom_provider_base_url,
                       "apiKey": openclaw_custom_provider_api_key | trim,
                       "api": openclaw_custom_provider_api,
                       "models": openclaw_custom_provider_models}}] | to_json }}
-  become: true
-  become_user: "{{ openclaw_user }}"
-  no_log: true
+    openclaw_file_mode: "0600"
+    openclaw_file_secret: true
+    openclaw_file_notify: [restart openclaw gateway]
   when: openclaw_custom_provider_name | length > 0
-  notify: restart openclaw gateway
 
 - name: Configure the custom model provider
   ansible.builtin.command:
     cmd: >-
-      {{ openclaw_binary | quote }} config set --batch-file {{ openclaw_home | quote }}/.provider-batch.json
+      {{ openclaw_as_user }} {{ openclaw_binary | quote }} config set --batch-file {{ openclaw_home | quote }}/.provider-batch.json
       --strict-json --merge
-    chdir: "{{ openclaw_home }}"
   become: true
-  become_user: "{{ openclaw_user }}"
-  environment:
-    HOME: "{{ openclaw_home }}"
   changed_when: true
   no_log: true
   when: openclaw_custom_provider_name | length > 0
   notify: restart openclaw gateway
-
-# Plafond des réponses et heartbeat natif désactivé (voir le fichier).
-- name: Token budget
-  ansible.builtin.import_tasks: token-budget.yml
-  tags: [token-budget]
 
 # Canal Telegram (optionnel : jeton vide = sauté). Fichier de batch en 0600 et
 # `no_log`, jamais en argv : le jeton du bot donne le contrôle complet du bot
@@ -376,32 +379,25 @@
 # channels.telegram.enabled; use --replace »). Redémarrage de la gateway : le provider Telegram ne
 # relit pas un jeton modifié à chaud.
 - name: Deploy the Telegram channel batch file
-  ansible.builtin.copy:
-    dest: "{{ openclaw_home }}/.telegram-batch.json"
-    owner: "{{ openclaw_user }}"
-    group: "{{ openclaw_user }}"
-    mode: '0600'
-    content: >-
+  ansible.builtin.include_tasks: put-file.yml
+  vars:
+    openclaw_file_dest: "{{ openclaw_home }}/.telegram-batch.json"
+    openclaw_file_content: >-
       {{ [{"path": "channels.telegram.enabled", "value": true},
           {"path": "channels.telegram.accounts." ~ openclaw_telegram_account ~ ".enabled", "value": true},
           {"path": "channels.telegram.accounts." ~ openclaw_telegram_account ~ ".botToken",
            "value": openclaw_telegram_bot_token | trim}] | to_json }}
-  become: true
-  become_user: "{{ openclaw_user }}"
-  no_log: true
+    openclaw_file_mode: "0600"
+    openclaw_file_secret: true
+    openclaw_file_notify: [restart openclaw gateway]
   when: openclaw_telegram_bot_token | length > 0
-  notify: restart openclaw gateway
 
 - name: Configure the Telegram channel
   ansible.builtin.command:
     cmd: >-
-      {{ openclaw_binary | quote }} config set --batch-file {{ openclaw_home | quote }}/.telegram-batch.json
+      {{ openclaw_as_user }} {{ openclaw_binary | quote }} config set --batch-file {{ openclaw_home | quote }}/.telegram-batch.json
       --strict-json
-    chdir: "{{ openclaw_home }}"
   become: true
-  become_user: "{{ openclaw_user }}"
-  environment:
-    HOME: "{{ openclaw_home }}"
   changed_when: true
   no_log: true
   when: openclaw_telegram_bot_token | length > 0
@@ -409,22 +405,38 @@
 
 # Accès du modèle au parc, en lecture seule (voir defaults).
 - name: Ensure the .ssh directory of {{ openclaw_user }} exists
-  ansible.builtin.file:
-    path: "{{ openclaw_home }}/.ssh"
-    state: directory
-    owner: "{{ openclaw_user }}"
-    group: "{{ openclaw_user }}"
-    mode: "0700"
+  ansible.builtin.command:
+    cmd: "{{ openclaw_as_user }} install -d -m 0700 .ssh"
   become: true
+  changed_when: false
 
 - name: Generate the read-only fleet SSH key (no passphrase)
-  community.crypto.openssh_keypair:
-    path: "{{ openclaw_ssh_key }}"
-    type: ed25519
-    comment: "openclaw@{{ inventory_hostname }}"
+  ansible.builtin.command:
+    cmd: >-
+      {{ openclaw_as_user }} ssh-keygen -q -t ed25519 -N '' -C {{ ('openclaw@' ~ inventory_hostname) | quote }}
+      -f {{ openclaw_ssh_key | quote }}
+    creates: "{{ openclaw_ssh_key }}"
   become: true
-  become_user: "{{ openclaw_user }}"
-  register: openclaw_ssh_keypair
+
+# La clé publique sort d'un module exécuté PAR le compte d'OpenClaw, et finit dans les `authorized_keys` de tout le
+# parc (readonly-user-install y préfixe `restrict,command=` UNE fois par fichier) : une seconde ligne y serait une clé
+# sans restriction.
+- name: Read its public half
+  ansible.builtin.command:
+    cmd: "{{ openclaw_as_user }} cat {{ (openclaw_ssh_key ~ '.pub') | quote }}"
+  become: true
+  register: openclaw_ssh_public_file
+  changed_when: false
+  check_mode: false
+
+# Deux champs seulement (type et clé) : le commentaire et tout ce qui suivrait sont abandonnés.
+- name: Refuse anything but a single plain public key
+  vars:
+    public_key: "{{ openclaw_ssh_public_file.stdout.split()[0:2] | join(' ') }}"
+  ansible.builtin.assert:
+    that: public_key is match('^ssh-ed25519 [A-Za-z0-9+/]+={0,2}(?!(?s:.))')
+    fail_msg: "Clé publique d'OpenClaw inattendue : une seule clé ed25519 est acceptée."
+    quiet: true
 
 # Le dossier keys/<parc>/readonly/ fait foi pour readonly-user-install.
 - name: Ensure the parc read-only keys folder exists
@@ -437,7 +449,7 @@
 
 - name: Copy the public key to the parc read-only keys
   ansible.builtin.copy:
-    content: "{{ openclaw_ssh_keypair.public_key }} {{ openclaw_ssh_keypair.comment }}\n"
+    content: "{{ openclaw_ssh_public_file.stdout.split()[0:2] | join(' ') }} openclaw@{{ inventory_hostname }}\n"
     dest: "{{ playbook_dir }}/../keys/{{ parc_name }}/readonly/id_openclaw.pub"
     mode: "0644"
   delegate_to: localhost
@@ -492,50 +504,55 @@
 - name: Create the watch agent
   ansible.builtin.command:
     cmd: >-
-      {{ openclaw_binary | quote }} agents add {{ openclaw_watch_agent | quote }}
+      {{ openclaw_as_user }} {{ openclaw_binary | quote }} agents add {{ openclaw_watch_agent | quote }}
       --workspace {{ openclaw_watch_workspace | quote }} --non-interactive
       {{ ('--model ' ~ (openclaw_fleetwatch_model | quote)) if openclaw_fleetwatch_model | length > 0 else '' }}
-    chdir: "{{ openclaw_home }}"
     creates: "{{ openclaw_prefix }}/agents/{{ openclaw_watch_agent }}"
   become: true
-  become_user: "{{ openclaw_user }}"
-  environment:
-    HOME: "{{ openclaw_home }}"
 
 # Dans le workspace de l'agent : c'est la seule arborescence que son `read`
 # peut ouvrir (`fs.workspaceOnly`).
 - name: Clone the FleetForge repository
-  ansible.builtin.git:
-    repo: "{{ openclaw_repo_url }}"
-    dest: "{{ openclaw_repo_dir }}"
-    version: "{{ openclaw_repo_version }}"
-    depth: 1
-    force: true
+  vars:
+    script: >-
+      set -eu; d={{ openclaw_repo_dir | quote }};
+      before=$(git -C "$d" rev-parse HEAD 2>/dev/null || true);
+      if [ -d "$d/.git" ]; then git -C "$d" fetch -q --depth 1 origin {{ openclaw_repo_version | quote }} && git -C "$d" checkout -qf FETCH_HEAD;
+      else git clone -q --depth 1 --branch {{ openclaw_repo_version | quote }} {{ openclaw_repo_url | quote }} "$d"; fi;
+      [ "$before" = "$(git -C "$d" rev-parse HEAD)" ] || echo changed
+  ansible.builtin.command:
+    cmd: "{{ openclaw_as_user }} bash -c {{ script | quote }}"
+    expand_argument_vars: false
   become: true
-  become_user: "{{ openclaw_user }}"
+  register: openclaw_repo_clone
+  changed_when: openclaw_repo_clone.stdout | default('') == 'changed'
 
 # Index du dépôt pour l'agent watch (voir defaults) : son `read` ne liste pas
 # les répertoires.
 - name: List the FleetForge playbooks
-  ansible.builtin.find:
-    paths: "{{ openclaw_repo_dir }}/Ansible/playbooks"
-    patterns: "*.yml"
+  ansible.builtin.command:
+    cmd: >-
+      {{ openclaw_as_user }} find {{ (openclaw_repo_dir ~ '/Ansible/playbooks') | quote }} -maxdepth 1 -type f -name '*.yml'
+  become: true
   register: openclaw_repo_playbooks
+  changed_when: false
+  check_mode: false
 
 - name: List the FleetForge role files
-  ansible.builtin.find:
-    paths: "{{ openclaw_repo_dir }}/Ansible/playbooks/roles"
-    recurse: true
+  ansible.builtin.command:
+    cmd: >-
+      {{ openclaw_as_user }} find {{ (openclaw_repo_dir ~ '/Ansible/playbooks/roles') | quote }} -type f
+  become: true
   register: openclaw_repo_role_files
+  changed_when: false
+  check_mode: false
 
 - name: Write the repository index for the watch agent
-  ansible.builtin.copy:
-    content: "{{ lookup('ansible.builtin.template', 'fleetforge-index.md.j2') }}"
-    dest: "{{ openclaw_repo_index }}"
-    owner: "{{ openclaw_user }}"
-    group: "{{ openclaw_user }}"
-    mode: '0644'
-  become: true
+  ansible.builtin.include_tasks: put-file.yml
+  vars:
+    openclaw_file_dest: "{{ openclaw_repo_index }}"
+    openclaw_file_content: "{{ lookup('ansible.builtin.template', 'fleetforge-index.md.j2') }}"
+    openclaw_file_mode: "0644"
 
 # Serveur MCP de la FleetForge du parc (source `fleetforge`, voir defaults).
 # L'en-tête d'authentification n'est qu'une RÉFÉRENCE `${…}` à l'environnement
@@ -547,7 +564,7 @@
 - name: Register the FleetForge MCP server
   ansible.builtin.command:
     cmd: >-
-      {{ openclaw_binary | quote }} config set --batch-json
+      {{ openclaw_as_user }} {{ openclaw_binary | quote }} config set --batch-json
       '{{ [{"path": "mcp.servers." ~ openclaw_fleetforge_mcp_name,
             "value": {"url": openclaw_fleetforge_url ~ "/mcp",
                       "transport": "streamable-http",
@@ -556,11 +573,7 @@
                       "connectionTimeoutMs": 10000,
                       "requestTimeoutMs": 120000,
                       "toolFilter": {"include": openclaw_fleetforge_mcp_tools}}}] | to_json }}'
-    chdir: "{{ openclaw_home }}"
   become: true
-  become_user: "{{ openclaw_user }}"
-  environment:
-    HOME: "{{ openclaw_home }}"
   changed_when: true
   when: openclaw_fleetwatch_source == 'fleetforge'
 
@@ -569,12 +582,9 @@
 # sort en 1 quand le chemin n'existe pas.
 - name: Look for a FleetForge MCP server left by the fleetforge source
   ansible.builtin.command:
-    cmd: "{{ openclaw_binary | quote }} config get mcp.servers.{{ openclaw_fleetforge_mcp_name | quote }} --json"
-    chdir: "{{ openclaw_home }}"
+    cmd: >-
+      {{ openclaw_as_user }} {{ openclaw_binary | quote }} config get mcp.servers.{{ openclaw_fleetforge_mcp_name | quote }} --json
   become: true
-  become_user: "{{ openclaw_user }}"
-  environment:
-    HOME: "{{ openclaw_home }}"
   register: openclaw_fleetforge_mcp_present
   changed_when: false
   failed_when: false
@@ -582,12 +592,9 @@
 
 - name: Remove the FleetForge MCP server
   ansible.builtin.command:
-    cmd: "{{ openclaw_binary | quote }} config unset mcp.servers.{{ openclaw_fleetforge_mcp_name | quote }}"
-    chdir: "{{ openclaw_home }}"
+    cmd: >-
+      {{ openclaw_as_user }} {{ openclaw_binary | quote }} config unset mcp.servers.{{ openclaw_fleetforge_mcp_name | quote }}
   become: true
-  become_user: "{{ openclaw_user }}"
-  environment:
-    HOME: "{{ openclaw_home }}"
   when:
     - openclaw_fleetwatch_source != 'fleetforge'
     - openclaw_fleetforge_mcp_present.rc | default(1) == 0
@@ -614,7 +621,7 @@
          else ['exec', 'process', 'read'] + openclaw_watch_prometheus_tools }}
   ansible.builtin.command:
     cmd: >-
-      {{ openclaw_binary | quote }} config set --batch-json
+      {{ openclaw_as_user }} {{ openclaw_binary | quote }} config set --batch-json
       '{{ [{"path": "agents.entries." ~ openclaw_watch_agent ~ ".tools",
             "value": {"profile": "minimal",
                       "alsoAllow": watch_tools,
@@ -623,113 +630,48 @@
                       "fs": {"workspaceOnly": true},
                       "loopDetection": {"enabled": true},
                       "exec": {"mode": "allowlist", "notifyOnExit": false}}}] | to_json }}'
-    chdir: "{{ openclaw_home }}"
   become: true
-  become_user: "{{ openclaw_user }}"
-  environment:
-    HOME: "{{ openclaw_home }}"
   changed_when: true
 
-# Le document d'approbations de l'hôte fait foi pour l'exécution (le mode
-# `allowlist` de la config n'en est que la demande). Mode allowlist + ask off :
-# une commande hors liste est REFUSÉE aussitôt, sans attendre une approbation
-# que personne ne donnera. Seul fleet-ssh passe, et seulement sous la forme
-# `<instance> <mot> …` — aucun argument en option, ni caractère de shell.
-- name: Read the exec approvals document
+# Agent `main`, celui qui répond sur le canal de discussion : aucune commande libre (fleet-ssh seulement, comme
+# `watch`), ni plan de contrôle (automations, gateway, réglages), ni mode élevé. Voir defaults.
+- name: Restrict the main agent tools
   ansible.builtin.command:
-    cmd: "{{ openclaw_binary | quote }} approvals get --json"
-    chdir: "{{ openclaw_home }}"
+    cmd: >-
+      {{ openclaw_as_user }} {{ openclaw_binary | quote }} config set --batch-json
+      {{ [{"path": "agents.entries.main.tools", "value": openclaw_main_agent_tools}] | to_json | quote }}
   become: true
-  become_user: "{{ openclaw_user }}"
-  environment:
-    HOME: "{{ openclaw_home }}"
-  register: openclaw_approvals_raw
-  changed_when: false
+  changed_when: true
+  when: openclaw_restrict_main_agent | bool
 
-- name: Allow only fleet-ssh to the watch agent
-  vars:
-    approvals: "{{ (openclaw_approvals_raw.stdout | from_json).file | default({'version': 1}) }}"
-    current: "{{ approvals.get('agents', {}).get(openclaw_watch_agent, {}) }}"
-    arg_pattern: >-
-      ^(?:{{ openclaw_fleet_hosts | map('regex_escape') | join('|') }})(?: [A-Za-z0-9_.@:/=?&%+,][A-Za-z0-9_.@:/=?&%+,-]*)+$
-    desired:
-      security: allowlist
-      ask: "off"
-      askFallback: deny
-      autoAllowSkills: false
-      allowlist:
-        - pattern: "{{ openclaw_fleet_ssh }}"
-          argPattern: "{{ arg_pattern }}"
-  ansible.builtin.command:
-    cmd: "{{ openclaw_binary | quote }} approvals set --stdin"
-    stdin: "{{ approvals | combine({'agents': {openclaw_watch_agent: desired}}, recursive=True) | to_json }}"
-    chdir: "{{ openclaw_home }}"
-  become: true
-  become_user: "{{ openclaw_user }}"
-  environment:
-    HOME: "{{ openclaw_home }}"
-  when: >-
-    current.security | default('') != 'allowlist'
-    or current.ask | default('') != 'off'
-    or current.askFallback | default('') != 'deny'
-    or current.allowlist | default([]) | map(attribute='pattern', default='') | list != [openclaw_fleet_ssh]
-    or current.allowlist | default([]) | map(attribute='argPattern', default='') | list != [arg_pattern]
+- name: Allow only fleet-ssh to the restricted agents
+  ansible.builtin.include_tasks: fleet-ssh-approval.yml
+  loop: "{{ [openclaw_watch_agent] + (['main'] if openclaw_restrict_main_agent | bool else []) }}"
+  loop_control:
+    loop_var: openclaw_restricted_agent
 
 # Veille du parc : remplace le heartbeat LLM (désactivé plus haut, `token-budget.yml`).
 # L'automation `fleet-watch` (commande, sans modèle) ne réveille le modèle que sur
 # changement d'alertes. `--declaration-key` rend l'ajout idempotent.
-- name: Deploy the fleet-watch script and its configuration
-  ansible.builtin.copy:
-    src: fleet-watch.py
-    dest: "{{ openclaw_home }}/.openclaw/bin/fleet-watch.py"
-    owner: "{{ openclaw_user }}"
-    group: "{{ openclaw_user }}"
-    mode: '0750'
+- name: Ensure the fleet-watch directory exists
+  ansible.builtin.command:
+    cmd: "{{ openclaw_as_user }} install -d -m 0750 .openclaw/bin"
   become: true
+  changed_when: false
+
+- name: Deploy the fleet-watch script and its configuration
+  ansible.builtin.include_tasks: put-file.yml
+  vars:
+    openclaw_file_dest: "{{ openclaw_home }}/.openclaw/bin/fleet-watch.py"
+    openclaw_file_content: "{{ lookup('ansible.builtin.file', 'fleet-watch.py', rstrip=False) }}"
+    openclaw_file_mode: "0750"
 
 - name: Render the fleet-watch configuration
-  ansible.builtin.copy:
-    dest: "{{ openclaw_home }}/.openclaw/bin/fleet-watch.json"
-    owner: "{{ openclaw_user }}"
-    group: "{{ openclaw_user }}"
-    mode: '0640'
-    content: "{{ lookup('ansible.builtin.template', 'fleet-watch.json.j2') }}"
-  become: true
-
-# Interrupteur À CHAUD : l'automation est créée UNE fois, puis son état
-# (actif/en pause, fréquence comprise) appartient à l'opérateur — panneau
-# Automations d'OpenClaw ou `openclaw automations enable|disable <id>`. Ce rôle
-# ne la réaligne plus jamais sur `openclaw_fleetwatch_enabled`, qui ne fixe que
-# l'état INITIAL : un déploiement ne doit pas rallumer ce qu'un opérateur a
-# mis en pause, ni couper une veille qu'il vient d'activer.
-- name: List the automations
-  ansible.builtin.command:
-    cmd: "{{ openclaw_binary | quote }} automations list --json"
-  become: true
-  become_user: "{{ openclaw_user }}"
-  environment:
-    HOME: "{{ openclaw_home }}"
-  register: openclaw_automations
-  changed_when: false
-  check_mode: false
-
-- name: Create the fleet-watch automation (once, paused unless openclaw_fleetwatch_enabled)
-  ansible.builtin.command:
-    cmd: >-
-      {{ openclaw_binary | quote }} automations add --name fleet-watch
-      --declaration-key fleet-watch --every {{ openclaw_fleetwatch_every | quote }}
-      --command {{ ('python3 ' ~ ((openclaw_home ~ '/.openclaw/bin/fleet-watch.py') | quote) ~ ' '
-                    ~ ((openclaw_home ~ '/.openclaw/bin/fleet-watch.json') | quote)) | quote }}
-      --timeout-seconds {{ (openclaw_fleetwatch_timeout + 120) | quote }} --no-deliver
-      {{ '' if openclaw_fleetwatch_enabled | bool else '--disabled' }}
-  become: true
-  become_user: "{{ openclaw_user }}"
-  environment:
-    HOME: "{{ openclaw_home }}"
-  changed_when: true
-  when: >-
-    'fleet-watch' not in ((openclaw_automations.stdout | from_json).jobs | default([])
-      | map(attribute='declarationKey', default='') | list)
+  ansible.builtin.include_tasks: put-file.yml
+  vars:
+    openclaw_file_dest: "{{ openclaw_home }}/.openclaw/bin/fleet-watch.json"
+    openclaw_file_content: "{{ lookup('ansible.builtin.template', 'fleet-watch.json.j2') }}"
+    openclaw_file_mode: "0640"
 
 # Écrit l'unité systemd --user (~/.config/systemd/user/openclaw-gateway.service),
 # PAS une unité système : srvc n'a pas de droits root permanents, et c'est le
@@ -739,13 +681,11 @@
 # présent dans l'environnement de CET appel précis (constaté le 09/09/2026).
 - name: Install the systemd --user unit
   ansible.builtin.command:
-    cmd: "{{ openclaw_binary | quote }} gateway install"
+    cmd: >-
+      {{ openclaw_as_user }} {{ openclaw_binary | quote }} gateway install
     creates: "{{ openclaw_home }}/.config/systemd/user/openclaw-gateway.service"
   become: true
-  become_user: "{{ openclaw_user }}"
   environment:
-    HOME: "{{ openclaw_home }}"
-    XDG_RUNTIME_DIR: "{{ openclaw_xdg_runtime_dir }}"
     OPENCLAW_GATEWAY_TOKEN: "{{ openclaw_gateway_token }}"
 
 # Sans lingering, systemd-logind tue toute unité --user de srvc à la
@@ -762,12 +702,10 @@
 # d'un here-string bash si c'est ainsi qu'elle a été chiffrée — constaté le
 # 10/09/2026 sur ce fichier (ligne vide parasite après la clé, `cat -A`).
 - name: Deploy the gateway secrets file
-  ansible.builtin.copy:
-    dest: "{{ openclaw_home }}/.openclaw.env"
-    owner: "{{ openclaw_user }}"
-    group: "{{ openclaw_user }}"
-    mode: '0600'
-    content: |
+  ansible.builtin.include_tasks: put-file.yml
+  vars:
+    openclaw_file_dest: "{{ openclaw_home }}/.openclaw.env"
+    openclaw_file_content: |
       # Secrets de la gateway (Ansible). Clé du fournisseur : uniquement si définie.
       {% if openclaw_openai_api_key | trim | length > 0 %}
       OPENAI_API_KEY={{ openclaw_openai_api_key | trim }}
@@ -776,48 +714,31 @@
       # Compte FleetForge en lecture (fleet-watch et serveur MCP), user:password en base64.
       {{ openclaw_fleetforge_auth_env }}={{ (openclaw_fleetforge_user ~ ':' ~ (openclaw_fleetforge_password | trim)) | b64encode }}
       {% endif %}
-  become: true
-  become_user: "{{ openclaw_user }}"
-  no_log: true
-  notify: restart openclaw gateway
+    openclaw_file_mode: "0600"
+    openclaw_file_secret: true
+    openclaw_file_notify: [restart openclaw gateway]
 
 - name: Create the systemd --user override directory
-  ansible.builtin.file:
-    path: "{{ openclaw_home }}/.config/systemd/user/openclaw-gateway.service.d"
-    state: directory
-    owner: "{{ openclaw_user }}"
-    group: "{{ openclaw_user }}"
-    mode: '0700'
+  ansible.builtin.command:
+    cmd: "{{ openclaw_as_user }} install -d -m 0700 .config/systemd/user/openclaw-gateway.service.d"
   become: true
-  become_user: "{{ openclaw_user }}"
+  changed_when: false
 
 - name: Deploy the systemd --user override (secrets EnvironmentFile)
-  ansible.builtin.copy:
-    dest: "{{ openclaw_home }}/.config/systemd/user/openclaw-gateway.service.d/secrets.conf"
-    owner: "{{ openclaw_user }}"
-    group: "{{ openclaw_user }}"
-    mode: '0600'
-    content: |
+  ansible.builtin.include_tasks: put-file.yml
+  vars:
+    openclaw_file_dest: "{{ openclaw_home }}/.config/systemd/user/openclaw-gateway.service.d/secrets.conf"
+    openclaw_file_content: |
       [Service]
       EnvironmentFile={{ openclaw_home }}/.openclaw.env
-  become: true
-  become_user: "{{ openclaw_user }}"
-  notify: restart openclaw gateway
-
-- name: Enable lingering for srvc
-  ansible.builtin.command:
-    cmd: "loginctl enable-linger {{ openclaw_user | quote }}"
-    creates: "/var/lib/systemd/linger/{{ openclaw_user }}"
-  become: true
+    openclaw_file_mode: "0600"
+    openclaw_file_notify: [restart openclaw gateway]
 
 - name: Reload the user systemd daemon
-  ansible.builtin.systemd:
-    scope: user
-    daemon_reload: true
+  ansible.builtin.command:
+    cmd: "{{ openclaw_as_user }} systemctl --user daemon-reload"
   become: true
-  become_user: "{{ openclaw_user }}"
-  environment:
-    XDG_RUNTIME_DIR: "{{ openclaw_xdg_runtime_dir }}"
+  changed_when: false
 
 # Plugin `prometheus-monitor` (outils prometheus_query/alerts/targets de l'agent).
 # Le CODE seul est déployé : instances, mots de passe et canal de notification
@@ -828,39 +749,35 @@
 # l'agent réessayait alors en boucle jusqu'au timeout fleet-watch (constaté le
 # 19/10/2026, erreurs depuis le 14/10).
 - name: Create the extensions directory
-  ansible.builtin.file:
-    path: "{{ openclaw_home }}/.openclaw/extensions"
-    state: directory
-    owner: "{{ openclaw_user }}"
-    group: "{{ openclaw_user }}"
-    mode: '0755'
+  ansible.builtin.command:
+    cmd: "{{ openclaw_as_user }} install -d -m 0755 .openclaw/extensions .openclaw/extensions/prometheus-monitor"
   become: true
+  changed_when: false
   when: openclaw_prometheus_monitor_enabled | bool
 
 - name: Deploy the prometheus-monitor plugin
-  ansible.builtin.copy:
-    src: prometheus-monitor/
-    dest: "{{ openclaw_home }}/.openclaw/extensions/prometheus-monitor/"
-    owner: "{{ openclaw_user }}"
-    group: "{{ openclaw_user }}"
-    mode: '0644'
-    directory_mode: '0755'
-  become: true
-  notify: restart openclaw gateway
+  ansible.builtin.include_tasks: put-file.yml
+  vars:
+    openclaw_file_dest: "{{ openclaw_home }}/.openclaw/extensions/prometheus-monitor/{{ openclaw_plugin_file | basename }}"
+    openclaw_file_content: "{{ lookup('ansible.builtin.file', openclaw_plugin_file, rstrip=False) }}"
+    openclaw_file_mode: "0644"
+    openclaw_file_notify: [restart openclaw gateway]
+  loop: "{{ query('ansible.builtin.fileglob', role_path ~ '/files/prometheus-monitor/*') | sort }}"
+  loop_control:
+    loop_var: openclaw_plugin_file
   when: openclaw_prometheus_monitor_enabled | bool
 
 - name: Enable and start the OpenClaw gateway
-  ansible.builtin.systemd:
-    scope: user
-    name: openclaw-gateway
-    state: started
-    enabled: true
+  ansible.builtin.command:
+    cmd: "{{ openclaw_as_user }} systemctl --user enable --now openclaw-gateway"
   become: true
-  become_user: "{{ openclaw_user }}"
-  environment:
-    XDG_RUNTIME_DIR: "{{ openclaw_xdg_runtime_dir }}"
+  changed_when: false
 
 # Point d'entrée utilisé par le HEALTHCHECK du projet lui-même.
+# Les redémarrages notifiés passent AVANT le contrôle de santé : c'est la configuration finale qui est vérifiée.
+- name: Apply the pending gateway restarts
+  ansible.builtin.meta: flush_handlers
+
 - name: Wait for OpenClaw to answer
   ansible.builtin.uri:
     url: "http://127.0.0.1:{{ openclaw_port }}/healthz"
@@ -869,6 +786,42 @@
   until: openclaw_ready.status | default(0) == 200
   retries: 24
   delay: 5
+
+# Ces tâches parlent à la gateway (`automations`) : jouées seulement une fois qu'elle répond.
+# Plafond des réponses et heartbeat natif désactivé (voir le fichier).
+- name: Token budget
+  ansible.builtin.import_tasks: token-budget.yml
+  tags: [token-budget]
+
+# Interrupteur À CHAUD : l'automation est créée UNE fois, puis son état
+# (actif/en pause, fréquence comprise) appartient à l'opérateur — panneau
+# Automations d'OpenClaw ou `openclaw automations enable|disable <id>`. Ce rôle
+# ne la réaligne plus jamais sur `openclaw_fleetwatch_enabled`, qui ne fixe que
+# l'état INITIAL : un déploiement ne doit pas rallumer ce qu'un opérateur a
+# mis en pause, ni couper une veille qu'il vient d'activer.
+- name: List the automations
+  ansible.builtin.command:
+    cmd: >-
+      {{ openclaw_as_user }} {{ openclaw_binary | quote }} automations list --json
+  become: true
+  register: openclaw_automations
+  changed_when: false
+  check_mode: false
+
+- name: Create the fleet-watch automation (once, paused unless openclaw_fleetwatch_enabled)
+  ansible.builtin.command:
+    cmd: >-
+      {{ openclaw_as_user }} {{ openclaw_binary | quote }} automations add --name fleet-watch
+      --declaration-key fleet-watch --every {{ openclaw_fleetwatch_every | quote }}
+      --command {{ ('python3 ' ~ ((openclaw_home ~ '/.openclaw/bin/fleet-watch.py') | quote) ~ ' '
+                    ~ ((openclaw_home ~ '/.openclaw/bin/fleet-watch.json') | quote)) | quote }}
+      --timeout-seconds {{ (openclaw_fleetwatch_timeout + 120) | quote }} --no-deliver
+      {{ '' if openclaw_fleetwatch_enabled | bool else '--disabled' }}
+  become: true
+  changed_when: true
+  when: >-
+    'fleet-watch' not in ((openclaw_automations.stdout | from_json).jobs | default([])
+      | map(attribute='declarationKey', default='') | list)
 
 # Rien n'installe le CLI dans le PATH système : sans ce wrapper, chaque
 # commande d'administration (devices, dashboard, doctor...) demande de

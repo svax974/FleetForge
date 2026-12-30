@@ -24,7 +24,7 @@
       - >-
         Jeton de la gateway : {{ openclaw_home }}/.gateway_token sur {{ ansible_host }} —
         {{ "ssh -p " ~ (ansible_port | default(22)) ~ " " ~ remote_username ~ "@" ~ ansible_host
-           ~ " cat " ~ openclaw_home ~ "/.gateway_token"
+           ~ (" cat " if openclaw_user == remote_username else " sudo -u " ~ openclaw_user ~ " cat ") ~ openclaw_home ~ "/.gateway_token"
            if openclaw_token_file.stat.exists
            else "ABSENT : le déploiement n'a pas généré le jeton, relire la sortie ci-dessus" }}
       - >-
