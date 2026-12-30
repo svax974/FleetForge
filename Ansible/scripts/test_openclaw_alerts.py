@@ -134,6 +134,7 @@ class Watch(unittest.TestCase):
                f'import os\n'
                f'open({self.calls!r}, "a").write(json.dumps(sys.argv[1:]) + "\\n")\n'
                f'sys.exit(1) if sys.argv[1] == "message" and os.path.exists({self.path("deaf")!r}) else None\n'
+               f'sys.exit("modele refuse") if sys.argv[1] == "agent" and os.path.exists({self.path("mute")!r}) else None\n'
                'print("analyse") if sys.argv[1] == "agent" else None\n')
 
     def path(self, name):
@@ -199,6 +200,13 @@ class Watch(unittest.TestCase):
         with open(self.path("state.json"), "w", encoding="utf-8") as handle:
             json.dump(state, handle)
         self.assertEqual(len(self.run_watch()), 2)
+
+    def test_a_failed_analysis_says_why_and_lists_the_alerts(self):
+        self.am.alerts = [alert("Down", "box", "critical")]
+        open(self.path("mute"), "w").close()
+        text = self.run_watch()[-1][-1]
+        self.assertIn("modele refuse", text)
+        self.assertIn("Down", text)
 
     def test_a_gate_without_the_verb_is_a_failure(self):
         script(self.path("fleet-ssh"), '#!/bin/sh\necho "Verbes disponibles"\nexit 2\n')

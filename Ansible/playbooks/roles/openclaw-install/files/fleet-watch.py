@@ -208,6 +208,9 @@ def main() -> int:
         res = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=CONF["timeout"] + 60)
         reply = res.stdout.strip()
         ok = res.returncode == 0 and reply
+        if not ok and not reply:
+            # La cause est sur stderr (réflexion refusée, crédit épuisé) : « réponse vide » ne dit rien.
+            reply = " ".join((res.stderr.strip().splitlines() or [""])[-1].split())[:200]
     except subprocess.TimeoutExpired:
         reply, ok = "timed out", False
     if not ok:

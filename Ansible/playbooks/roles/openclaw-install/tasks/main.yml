@@ -653,21 +653,32 @@
 # Veille du parc : remplace le heartbeat LLM (désactivé plus haut, `token-budget.yml`).
 # L'automation `fleet-watch` (commande, sans modèle) ne réveille le modèle que sur
 # changement d'alertes. `--declaration-key` rend l'ajout idempotent.
+# `--tags fleet-watch` : destinataire, consigne ou script de la veille sans rejouer tout le rôle. L'automation relit
+# ces fichiers à chaque passage, sans redémarrage.
 - name: Ensure the fleet-watch directory exists
   ansible.builtin.command:
     cmd: "{{ openclaw_as_user }} install -d -m 0750 .openclaw/bin"
   become: true
   changed_when: false
+  tags: [fleet-watch]
 
 - name: Deploy the fleet-watch script and its configuration
-  ansible.builtin.include_tasks: put-file.yml
+  ansible.builtin.include_tasks:
+    file: put-file.yml
+    apply:
+      tags: [fleet-watch]
+  tags: [fleet-watch]
   vars:
     openclaw_file_dest: "{{ openclaw_home }}/.openclaw/bin/fleet-watch.py"
     openclaw_file_content: "{{ lookup('ansible.builtin.file', 'fleet-watch.py', rstrip=False) }}"
     openclaw_file_mode: "0750"
 
 - name: Render the fleet-watch configuration
-  ansible.builtin.include_tasks: put-file.yml
+  ansible.builtin.include_tasks:
+    file: put-file.yml
+    apply:
+      tags: [fleet-watch]
+  tags: [fleet-watch]
   vars:
     openclaw_file_dest: "{{ openclaw_home }}/.openclaw/bin/fleet-watch.json"
     openclaw_file_content: "{{ lookup('ansible.builtin.template', 'fleet-watch.json.j2') }}"
