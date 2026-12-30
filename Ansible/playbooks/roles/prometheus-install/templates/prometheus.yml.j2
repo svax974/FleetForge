@@ -128,6 +128,9 @@ scrape_configs:
   # deux parcs — les groupes d'alertes `services` et `certificates` étaient
   # chargés, `health=ok`, et n'évaluaient rien.
   - job_name: 'svcprobe'
+    # La sonde collecte pendant le scrape : au délai par défaut (10 s), un seul collecteur lent faisait passer
+    # tout l'hôte pour injoignable.
+    scrape_timeout: {{ prometheus_svcprobe_scrape_timeout }}
     metrics_path: /metrics
     file_sd_configs:
       - files:

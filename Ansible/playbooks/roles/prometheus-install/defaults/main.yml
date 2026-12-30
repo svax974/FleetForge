@@ -10,6 +10,9 @@ prometheus_retention: "90d"
 prometheus_home: "/home/{{ remote_username }}/prometheus"
 prometheus_scrape_interval: "60s"
 prometheus_evaluation_interval: "60s"
+# Délai du job `svcprobe`, sous l'intervalle de scrape. Mesuré le 30/12/2026 : jusqu'à 14 s sur la base
+# primaire (dix `docker exec psql` successifs) et 10 s sur BTCPay.
+prometheus_svcprobe_scrape_timeout: "30s"
 
 # Instances scrutées plus souvent que les autres (valeur du label `instance` des fichiers de service
 # discovery). Pour chacune, les jobs de `prometheus_fast_scrape_jobs` passent à
