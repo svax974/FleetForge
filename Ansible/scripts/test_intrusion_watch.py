@@ -254,6 +254,21 @@ class Ssh(Base):
 
 
 class Firewall(Base):
+    def test_a_login_from_a_fleet_machine_is_a_finding_unless_the_fleet_is_trusted(self):
+        for known, expected in ((["203.0.113.5"], ["alice 192.0.2.7"]), (["203.0.113.5", "192.0.2.7"], [])):
+            with self.subTest(known=known):
+                raw = json.loads((self.tmp / "config.json").read_text())
+                raw.update(known_sources=known, probe_sources=["192.0.2.7"])
+                self.write("fleet.json", json.dumps(raw))
+                cfg, state = iw.load_config(str(self.tmp / "fleet.json")), iw.new_state(NOW)
+                for source in ("192.0.2.7", "203.0.113.5"):
+                    iw.ssh_message(cfg, state, set(), f"Accepted publickey for alice from {source} port 4242 ssh2: x", NOW)
+                self.assertEqual(sorted(state["findings"][iw.LOGIN_KIND]), expected)
+                before = json.dumps(state["counters"])
+                iw.ssh_message(cfg, state, set(), "Connection closed by 192.0.2.7 port 4243", NOW)
+                iw.kernel_message(cfg, state, "[UFW BLOCK] IN=eth0 SRC=192.0.2.7 DST=198.51.100.1 PROTO=TCP", NOW)
+                self.assertEqual(json.dumps(state["counters"]), before)
+
     def test_blocks_without_multicast_broadcast_or_known_sources(self):
         self.run_watch()
         block = "[UFW BLOCK] IN=eth0 OUT= MAC=%s SRC=%s DST=%s LEN=40 PROTO=TCP SPT=1 DPT=23"

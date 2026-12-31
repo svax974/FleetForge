@@ -109,16 +109,17 @@ SITE_RECHECK_SECONDS = 3
 def load_config(path):
     with open(path, encoding="utf-8") as handle:
         raw = json.load(handle)
-    networks = []
-    for entry in raw.get("known_sources", []):
-        try:
-            networks.append(ipaddress.ip_network(str(entry).strip(), strict=False))
-        except ValueError:
-            raise SystemExit(f"intrusion-watch : source connue « {entry} » ni adresse ni CIDR "
-                             "(un nom d'hôte n'est pas résolu : déclarer l'adresse)")
+    networks = {"known_sources": [], "probe_sources": []}
+    for name, found in networks.items():
+        for entry in raw.get(name, []):
+            try:
+                found.append(ipaddress.ip_network(str(entry).strip(), strict=False))
+            except ValueError:
+                raise SystemExit(f"intrusion-watch : source connue « {entry} » ni adresse ni CIDR "
+                                 "(un nom d'hôte n'est pas résolu : déclarer l'adresse)")
     paths = dict(PATHS)
     paths.update(raw.get("paths", {}))
-    return {"known": networks, "hold": max(0, float(raw.get("port_finding_hold_hours", 72))) * 3600, "paths": paths}
+    return {"known": networks["known_sources"], "probes": networks["probe_sources"], "hold": max(0, float(raw.get("port_finding_hold_hours", 72))) * 3600, "paths": paths}
 
 
 def parse_ip(text):
@@ -131,7 +132,13 @@ def parse_ip(text):
 
 
 def is_known(ip, cfg):
+    """Source d'où une connexion SSH ouverte n'est pas un constat."""
     return ip is not None and (ip.is_loopback or any(ip.version == n.version and ip in n for n in cfg["known"]))
+
+
+def is_ours(ip, cfg):
+    """Source dont les sondes et les paquets bloqués ne comptent pas : les connues, et les machines du parc."""
+    return is_known(ip, cfg) or (ip is not None and any(ip.version == n.version and ip in n for n in cfg["probes"]))
 
 
 def safe(text, limit=64):
@@ -353,7 +360,7 @@ def ssh_message(cfg, state, accounts, message, ts):
     fields = match.groupdict()
     ip = parse_ip(fields["ip"])
     user = fields.get("user")
-    if ip is None or (ip.is_loopback and not user) or (not user and is_known(ip, cfg)):
+    if ip is None or (ip.is_loopback and not user) or (not user and is_ours(ip, cfg)):
         return  # sondes de port de la supervision et d'Ansible
     key = f"{fields['ip']} {fields.get('port') or '-'}"
     seen = recent.get(key)
@@ -392,7 +399,7 @@ def kernel_message(cfg, state, message, ts):
         return
     if target is not None and (target.is_multicast or str(target) == "255.255.255.255"):
         return
-    if source is None or source.is_unspecified or is_known(source, cfg):
+    if source is None or source.is_unspecified or is_ours(source, cfg):
         return
     attempt(state, "firewall", source, ts)
 
@@ -538,7 +545,7 @@ def web_line(cfg, state, line):
     for _ in range(2):
         target = urllib.parse.unquote(target)
     ip = parse_ip(match["ip"])
-    if ip is None or is_known(ip, cfg) or not WEB_PROBES.search(target.lower()):
+    if ip is None or is_ours(ip, cfg) or not WEB_PROBES.search(target.lower()):
         return
     attempt(state, "web", ip, time.time())
 

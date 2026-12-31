@@ -2,9 +2,12 @@
 {# web ne comptent pas. Pas de `for` : un `set` dans une boucle Jinja ne survit pas à la boucle. #}
 {% set machines = groups['all'] | map('extract', hostvars) | list %}
 {% set known = (whitelist | default([])) + (sshd_extra_allow | default([])) + intrusion_known_sources_extra
-     + (machines | selectattr('ansible_host', 'defined') | map(attribute='ansible_host') | list)
+     + (intrusion_login_hosts | map('extract', hostvars) | selectattr('ansible_host', 'defined') | map(attribute='ansible_host') | list)
      + (machines | selectattr('access_local_cidrs', 'defined') | map(attribute='access_local_cidrs') | flatten)
      + ['127.0.0.0/8', '::1'] %}
+{% set fleet = machines | selectattr('ansible_host', 'defined') | map(attribute='ansible_host') | list %}
+{% if intrusion_trust_fleet_logins | bool %}{% set known = known + fleet %}{% endif %}
 {{ {'known_sources': known | map('string') | unique | sort,
+    'probe_sources': fleet | map('string') | unique | sort,
     'port_finding_hold_hours': intrusion_port_finding_hold_hours | int,
     'paths': {'state_dir': intrusion_watch_state_dir, 'textfile_dir': intrusion_watch_textfile_dir}} | to_nice_json }}

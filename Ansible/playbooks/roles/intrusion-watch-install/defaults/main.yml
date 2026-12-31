@@ -17,6 +17,15 @@ intrusion_port_finding_hold_hours: 72
 # seulement : un nom d'hôte fait échouer le déploiement (le script ne résout rien).
 intrusion_known_sources_extra: []
 
+# `true` : une connexion SSH ouverte depuis N'IMPORTE quelle machine du parc est connue, donc jamais un constat — y compris
+# celle d'un intrus qui passe d'une machine à l'autre. `false` : seules `intrusion_login_hosts` le sont ; les autres couples
+# (compte, machine) légitimes — sauvegardes, OpenClaw, arbitre TimescaleDB — apparaissent une fois en constat, à relire et
+# accepter (`intrusion_accept`). Les sondes et les paquets bloqués venus du parc ne comptent jamais, dans les deux cas.
+intrusion_trust_fleet_logins: true
+# Entrées d'inventaire d'où l'on administre le parc : le nœud de contrôle. Pas le VPN quand il tourne sur une machine exposée
+# (papanglabs : les proxies) : une session venue de lui se relit une fois, comme les autres.
+intrusion_login_hosts: "{{ groups['infras'] | default([]) }}"
+
 # `-e intrusion_accept=true` : efface et adopte les constats EN COURS, rien d'autre (après vérification avec
 # `ro-gate security` ; toujours avec `--limit`).
 intrusion_accept: false
