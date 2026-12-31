@@ -57,11 +57,13 @@
     display: grid; gap: 16px;
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
   }
-  a.card {
+  .card {
     position: relative; display: flex; flex-direction: column; gap: 14px;
     padding: 22px 22px 20px; min-height: 132px; text-decoration: none; color: inherit;
     background: var(--card); border: 1px solid var(--line); border-radius: 18px;
     backdrop-filter: blur(14px) saturate(140%);
+  }
+  a.card {
     transition: transform .22s ease, border-color .22s ease, box-shadow .22s ease, background .22s ease;
     animation: rise .5s ease both;
   }
@@ -86,6 +88,11 @@
   }
   .badge.private { color: var(--private); }
   .badge.public { color: var(--public); }
+  section { margin-top: clamp(40px, 6vw, 64px); }
+  h2 { margin: 0 0 6px; font-size: 22px; font-weight: 650; letter-spacing: -.01em; }
+  section p { margin: 0 0 20px; color: var(--muted); }
+  .card.off { border-style: dashed; background: none; backdrop-filter: none; opacity: .55; cursor: default; }
+  .card.off .badge { color: var(--muted); }
   footer {
     max-width: 1120px; margin: clamp(40px, 6vw, 72px) auto 0; padding-top: 22px;
     border-top: 1px solid var(--line); color: var(--muted); font-size: 13px;
@@ -108,13 +115,30 @@
     <a class="card" href="{{ app.url }}" style="animation-delay: {{ loop.index0 * 40 }}ms">
       <span class="name">{{ app.label }}</span>
       <span class="host">{{ app.url | replace('https://', '') }}</span>
+{% if app.mode %}
       <span class="badge {{ 'public' if app.mode == 'public' else 'private' }}">{{ 'public' if app.mode == 'public' else 'privé' }}</span>
+{% endif %}
     </a>
 {% endfor %}
   </div>
+{% if apps_index_disabled %}
+  <section>
+    <h2>Désactivées</h2>
+    <p>Arrêtées volontairement : leur nom ne répond pas.</p>
+    <div class="grid">
+{% for app in apps_index_disabled %}
+      <div class="card off">
+        <span class="name">{{ app.label }}</span>
+        <span class="host">{{ app.host }}</span>
+        <span class="badge">désactivée</span>
+      </div>
+{% endfor %}
+    </div>
+  </section>
+{% endif %}
 </main>
 <footer>
-  <span>{{ apps_index_entries | length }} application(s)</span>
+  <span>{{ apps_index_entries | length }} application(s){{ ', ' ~ (apps_index_disabled | length) ~ ' désactivée(s)' if apps_index_disabled }}</span>
   <span>Généré par Ansible le {{ now(fmt='%Y-%m-%d %H:%M') }}</span>
 </footer>
 </body>

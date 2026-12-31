@@ -26,30 +26,43 @@
   register: apps_index_contents
   become: true
 
-# Le LIBELLÉ est calculé ICI, pas au moment du marqueur : le nom de projet de l'entrée (`webapp_project`), sinon le nom
-# d'entrée d'inventaire — jamais le nom d'hôte, qui mélangeait les deux présentations. Le marqueur porte l'URL, qui
-# identifie l'entrée. Une entrée `disabled: true` n'est pas listée ; son marqueur reste, elle revient avec le drapeau.
+# Libellé et nom public sont calculés ICI, depuis l'inventaire, pas au moment du marqueur : le nom de projet de l'entrée
+# (`webapp_project`), sinon son nom d'inventaire. Un marqueur dont l'entrée a été renommée la retrouve par son URL.
+# Une entrée sans `proxy_hostname` propre hérite du front commun des proxies : son nom public est alors son `hostname`.
+# Sans `access_mode` déclaré, pas de badge (vhost écrit à la main : la page ne sait pas).
+# DÉSACTIVÉES : entrées `disabled: true` qui sont des applications (`app_port`, ou déjà inscrites) ; jamais un lien.
 - name: Work out the entries of the page
   vars:
-    _by_url: >-
-      {%- set ns = namespace(out={}) -%}
+    _names: >-
+      {%- set out = {} -%}
       {%- for host in groups['all'] | default([]) -%}
-      {%- set name = hostvars[host].proxy_hostname | default('') -%}
-      {%- if name | length > 0 -%}{%- set _ = ns.out.update({'https://' ~ name: host}) -%}{%- endif -%}
+      {%- set own = hostvars[host].proxy_hostname | default('') -%}
+      {%- set _ = out.update({host: own if own not in ['', 'proxy.' ~ (domain_name | default(''))] else hostvars[host].hostname | default('')}) -%}
       {%- endfor -%}
-      {{ ns.out }}
-  ansible.builtin.set_fact:
-    apps_index_entries: >-
+      {{ out }}
+    _apps: >-
       {%- set out = [] -%}
       {%- for marker in (apps_index_contents.results | default([]) | map(attribute='content') | map('b64decode') | map('from_json') | list) -%}
-      {%- set entry = _by_url.get(marker.url, marker.entry | default('')) -%}
-      {%- set owner = marker.entry if marker.entry | default('') in hostvars else entry -%}
-      {%- if not (owner in hostvars and hostvars[owner].disabled | default(false) | bool) -%}
-      {%- set label = (hostvars[entry].webapp_project | default(entry)) if entry | length > 0 else marker.label | default(marker.url) -%}
-      {%- set _ = out.append({'label': label, 'url': marker.url, 'mode': marker.mode | default('private')}) -%}
-      {%- endif -%}
+      {%- set same = _names | dict2items | selectattr('value', 'equalto', marker.url | replace('https://', '')) | map(attribute='key') | list -%}
+      {%- set entry = marker.entry if marker.entry | default('') in _names else same | first | default('') -%}
+      {%- set name = _names[entry] | default('') -%}
+      {%- set declared = entry == '' or hostvars[entry].access_mode is defined -%}
+      {%- set _ = out.append({'entry': entry,
+            'label': hostvars[entry].webapp_project | default(entry) if entry != '' else marker.entry | default(marker.url, true),
+            'url': 'https://' ~ name if name != '' else marker.url,
+            'mode': marker.mode | default('private') if declared else ''}) -%}
       {%- endfor -%}
-      {{ out | sort(attribute='label') }}
+      {{ out }}
+    _off: >-
+      {%- set out = [] -%}
+      {%- for host in _names if hostvars[host].disabled | default(false) | bool
+             and (hostvars[host].app_port is defined or host in _apps | map(attribute='entry')) -%}
+      {%- set _ = out.append({'entry': host, 'label': hostvars[host].webapp_project | default(host), 'host': _names[host]}) -%}
+      {%- endfor -%}
+      {{ out }}
+  ansible.builtin.set_fact:
+    apps_index_entries: "{{ _apps | rejectattr('entry', 'in', _off | map(attribute='entry') | list) | sort(attribute='label') }}"
+    apps_index_disabled: "{{ _off | sort(attribute='label') }}"
 
 - name: Create the directory of the index
   ansible.builtin.file:
@@ -71,5 +84,7 @@
 
 - name: Report
   ansible.builtin.debug:
-    msg: "Répertoire : {{ apps_index_entries | length }} application(s) — {{ apps_index_entries | map(attribute='label') | join(', ') }}"
+    msg: >-
+      Répertoire : {{ apps_index_entries | length }} application(s) — {{ apps_index_entries | map(attribute='label') | join(', ') }} ;
+      désactivée(s) : {{ apps_index_disabled | map(attribute='label') | join(', ') | default('aucune', true) }}
   run_once: true
