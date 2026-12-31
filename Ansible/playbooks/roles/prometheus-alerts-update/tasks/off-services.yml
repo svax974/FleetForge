@@ -1,0 +1,40 @@
+---
+# `disabled_services: [<service>]` sur une entrée d'inventaire `disabled: true` : services VOLONTAIREMENT éteints avec
+# elle, alors que la machine reste active et supervisée (entrées mutualisées). Sans `disabled`, la liste est ignorée ;
+# les règles étant figées à leur pose, réactiver l'entrée se termine par `update-prometheus-alerts.yml`.
+#
+# La machine est désignée par son adresse ET son port SSH (plusieurs partagent une adresse publique derrière un NAT) :
+# la sonde peut publier sous le nom de n'importe laquelle de ses entrées.
+- name: Collect the services switched off on disabled entries
+  ansible.builtin.set_fact:
+    prom_alert_off_services: >-
+      {%- set out = [] -%}
+      {%- for h in groups[parc_name] | default([]) | sort -%}
+      {%- set v = hostvars[h] -%}
+      {%- if v.disabled | default(false) | bool and v.disabled_services | default([]) -%}
+      {%- set names = [] -%}
+      {%- for n in groups[parc_name] | sort -%}
+      {%- if (hostvars[n].ansible_host | default(n)) == (v.ansible_host | default(h))
+             and (hostvars[n].ansible_port | default('') | string) == (v.ansible_port | default('') | string) -%}
+      {%- set _ = names.append(n) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {%- set _ = out.append({'entry': h, 'hosts': names, 'services': v.disabled_services}) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{ out }}
+
+# Une chaîne au lieu d'une liste serait jointe lettre par lettre ; un caractère de regex éteindrait d'autres services.
+- name: Check the services switched off
+  ansible.builtin.assert:
+    that:
+      - item.services is not string
+      - item.services | reject('match', '^[A-Za-z0-9_-]+(?!(?s:.))') | list | length == 0
+      - item.hosts | reject('match', '^[A-Za-z0-9_-]+(?!(?s:.))') | list | length == 0
+    fail_msg: >-
+      {{ item.entry }} : `disabled_services` doit être une liste de noms de service ([A-Za-z0-9_-]), et les entrées de
+      la machine avoir des noms de même forme.
+    quiet: true
+  loop: "{{ prom_alert_off_services }}"
+  loop_control:
+    label: "{{ item.entry }}"

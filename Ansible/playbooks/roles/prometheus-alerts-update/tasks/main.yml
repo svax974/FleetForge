@@ -45,6 +45,9 @@
       {%- endfor -%}
       {{ ns.m }}
 
+- name: Collect the services switched off on purpose
+  ansible.builtin.include_tasks: off-services.yml
+
 - name: Render the alert rules
   ansible.builtin.set_fact:
     prom_alert_rules: "{{ lookup('ansible.builtin.template', 'alerts.yml.j2') | from_yaml }}"

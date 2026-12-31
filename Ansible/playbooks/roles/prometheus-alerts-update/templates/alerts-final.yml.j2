@@ -5,16 +5,25 @@
 {% else %}
 #   aucune
 {% endfor %}
+{% for off in prom_alert_off_services %}
+# Services éteints ({{ off.entry }}, `disabled_services`) : {{ off.services | join(', ') }}
+{% endfor %}
 {% set groups_out = [] %}
 {% for group in prom_alert_rules.groups | default([], true) %}
 {% set rules_out = [] %}
 {% for rule in group.rules %}
+{% set ns = namespace(rule=rule) %}
 {% if rule.alert is defined and rule.alert in prom_alert_exemptions %}
 {% set selector = 'up{instance=~"(' ~ prom_alert_exemptions[rule.alert] | join('|') ~ ')(-[0-9]+)?"}' %}
-{% set _ = rules_out.append(rule | combine({'expr': '(' ~ (rule.expr | trim) ~ ')\nunless on (instance) ' ~ selector})) %}
-{% else %}
-{% set _ = rules_out.append(rule) %}
+{% set ns.rule = ns.rule | combine({'expr': '(' ~ (ns.rule.expr | trim) ~ ')\nunless on (instance) ' ~ selector}) %}
 {% endif %}
+{% if rule.alert is defined and rule.alert in ['ServiceDown', 'ServiceCheckFailing'] %}
+{% for off in prom_alert_off_services %}
+{% set selector = 'service_up{instance=~"(' ~ off.hosts | join('|') ~ ')(-[0-9]+)?", service=~"(' ~ off.services | join('|') ~ ')"}' %}
+{% set ns.rule = ns.rule | combine({'expr': '(' ~ (ns.rule.expr | trim) ~ ')\nunless on (instance, service) ' ~ selector}) %}
+{% endfor %}
+{% endif %}
+{% set _ = rules_out.append(ns.rule) %}
 {% endfor %}
 {% set _ = groups_out.append(group | combine({'rules': rules_out})) %}
 {% endfor %}
