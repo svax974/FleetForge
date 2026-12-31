@@ -1,0 +1,31 @@
+---
+# Méthodes RPC ouvertes au compte de NBXplorer (`rpcwhitelist` de bitcoind, tasks/btcpay_access.yml). Liste relevée le
+# 31/12/2026 en faisant tourner NBXplorer 2.6.27 contre un nœud de test (adresse, paiement vu puis confirmé, solde, frais,
+# PSBT, diffusion, relecture, balayage des UTXO) et complétée par son code source. Une méthode absente est refusée et
+# journalisée par bitcoind (« RPC User … not allowed to call method … ») : à relire après chaque montée de version de
+# BTCPay. Refusées au démarrage et sans effet : `createwallet`, `generatetoaddress`, `getblockfrompeer`,
+# `signrawtransactionwithkey` (NBXplorer sonde seulement ce que le nœud sait faire).
+rpcbtc_btcpay_rpc_methods:
+  # État du nœud et blocs
+  - getblockchaininfo
+  - getnetworkinfo
+  - getindexinfo
+  - getpeerinfo
+  - getbestblockhash
+  - getblockcount
+  - getblockhash
+  - getblockheader
+  - getblock
+  # Transactions et mempool
+  - getmempoolinfo
+  - getmempoolentry
+  - getrawtransaction
+  - gettxout
+  - gettxoutproof
+  - verifytxoutproof
+  - scantxoutset
+  - estimatesmartfee
+  - utxoupdatepsbt
+  - validateaddress
+  - testmempoolaccept
+  - sendrawtransaction

@@ -54,7 +54,14 @@
     dest: "~/bitcoin/bitcoin.conf"
     content: ""
     force: false
-    mode: '0640'
+    mode: '0600'
+
+# `copy` ne touche pas au mode d'un fichier déjà là : celui-ci porte les empreintes `rpcauth`.
+- name: Keep bitcoin.conf readable by the node account only
+  ansible.builtin.file:
+    path: "~/bitcoin/bitcoin.conf"
+    mode: '0600'
+  when: not ansible_check_mode
 
 - name: Enable TX indexing, needed to get full info through RPC
   ansible.builtin.lineinfile:

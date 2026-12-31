@@ -15,11 +15,25 @@
     path: "~/bitcoin/bitcoin.conf"
     regexp: '[#|]rpcbind=.*'
     line: "rpcbind=0.0.0.0"
-- name: Allow access from everywhere, ufw filters
+# Second filtre après ufw, tenu par bitcoind AVANT l'authentification : la machine elle-même (BRK, esplora, supervision)
+# et les postes de l'opérateur. Les clients BTCPay ajoutent leur adresse dans leur propre bloc (rpcbtc-setup). `rpcbind`
+# reste sur toutes les interfaces : l'unité de bitcoind n'attend pas WireGuard, et une liaison refusée au démarrage sur
+# l'adresse du tunnel couperait BTCPay sans erreur visible.
+- name: Allow only this machine and the operator addresses
+  ansible.builtin.blockinfile:
+    path: "~/bitcoin/bitcoin.conf"
+    marker: "# {mark} adresses admises en RPC — posé par rpcbtc-rpcauth"
+    insertbefore: BOF
+    block: |
+      rpcallowip=127.0.0.1
+      {% for address in whitelist | default([]) %}
+      rpcallowip={{ address }}
+      {% endfor %}
+- name: Remove the former opening to every address
   ansible.builtin.lineinfile:
     path: "~/bitcoin/bitcoin.conf"
-    regexp: '[#|]rpcallowip=.*'
-    line: "rpcallowip=0.0.0.0/0"
+    regexp: '^\s*rpcallowip=0[.]0[.]0[.]0/0\s*$'
+    state: absent
 
 - name: Restart bitcoind service
   ansible.builtin.service:

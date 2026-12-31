@@ -31,6 +31,16 @@
          if (rpcbtc_btcpay_access | default(false) | bool) else [] }}
   tags: [node-access]
 
+- name: Check the RPC methods opened to the clients
+  ansible.builtin.assert:
+    that:
+      - rpcbtc_btcpay_rpc_methods | length > 0
+      - rpcbtc_btcpay_rpc_methods | reject('match', '^[a-z]+(?!(?s:.))') | list | length == 0
+    fail_msg: "rpcbtc_btcpay_rpc_methods : liste non vide de noms de méthodes RPC (minuscules)."
+    quiet: true
+  when: rpcbtc_btcpay_clients | length > 0
+  tags: [node-access]
+
 - name: Check each client has an instance name and a literal address
   ansible.builtin.assert:
     that:
@@ -77,20 +87,25 @@
 # découverte des transactions et blocs par NBXplorer ; noban pour qu'un
 # comportement inhabituel ne coupe pas le pair). Mêmes droits que la liste
 # blanche du bitcoind embarqué de l'amont, réduits à la seule adresse du client.
-# `rpcallowip` : redondant tant que rpcbtc-rpcauth pose `rpcallowip=0.0.0.0/0`
-# (ufw fait alors le filtre), il reste la limite voulue si cette ouverture
-# générale est un jour retirée.
+# `rpcallowip` : NÉCESSAIRE, rpcbtc-rpcauth n'admet que la machine elle-même et l'opérateur.
+# `rpcwhitelist` : les seules méthodes ouvertes au compte (`rpcbtc_btcpay_rpc_methods`) — ni portefeuille, ni arrêt du
+# nœud, ni gestion des pairs. `rpcwhitelistdefault=0` est INDISPENSABLE avec elle : sans lui, bitcoind refuserait TOUTE
+# méthode aux autres comptes (BRK, esplora, supervision), qui n'ont pas de liste.
 - name: Write the BTCPay block of bitcoin.conf
   ansible.builtin.blockinfile:
     path: "~/bitcoin/bitcoin.conf"
     marker: "# {mark} btcpay — posé par rpcbtc-setup/tasks/btcpay.yml (deploy-btcpay.yml)"
     insertbefore: BOF
+    # Le fichier porte les empreintes `rpcauth` : lisible du seul compte du nœud.
+    mode: '0600'
     state: "{{ 'present' if rpcbtc_btcpay_clients | length > 0 else 'absent' }}"
     block: |
+      rpcwhitelistdefault=0
       {% for c in rpcbtc_btcpay_clients %}
       {% set addr = hostvars[c].btcpay_node_client_address | default(hostvars[c].ansible_host) %}
       # NBXplorer de {{ c }} (instance {{ hostvars[c].btcpay_instance }}), depuis {{ addr }}
       rpcauth={{ (rpcbtc_btcpay_passwords | default({}))[c] | default('') | rpcauth('nbxplorer_' ~ hostvars[c].btcpay_instance) }}
+      rpcwhitelist=nbxplorer_{{ hostvars[c].btcpay_instance }}:{{ rpcbtc_btcpay_rpc_methods | join(',') }}
       rpcallowip={{ addr }}/32
       whitelist=noban,relay,mempool,download@{{ addr }}/32
       {% endfor %}

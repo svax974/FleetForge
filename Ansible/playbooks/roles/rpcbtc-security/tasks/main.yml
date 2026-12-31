@@ -1,20 +1,17 @@
 ---
 # Configure BTC Node firewall rules
-# Allow connections on ports "{{ proxy_port_rpc_btc }}" from proxies and whitelist
-- name: Allow RPC connections on BTC RPC ports "{{ proxy_port_rpc_btc }}" from proxies
+# Port RPC "{{ proxy_port_rpc_btc }}" : l'opérateur (`whitelist`) et les clients BTCPay (tasks/btcpay.yml), personne d'autre.
+# Les proxies et les bases l'avaient sans s'en servir (DATA-10) : leurs règles sont RETIRÉES, avant l'ajout de la
+# whitelist (qui rétablirait la sienne si une adresse était dans les deux).
+- name: Remove the former RPC openings of the proxies and the databases
   community.general.ufw:
     rule: allow
     proto: tcp
     from_ip: "{{ hostvars[item].ansible_host }}"
     port: "{{ proxy_port_rpc_btc }}"
-  loop: "{{ groups['proxies'] | default([]) }}"
-- name: Allow RPC connections on BTC RPC ports "{{ proxy_port_rpc_btc }}" from DBs
-  community.general.ufw:
-    rule: allow
-    proto: tcp
-    from_ip: "{{ hostvars[item].ansible_host }}"
-    port: "{{ proxy_port_rpc_btc }}"
-  loop: "{{ groups['dbs'] | default([]) }}"
+    delete: true
+  loop: "{{ (groups['proxies'] | default([]) + groups['dbs'] | default([])) | unique }}"
+  when: hostvars[item].ansible_host is defined
 - name: Allow RPC connections on BTC RPC ports "{{ proxy_port_rpc_btc }}" from whitelist
   community.general.ufw:
     rule: allow
