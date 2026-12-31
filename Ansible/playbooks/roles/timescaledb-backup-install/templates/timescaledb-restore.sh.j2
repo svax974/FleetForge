@@ -1,143 +1,233 @@
 #!/usr/bin/env bash
-# Restaure la base d'indicateurs depuis {{ tsdb_backup_dest_host }}
-# ({{ tsdb_backup_dest_dir }}{% if not (tsdb_backup_is_local | bool) %} sur {{ tsdb_backup_dest_addr }}{% endif %}).
+# Restaure la base d'indicateurs depuis {{ tsdb_backup_dest_host }} ({{ tsdb_backup_dest_user }}@{{ tsdb_backup_dest_addr }}:{{ tsdb_backup_dest_port }},
+# passerelle `backup-gate` : la clé de cette machine ne fait que lire et déposer ses dumps).
 # Généré par Ansible (rôle timescaledb-backup-install) — NE PAS ÉDITER À LA MAIN.
 #
-# Usage :
-#   ~/papangmetrics-db/timescaledb-restore.sh --check          # liste, ne restaure rien
-#   ~/papangmetrics-db/timescaledb-restore.sh --yes            # restaure la plus récente
-#   ~/papangmetrics-db/timescaledb-restore.sh --yes --file <nom>
+# Usage (un seul mode) :
+#   {{ tsdb_dir }}/timescaledb-restore.sh --check                  # liste, ne lit ni ne restaure rien
+#   {{ tsdb_dir }}/timescaledb-restore.sh --digest                 # « <dump le plus récent> <sha256> » connus d'ici
+#   {{ tsdb_dir }}/timescaledb-restore.sh --verify [--file <nom>]  # relit et compare l'empreinte ; n'écrit RIEN
+#   {{ tsdb_dir }}/timescaledb-restore.sh --yes [--file <nom>]     # relit, charge à côté, puis échange
 #
-# ARRÊTE l'ETL AVANT DE LANCER CE SCRIPT. L'ETL écrit en continu dans la base ;
-# le laisser tourner pendant la restauration mélange des données restaurées et
-# des données fraîches sur une base à moitié reconstruite. Utilise
-# `restore-timescale.yml`, qui enchaîne l'arrêt, la restauration et la reprise.
+# Le dump est joué en superutilisateur : un dump modifié sur la destination exécuterait ce qu'il veut ici. Il n'est donc
+# chargé que si son sha256 est celui que la sauvegarde a noté (table `backup_digest` de la base `postgres`, répliquée sur
+# les deux serveurs ; aussi dans backup.log). Serveur neuf, sans cette table : donner l'empreinte lue ailleurs
+#   … --file <nom> --sha256 <empreinte>
+# ou, en connaissance de cause (dump d'avant les empreintes, deux serveurs perdus) : --unverified.
+#
+# `--yes`, dans l'ordre — la base vivante n'est JAMAIS supprimée :
+#   1. relecture COMPLÈTE (gzip, ligne finale du dump, empreinte) ;
+#   2. chargement dans une base À CÔTÉ (`<base>_restore`), ON_ERROR_STOP=1, entre timescaledb_pre_restore() et
+#      timescaledb_post_restore() : une erreur arrête tout, base vivante intacte ;
+#   3. ce qui a été chargé a la même empreinte que ce qui a été relu ;
+#   4. échange : la base vivante devient `<base>_before_<horodatage>` (gardée, fermée aux connexions : la supprimer à la
+#      main une fois la restauration validée), la copie devient `<base>`.
+#
+# ARRÊTE l'ETL et l'API AVANT `--yes` : `restore-timescale.yml` enchaîne l'arrêt, la restauration et la reprise.
 set -euo pipefail
 
 DB="{{ tsdb_db }}"
 DB_USER="{{ tsdb_user }}"
 CONTAINER="{{ tsdb_container }}"
-DEST_DIR="{{ tsdb_backup_dest_dir }}"
 
-CONFIRMED=no
-CHECK_ONLY=no
-DUMP_NAME=""
-
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --yes)   CONFIRMED=yes ;;
-    --check) CHECK_ONLY=yes ;;
-    --file)  shift; DUMP_NAME="$1" ;;
-    *) echo "Option inconnue : $1"; exit 2 ;;
-  esac
-  shift
-done
-
-log() { echo "$(date -Iseconds) $*"; }
-
-{% if tsdb_backup_is_local | bool %}
-dest_sh() { bash -c "$1"; }
-# Destination locale : le dump est lu directement sur le disque.
-dump_stream() { gunzip -c "$1"; }
-{% else %}
 SSH_KEY="{{ tsdb_backup_ssh_key_path }}"
 DEST="{{ tsdb_backup_dest_user }}@{{ tsdb_backup_dest_addr }}"
 DEST_PORT="{{ tsdb_backup_dest_port }}"
-dest_sh() {
-  ssh -p "${DEST_PORT}" -i "${SSH_KEY}" -o BatchMode=yes \
-      -o ServerAliveInterval=60 -o ServerAliveCountMax=10 "${DEST}" "$1"
+SSH_OPTS=(-p "${DEST_PORT}" -i "${SSH_KEY}" -o IdentitiesOnly=yes -o BatchMode=yes \
+          -o ServerAliveInterval=60 -o ServerAliveCountMax=10)
+DUMP_END="-- PostgreSQL database dump complete"
+
+MODE=""
+DUMP_NAME=""
+EXPECTED=""
+UNVERIFIED=no
+
+usage() { echo "Usage : $0 --check | --digest | --verify | --yes  [--file <nom>] [--sha256 <empreinte> | --unverified]" >&2; exit 2; }
+set_mode() {
+  if [ -n "${MODE}" ] && [ "${MODE}" != "$1" ]; then
+    echo "Options contradictoires : --${MODE} et --$1 (un seul mode)." >&2
+    exit 2
+  fi
+  MODE="$1"
 }
-# Le dump est décompressé côté destination et streamé : il ne transite jamais
-# par le disque local, qui n'a pas forcément la place de l'accueillir.
-dump_stream() {
-  ssh -p "${DEST_PORT}" -i "${SSH_KEY}" -o BatchMode=yes \
-      -o ServerAliveInterval=60 -o ServerAliveCountMax=10 "${DEST}" "gunzip -c '$1'"
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --yes)        set_mode yes ;;
+    --check)      set_mode check ;;
+    --digest)     set_mode digest ;;
+    --verify)     set_mode verify ;;
+    --file)       [ $# -ge 2 ] || usage; shift; DUMP_NAME="$1" ;;
+    --sha256)     [ $# -ge 2 ] || usage; shift; EXPECTED="$1" ;;
+    --unverified) UNVERIFIED=yes ;;
+    *) echo "Option inconnue : $1" >&2; usage ;;
+  esac
+  shift
+done
+[ -z "${EXPECTED}" ] || [[ "${EXPECTED}" =~ ^[0-9a-f]{64}$ ]] || { echo "--sha256 : 64 chiffres hexadécimaux en minuscules." >&2; exit 2; }
+[ -n "${EXPECTED}" ] && [ -z "${DUMP_NAME}" ] && { echo "--sha256 vaut pour UN dump : préciser --file." >&2; exit 2; }
+[ -n "${EXPECTED}" ] && [ "${UNVERIFIED}" = yes ] && { echo "--sha256 et --unverified s'excluent." >&2; exit 2; }
+
+log() { echo "$(date -Iseconds) $*"; }
+die() { echo "ERREUR : $*" >&2; exit 1; }
+sql_in() { docker exec "${CONTAINER}" psql -U "${DB_USER}" -d "$1" -v ON_ERROR_STOP=1 -qtA -c "$2" </dev/null; }
+sql() { sql_in postgres "$1"; }
+gate() { ssh -n "${SSH_OPTS[@]}" "${DEST}" "$@"; }
+
+WORK="$(mktemp -d)"
+SWAPPING=no
+cleanup() {
+  rm -rf "${WORK}"
+  # Échange interrompu : la base vivante ne reste pas fermée aux connexions.
+  if [ "${SWAPPING}" = yes ]; then sql "ALTER DATABASE \"${DB}\" WITH ALLOW_CONNECTIONS true;" || true; fi
 }
-{% endif %}
+trap cleanup EXIT
 
-# ── État ───────────────────────────────────────────────────────────────────
-echo "Source des sauvegardes : {% if tsdb_backup_is_local | bool %}locale{% else %}{{ tsdb_backup_dest_addr }}{% endif %}:${DEST_DIR}"
-echo "--- générations disponibles (plus récente en tête) ---"
-dest_sh "ls -lh '${DEST_DIR}'/${DB}-*.sql.gz 2>/dev/null | sort -rk9" || echo "(aucune)"
-echo "------------------------------------------------------"
+# Dump tel que la destination l'envoie, décompressé sur la sortie ; son empreinte (sha256) dans $2.
+stream() {
+  local fifo="${WORK}/fifo.${RANDOM}" pid rc=0
+  mkfifo -m 600 "${fifo}"
+  sha256sum < "${fifo}" > "$2" &
+  pid=$!
+  gate get "$1" | tee "${fifo}" | gunzip -c || rc=$?
+  wait "${pid}" || rc=1
+  rm -f "${fifo}"
+  return "${rc}"
+}
 
-[ "${CHECK_ONLY}" = "yes" ] && exit 0
+recorded_digest() {
+  [ "$(sql "SELECT to_regclass('public.backup_digest') IS NOT NULL;")" = "t" ] || return 0
+  sql "SELECT sha256 FROM backup_digest WHERE name = '$1';"
+}
 
-if [ -z "${DUMP_NAME}" ]; then
-  DUMP_NAME="$(dest_sh "ls -1 '${DEST_DIR}'/${DB}-*.sql.gz 2>/dev/null | sort -r | head -1")"
-  [ -n "${DUMP_NAME}" ] || { echo "ERREUR : aucune sauvegarde disponible." >&2; exit 1; }
+LISTING="$(gate list)" || die "destination injoignable ou passerelle en refus."
+
+if [ -n "${DUMP_NAME}" ]; then
+  [[ "${DUMP_NAME}" =~ ^[A-Za-z0-9_-]+\.sql\.gz$ ]] || die "nom attendu ${DB}-<horodatage>.sql.gz (sans chemin)."
+  case "${DUMP_NAME}" in "${DB}-"*) ;; *) die "${DUMP_NAME} : nom attendu ${DB}-<horodatage>.sql.gz." ;; esac
+  printf '%s\n' "${LISTING}" | awk -F'\t' -v n="${DUMP_NAME}" '$1 == n { found = 1 } END { exit !found }' \
+    || die "${DUMP_NAME} introuvable sur la destination."
 else
-  case "${DUMP_NAME}" in /*) ;; *) DUMP_NAME="${DEST_DIR}/${DUMP_NAME}" ;; esac
-  dest_sh "test -f '${DUMP_NAME}'" || { echo "ERREUR : ${DUMP_NAME} introuvable." >&2; exit 1; }
+  DUMP_NAME="$(printf '%s\n' "${LISTING}" | awk -F'\t' -v p="${DB}-" 'index($1, p) == 1 { print $1; exit }')"
 fi
 
+if [ "${MODE}" = "digest" ]; then
+  [ -n "${DUMP_NAME}" ] || die "aucune sauvegarde de ${DB} disponible."
+  FOUND="$(recorded_digest "${DUMP_NAME}")"
+  [ -n "${FOUND}" ] || die "aucune empreinte de ${DUMP_NAME} sur ce serveur."
+  echo "${DUMP_NAME} ${FOUND}"
+  exit 0
+fi
+
+echo "Source des sauvegardes : {{ tsdb_backup_dest_addr }}:{{ tsdb_backup_dest_port }} ({{ tsdb_backup_dest_dir }})"
+echo "--- générations disponibles (plus récente en tête, heure de la destination) ---"
+if [ -z "${LISTING}" ]; then
+  echo "(aucune)"
+else
+  printf '%s\n' "${LISTING}" | while IFS=$'\t' read -r name bytes when; do printf '%s  %12s o  %s\n' "${when}" "${bytes}" "${name}"; done
+fi
+echo "------------------------------------------------------"
+
+[ "${MODE}" = "check" ] && exit 0
+[ -n "${DUMP_NAME}" ] || die "aucune sauvegarde de ${DB} disponible."
 echo "Sauvegarde retenue : ${DUMP_NAME}"
 
-if [ "${CONFIRMED}" != "yes" ]; then
+if [ -z "${MODE}" ]; then
   cat >&2 <<EOF
 
 ERREUR : confirmation requise.
 
-Cette opération SUPPRIME la base '${DB}' et la reconstruit depuis
-${DUMP_NAME}. Toutes les données postérieures à cette sauvegarde sont perdues.
+--yes recharge la base '${DB}' depuis ${DUMP_NAME} (chargée à côté, puis
+échangée : l'actuelle est gardée sous un autre nom). Les données postérieures à
+cette sauvegarde ne seront plus dans '${DB}'.
 
-Vérifie que l'ETL est arrêté, puis relance avec --yes.
+Vérifie que l'ETL est arrêté, puis relance avec --yes
+(ou --verify pour seulement relire la sauvegarde).
 EOF
   exit 1
 fi
 
-# ── Avertissement si l'ETL écrit encore ────────────────────────────────────
-# Sans ce contrôle, une restauration lancée ETL en marche échoue au DROP
-# DATABASE (connexions actives) ou, pire, réussit et se fait immédiatement
-# réécrire par le balayage en cours.
-ACTIVE="$(docker exec "${CONTAINER}" psql -U "${DB_USER}" -d postgres -tAc \
-  "SELECT count(*) FROM pg_stat_activity WHERE datname = '${DB}' AND application_name <> 'psql';")"
-if [ "${ACTIVE}" -gt 0 ]; then
-  log "[WARN] ${ACTIVE} connexion(s) active(s) sur ${DB} — l'ETL ou l'API tourne probablement encore."
-  log "[WARN] Elles seront coupées par le DROP DATABASE ... WITH (FORCE)."
+if [ -z "${EXPECTED}" ] && [ "${UNVERIFIED}" = no ]; then
+  EXPECTED="$(recorded_digest "${DUMP_NAME}")" || die "empreintes illisibles sur ce serveur."
+  [ -n "${EXPECTED}" ] || die "aucune empreinte connue de ${DUMP_NAME} : la donner (--sha256, lue sur l'autre serveur ou dans son backup.log), ou --unverified en connaissance de cause."
 fi
 
-# ── Restauration ───────────────────────────────────────────────────────────
-log "Suppression et recréation de ${DB}."
-docker exec "${CONTAINER}" psql -U "${DB_USER}" -d postgres -v ON_ERROR_STOP=1 \
-  -c "DROP DATABASE IF EXISTS ${DB} WITH (FORCE);"
-docker exec "${CONTAINER}" psql -U "${DB_USER}" -d postgres -v ON_ERROR_STOP=1 \
-  -c "CREATE DATABASE ${DB};"
-
-# L'extension doit préexister au chargement : init.sql ne s'exécute qu'à la
-# toute première initialisation du conteneur, pas à la création d'une base.
-log "Activation de l'extension timescaledb."
-docker exec "${CONTAINER}" psql -U "${DB_USER}" -d "${DB}" -v ON_ERROR_STOP=1 \
-  -c "CREATE EXTENSION IF NOT EXISTS timescaledb;"
-
-# Procédure imposée par TimescaleDB pour un rechargement logique : sans
-# pre_restore, les déclencheurs internes des hypertables et des agrégats
-# continus interceptent les INSERT du dump et la restauration produit une base
-# structurellement fausse — qui répond aux requêtes, ce qui la rend d'autant
-# plus dangereuse.
-log "timescaledb_pre_restore()."
-docker exec "${CONTAINER}" psql -U "${DB_USER}" -d "${DB}" -v ON_ERROR_STOP=1 \
-  -c "SELECT timescaledb_pre_restore();"
-
-log "Chargement du dump — cela peut durer plusieurs heures."
-# ON_ERROR_STOP=0 volontairement : un dump PostgreSQL rejoué contient toujours
-# quelques ordres qui échouent sans conséquence (droits, extensions déjà
-# présentes). Les erreurs réelles sont dans le journal, et post_restore ci-après
-# échouerait sur une base incohérente.
-if ! dump_stream "${DUMP_NAME}" | docker exec -i "${CONTAINER}" psql -U "${DB_USER}" -d "${DB}" -v ON_ERROR_STOP=0; then
-  log "[ERROR] Le chargement a échoué. La base est dans un état intermédiaire."
-  log "[ERROR] Repasse timescaledb_post_restore() avant toute autre tentative."
-  exit 1
+# 1. Relecture COMPLÈTE avant toute écriture.
+log "Relecture complète de ${DUMP_NAME}."
+TAIL="$(stream "${DUMP_NAME}" "${WORK}/sum1" | tail -c 512)" || die "relecture en échec (transfert ou compression) — base NON modifiée."
+case "${TAIL}" in
+  *"${DUMP_END}"*) ;;
+  *) die "dump incomplet (ligne « ${DUMP_END} » absente) — base NON modifiée." ;;
+esac
+ACTUAL="$(cut -d' ' -f1 "${WORK}/sum1")"
+if [ -n "${EXPECTED}" ]; then
+  [ "${ACTUAL}" = "${EXPECTED}" ] || die "empreinte différente de celle notée à la sauvegarde (attendue ${EXPECTED}, reçue ${ACTUAL}) : dump MODIFIÉ sur la destination, base NON modifiée."
+  log "Sauvegarde complète, empreinte conforme (${ACTUAL})."
+else
+  log "[WARN] Sauvegarde complète, empreinte NON vérifiée (${ACTUAL})."
 fi
 
-log "timescaledb_post_restore()."
-docker exec "${CONTAINER}" psql -U "${DB_USER}" -d "${DB}" -v ON_ERROR_STOP=1 \
-  -c "SELECT timescaledb_post_restore();"
+[ "${MODE}" = "verify" ] && exit 0
+
+[ "$(sql 'SELECT pg_is_in_recovery();')" = "f" ] || die "ce serveur est un réplica : restaurer sur le primaire."
+RESTORE_DB="${DB:0:54}_restore"
+OLD_DB="${DB:0:40}_before_$(date +%Y%m%d%H%M%S)"
+
+ACTIVE="$(sql "SELECT count(*) FROM pg_stat_activity WHERE datname = '${DB}' AND backend_type = 'client backend';")"
+if [ "${ACTIVE:-0}" -gt 0 ]; then
+  log "[WARN] ${ACTIVE} connexion(s) sur ${DB} — l'ETL ou l'API tourne probablement encore ; coupées à l'échange."
+fi
+
+# 1b. Place pour la copie, chargée À CÔTÉ de la base vivante sur le même volume (et, par la réplication, sur le second
+#     serveur aussi) : {{ tsdb_restore_space_factor }} × la base actuelle, journaux de transactions du chargement compris.
+DB_BYTES="$(sql "SELECT pg_database_size('${DB}');")" || die "taille de ${DB} illisible — base NON modifiée."
+FREE_KB="$(docker exec "${CONTAINER}" sh -c 'df -Pk "${PGDATA:-/var/lib/postgresql/data}"' </dev/null | awk 'END { print $4 }')" \
+  || die "espace libre du volume PGDATA illisible — base NON modifiée."
+case "${DB_BYTES}" in ''|*[!0-9]*) die "taille de ${DB} illisible (« ${DB_BYTES} ») — base NON modifiée." ;; esac
+case "${FREE_KB}" in ''|*[!0-9]*) die "espace libre du volume PGDATA illisible (« ${FREE_KB} ») — base NON modifiée." ;; esac
+NEED_KB=$(( DB_BYTES * {{ tsdb_restore_space_factor }} / 1024 ))
+[ "${FREE_KB}" -gt "${NEED_KB}" ] \
+  || die "espace libre insuffisant sur le volume PGDATA : ${FREE_KB} Kio libres, plus de ${NEED_KB} Kio requis pour charger la copie à côté — base NON modifiée. Libérer de la place (anciennes bases *_before_*), puis relancer."
+
+# 2. Chargement À CÔTÉ. L'extension doit préexister au chargement, et pre_restore empêche ses déclencheurs internes
+#    d'intercepter les données du dump : sans lui, la base obtenue répond aux requêtes mais sa structure est fausse.
+log "Chargement dans ${RESTORE_DB} (base vivante intacte) — cela peut durer."
+sql "DROP DATABASE IF EXISTS \"${RESTORE_DB}\" WITH (FORCE);"
+sql "CREATE DATABASE \"${RESTORE_DB}\" OWNER \"${DB_USER}\";"
+sql_in "${RESTORE_DB}" "CREATE EXTENSION IF NOT EXISTS timescaledb;"
+sql_in "${RESTORE_DB}" "SELECT timescaledb_pre_restore();" >/dev/null
+if ! stream "${DUMP_NAME}" "${WORK}/sum2" \
+     | docker exec -i "${CONTAINER}" psql -U "${DB_USER}" -d "${RESTORE_DB}" -v ON_ERROR_STOP=1 -q >/dev/null; then
+  die "chargement en échec : ${DB} INTACTE ; copie partielle laissée dans ${RESTORE_DB} (à supprimer)."
+fi
+sql_in "${RESTORE_DB}" "SELECT timescaledb_post_restore();" >/dev/null
+
+# 3. Ce qui vient d'être chargé est bien ce qui a été vérifié.
+[ "${ACTUAL}" = "$(cut -d' ' -f1 "${WORK}/sum2")" ] \
+  || die "les deux relectures diffèrent (fichier changé sur la destination ?) : ${DB} INTACTE, ${RESTORE_DB} à supprimer."
+
+# 4. Échange. Les deux bases sont d'abord fermées aux connexions : l'ordonnanceur de TimescaleDB se reconnecte seul, et
+#    une seule connexion suffit à faire refuser le renommage.
+log "Échange : ${DB} → ${OLD_DB}, ${RESTORE_DB} → ${DB}."
+SWAPPING=yes
+sql "ALTER DATABASE \"${DB}\" WITH ALLOW_CONNECTIONS false;"
+sql "ALTER DATABASE \"${RESTORE_DB}\" WITH ALLOW_CONNECTIONS false;"
+SWAPPED=no
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  sql "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname IN ('${DB}', '${RESTORE_DB}') AND pid <> pg_backend_pid();" >/dev/null
+  if sql "BEGIN; ALTER DATABASE \"${DB}\" RENAME TO \"${OLD_DB}\"; ALTER DATABASE \"${RESTORE_DB}\" RENAME TO \"${DB}\"; COMMIT;"; then
+    SWAPPED=yes
+    break
+  fi
+  sleep 2
+done
+[ "${SWAPPED}" = yes ] || die "échange refusé : ${DB} INTACTE, la copie restaurée est dans ${RESTORE_DB} (fermée aux connexions)."
+sql "ALTER DATABASE \"${DB}\" WITH ALLOW_CONNECTIONS true;"
+SWAPPING=no
 
 log "Contrôle de cohérence."
-docker exec "${CONTAINER}" psql -U "${DB_USER}" -d "${DB}" -c \
-  "SELECT hypertable_name, count(*) AS chunks FROM timescaledb_information.chunks GROUP BY 1;"
-docker exec "${CONTAINER}" psql -U "${DB_USER}" -d "${DB}" -c \
-  "SELECT pg_size_pretty(pg_database_size('${DB}')) AS taille;"
+sql_in "${DB}" "SELECT hypertable_name, count(*) AS chunks FROM timescaledb_information.chunks GROUP BY 1;"
+sql "SELECT pg_size_pretty(pg_database_size('${DB}'));"
 
-log "Restauration terminée. Relance l'ETL et l'API sur brk1."
+log "Restauration terminée. Ancienne base GARDÉE sous ${OLD_DB}, fermée aux connexions : la supprimer à la main une fois"
+log "l'ETL et l'API validés (DROP DATABASE \"${OLD_DB}\";). Relance l'ETL et l'API."

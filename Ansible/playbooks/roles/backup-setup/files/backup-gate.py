@@ -24,7 +24,10 @@ only do what its backup and restore scripts need (SSH_ORIGINAL_COMMAND, one verb
     commit <file>    checks <file>.tmp (complete non-empty gzip stream, or a structurally complete age file), makes it
                      visible, keeps the <generations> most recent ones BY DESTINATION TIME (count fixed by the forced
                      command, not by the source), then — only if the new generation is still there — writes
-                     last-success with the destination clock. Prints the size
+                     last-success with the destination clock. Prints the size. Generations received less than
+                     GENERATION_GAP after a counted one do not count: only the last of them is kept, beside the
+                     others. A source that pushes valid but worthless dumps in a row therefore evicts nothing: it needs
+                     <generations> × GENERATION_GAP, the time its alerts have to be read
     abort <file>     removes <file>.tmp
     list             "<name>\t<bytes>\t<ISO date>", most recent first (destination time)
     get <file>       copies the file to standard output (restore)
@@ -57,6 +60,7 @@ CHUNK = 1024 * 1024
 ROOM_CHECK_EVERY = 1  # chunks (1 MiB) between two free-space checks during a put
 STAMP_WINDOW = timedelta(hours=26)  # source time zone (±14 h) + cron delays
 STALE_TMP = timedelta(hours=6)  # a .tmp untouched this long is the orphan of an interrupted transfer
+GENERATION_GAP = 20 * 3600  # seconds between two generations that count (daily backups, with their delays)
 LAST_SUCCESS = "last-success"
 LOCK = ".gate.lock"
 
@@ -69,16 +73,33 @@ def log(level, message):
     syslog.syslog(level, message)
 
 
-def backup_files(directory):
-    """Backup files of the directory (regular files following the grammar), most recent first BY DESTINATION TIME
-    (mtime of the end of their transfer: a source cannot set it)."""
+def dated_files(directory):
+    """(time, name) of the backup files of the directory (regular files following the grammar), oldest first BY
+    DESTINATION TIME (mtime of the end of their transfer: a source cannot set it)."""
     found = []
     for name in os.listdir(directory):
         if FILE_RE.fullmatch(name):
             st = os.lstat(os.path.join(directory, name))
             if stat.S_ISREG(st.st_mode):
                 found.append((st.st_mtime, name))
-    return [name for _, name in sorted(found, reverse=True)]
+    return sorted(found)
+
+
+def backup_files(directory):
+    """Backup files of the directory, most recent first."""
+    return [name for _, name in reversed(dated_files(directory))]
+
+
+def expired(files, keep):
+    """Names the retention removes: all but the `keep` last generations that count (GENERATION_GAP apart, from the
+    oldest) and the newest file, whether it counts or not."""
+    counted, last = [], None
+    for at, name in files:
+        if last is None or at - last >= GENERATION_GAP:
+            counted.append(name)
+            last = at
+    kept = {*counted[-keep:], *(name for _, name in files[-1:])}
+    return [name for _, name in files if name not in kept]
 
 
 def file_argument(words):
@@ -284,7 +305,7 @@ def run(directory, keep, floor, words):
         os.rename(tmp, final)
         size = os.path.getsize(final)
         removed = []
-        for old in backup_files(directory)[keep:]:
+        for old in expired(dated_files(directory), keep):
             os.unlink(os.path.join(directory, old))
             removed.append(old)
         if not os.path.lexists(final):

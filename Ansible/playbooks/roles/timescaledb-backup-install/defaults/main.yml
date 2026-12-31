@@ -1,13 +1,9 @@
 ---
-# Sauvegarde logique de la base d'indicateurs vers un hôte de destination
-# (groupe `backups` de l'inventaire).
+# Sauvegarde logique de la base d'indicateurs vers un hôte de destination (groupe `backups` de l'inventaire), par le
+# compte dédié et la passerelle `backup-gate` (rôle backup-setup), comme postgres-backup-install.
 #
-# Remplace les deux scripts qui vivaient dans `timescaledb-install` :
-#   • backup.sh      — dump local, planifié ;
-#   • backup-ssh.sh  — dump distant, jamais planifié, pointé sur proxy1 qui
-#                      n'a pas la place (~22 Go libres pour un dump de 22 Go).
-# Deux scripts pour un même besoin, dont un mort : la destination est désormais
-# une donnée d'inventaire et un seul script couvre les deux cas.
+# Rôle distinct de postgres-backup-install : paire primaire/réplica (seul le primaire dumpe), empreinte de chaque dump
+# notée dans la base répliquée, et rechargement entre timescaledb_pre_restore() et timescaledb_post_restore().
 
 tsdb_dir: "{{ ansible_env.HOME }}/papangmetrics-db"
 tsdb_db: "{{ papangmetrics_db | default('papangmetrics') }}"
@@ -15,52 +11,44 @@ tsdb_user: "{{ papangmetrics_user | default('papangmetrics') }}"
 tsdb_container: papangmetrics-timescaledb
 
 # ── Destination ────────────────────────────────────────────────────────────
-tsdb_backup_dest_host: backup-timescale
-tsdb_backup_dest_addr: "{{ hostvars[tsdb_backup_dest_host]['ansible_host'] }}"
-tsdb_backup_dest_user: "{{ remote_username }}"
-tsdb_backup_dest_port: "{{ ssh_custom_port }}"
-tsdb_backup_dest_dir: "{{ backup_root }}/papangmetrics"
+# Mêmes valeurs que backup-setup/defaults (surchargeables au niveau du parc).
+backup_account: dbbackup
+backup_account_root: "/home/{{ backup_account }}/backups"
 
-# Vrai tant que `backup-timescale` désigne la machine qui héberge la base :
-# le dump est alors écrit sur place, sans SSH. C'est l'état actuel, et donc le
-# comportement d'aujourd'hui à l'identique. Le jour où l'inventaire pointe une
-# autre adresse, la même exécution du rôle bascule le script en mode distant —
-# rien d'autre à faire (cf. `retarget-backups.yml`).
-tsdb_backup_is_local: "{{ tsdb_backup_dest_addr == ansible_host }}"
+tsdb_backup_dest_host: backup-timescale
+# Répertoire sur la destination et argument de la commande forcée. LE MÊME pour les deux serveurs de la paire : après une
+# bascule, le nouveau primaire continue la même suite de générations et chacun peut restaurer les dumps de l'autre.
+tsdb_backup_name: papangmetrics
+tsdb_backup_dest_addr: "{{ hostvars[tsdb_backup_dest_host]['ansible_host'] }}"
+tsdb_backup_dest_user: "{{ backup_account }}"
+tsdb_backup_dest_port: "{{ hostvars[tsdb_backup_dest_host]['ansible_port'] | default(ssh_custom_port) }}"
+tsdb_backup_dest_dir: "{{ backup_account_root }}/{{ tsdb_backup_name }}"
+tsdb_backup_known_host: "{{ tsdb_backup_dest_addr if (tsdb_backup_dest_port | string) == '22' else '[' ~ tsdb_backup_dest_addr ~ ']:' ~ tsdb_backup_dest_port }}"
 
 tsdb_backup_ssh_key_path: "{{ ansible_env.HOME }}/.ssh/id_ed25519_tsdbbackup"
 
 # ── Planification ──────────────────────────────────────────────────────────
-# Inchangée : cron quotidien à 4 h, script auto-limité à une exécution tous les
-# 2 jours. Un dump complet prend plusieurs heures sur cette base.
+# Cron quotidien à 4 h, script auto-limité à une exécution tous les 2 jours.
 tsdb_backup_cron_hour: "4"
 tsdb_backup_interval_days: 2
 
-# Générations conservées. 2 pour la même raison que côté BRK : un dump pris sur
-# une base déjà abîmée écraserait la seule copie saine.
-tsdb_backup_keep: 2
+# Générations gardées par la destination : 4, soit 8 jours pour s'apercevoir d'une base abîmée (dumps de ~3 Go).
+tsdb_backup_keep: 4
 
-# Marge libre exigée sur la destination avant de lancer le dump. Le dump
-# compressé pesait 22 Go au 09/08/2026 pour 9,3 Go de base — la compression
-# TimescaleDB des chunks ne se retrouve pas dans une sauvegarde logique.
+# Marge libre exigée sur la destination avant de lancer le dump.
 tsdb_backup_min_free_gb: 60
 
-node_exporter_textfile_dir: /var/lib/node_exporter/textfile_collector
+# Place exigée sur le volume PGDATA pour restaurer à côté de la base vivante, en multiple de sa taille : la copie (les
+# fragments compressés le restent dans le dump) et les journaux de transactions du chargement.
+tsdb_restore_space_factor: 2
 
-# ── Reprise de l'existant ──────────────────────────────────────────────────
-# Déplace le dump déjà en place ({{ tsdb_dir }}/backups) vers la nouvelle
-# arborescence au lieu de repartir de zéro : sans cela, la première exécution
-# du rôle laisserait le parc sans aucune sauvegarde exploitable jusqu'au
-# prochain cron, soit jusqu'à deux jours.
-tsdb_backup_migrate_legacy: true
-tsdb_backup_legacy_dir: "{{ tsdb_dir }}/backups"
+node_exporter_textfile_dir: /var/lib/node_exporter/textfile_collector
 
 # false = les scripts de dump/restore sont posés (le restore est nécessaire pour
 # charger la base) mais AUCUN cron : indispensable sur un serveur qui n'est qu'une
 # copie. Les dumps de tous les serveurs portent le même nom (`<base>-<horodatage>`)
-# dans le même dossier de destination, avec une rotation sur les `tsdb_backup_keep`
-# plus récents : une copie qui planifierait son dump y ferait tourner les bons dumps
-# de la source.
+# dans le même dossier de destination : une copie qui planifierait son dump y ferait
+# tourner les bons dumps de la source.
 # Sur une paire primaire/réplica, le cron est posé sur LES DEUX serveurs : c'est le script qui décide, à
 # chaque exécution, s'il est sur le primaire courant (voir `tsdb_backup_pair_guard`). Une bascule ne
 # déplace donc aucun cron — rien à faire ni à rejouer.

@@ -1,49 +1,38 @@
 #!/usr/bin/env bash
 # Sauvegarde logique de la base d'indicateurs vers {{ tsdb_backup_dest_host }}
-{% if tsdb_backup_is_local | bool %}
-# ({{ tsdb_backup_dest_dir }} — DESTINATION LOCALE, cette machine).
-#
-# La destination désigne aujourd'hui la machine qui héberge la base : le dump
-# reste donc sur place. Ce n'est PAS une sauvegarde au sens strict — elle ne
-# protège que d'une erreur logique (table effacée, migration ratée), pas de la
-# perte du disque ni de l'indisponibilité de l'hôte. Changer `ansible_host` de
-# `{{ tsdb_backup_dest_host }}` dans l'inventaire puis jouer
-# `retarget-backups.yml` bascule automatiquement ce script en mode distant.
-{% else %}
-# ({{ tsdb_backup_dest_user }}@{{ tsdb_backup_dest_addr }}:{{ tsdb_backup_dest_dir }}).
-#
-# Le dump est STREAMÉ vers la destination : il ne touche jamais le disque local,
-# ce qui évite d'exiger 22 Go libres sur la machine de base pour la sauvegarder.
-{% endif %}
+# ({{ tsdb_backup_dest_user }}@{{ tsdb_backup_dest_addr }}:{{ tsdb_backup_dest_port }}, {{ tsdb_backup_dest_dir }}).
+# Le dump est STREAMÉ : il ne touche jamais le disque local. La clé de cette machine n'atteint que la passerelle
+# `backup-gate` de la destination (rôle backup-setup) : ni shell, ni effacement.
 # Généré par Ansible (rôle timescaledb-backup-install) — NE PAS ÉDITER À LA MAIN.
+#
+# Empreinte (sha256) de chaque dump : écrite dans la table `backup_digest` de la base `postgres` de CE serveur, que la
+# réplication copie sur le second. La destination ne la détient pas : elle ne peut pas remplacer un dump sans que
+# timescaledb-restore.sh le voie. Elle est aussi écrite dans le journal.
 set -euo pipefail
 
 BACKUP_NAME="papangmetrics-timescale"
 DB="{{ tsdb_db }}"
 DB_USER="{{ tsdb_user }}"
 CONTAINER="{{ tsdb_container }}"
-DEST_DIR="{{ tsdb_backup_dest_dir }}"
 # TSDB_BACKUP_INTERVAL_DAYS=0 force un dump immédiat (duplicate-timescale.yml) ; le cron, lui,
 # garde l'intervalle déployé.
 INTERVAL_DAYS="${TSDB_BACKUP_INTERVAL_DAYS:-{{ tsdb_backup_interval_days }}}"
-KEEP="{{ tsdb_backup_keep }}"
 MIN_FREE_GB="{{ tsdb_backup_min_free_gb }}"
 METRIC_FILE="{{ node_exporter_textfile_dir }}/backup_timescale.prom"
 LOCK="/tmp/timescaledb-backup.lock"
 
-log() { echo "$(date -Iseconds) $*"; }
-
-{% if tsdb_backup_is_local | bool %}
-dest_sh() { bash -c "$1"; }
-{% else %}
 SSH_KEY="{{ tsdb_backup_ssh_key_path }}"
 DEST="{{ tsdb_backup_dest_user }}@{{ tsdb_backup_dest_addr }}"
 DEST_PORT="{{ tsdb_backup_dest_port }}"
-dest_sh() {
-  ssh -p "${DEST_PORT}" -i "${SSH_KEY}" -o BatchMode=yes \
-      -o ServerAliveInterval=60 -o ServerAliveCountMax=10 "${DEST}" "$1"
-}
-{% endif %}
+SSH_OPTS=(-p "${DEST_PORT}" -i "${SSH_KEY}" -o IdentitiesOnly=yes -o BatchMode=yes \
+          -o ServerAliveInterval=60 -o ServerAliveCountMax=10)
+
+log() { echo "$(date -Iseconds) $*"; }
+
+# Un appel = un verbe de la passerelle (commande forcée de la clé). Entrée standard fermée (`-n`), sauf pour `put`.
+gate() { ssh -n "${SSH_OPTS[@]}" "${DEST}" "$@"; }
+gate_put() { ssh "${SSH_OPTS[@]}" "${DEST}" put "$1"; }
+sql() { docker exec "${CONTAINER}" psql -U "${DB_USER}" -d "$1" -v ON_ERROR_STOP=1 -qtA -c "$2" </dev/null; }
 
 write_metrics() {
   local status="$1" duration="$2" size="$3" ts="$4"
@@ -65,7 +54,12 @@ EOF
   mv "${tmp}" "${METRIC_FILE}"
 }
 
-last_success_ts() { dest_sh "cat '${DEST_DIR}/last-success' 2>/dev/null" || echo 0; }
+last_success_ts() {
+  local ts
+  ts="$(gate last-success 2>/dev/null)" || ts=0
+  case "${ts}" in ''|*[!0-9]*) ts=0 ;; esac
+  echo "${ts}"
+}
 
 fail() {
   log "[ERROR] $*"
@@ -73,9 +67,7 @@ fail() {
   exit 1
 }
 
-# Un dump complet dure plusieurs heures sur cette base : sans verrou, deux
-# exécutions se recouvriraient et se disputeraient l'espace disque de la
-# destination.
+# Deux exécutions qui se recouvrent se disputeraient l'espace disque de la destination.
 exec 9>"${LOCK}"
 if ! flock -n 9; then
   log "Déjà en cours (verrou ${LOCK}) — abandon."
@@ -83,13 +75,15 @@ if ! flock -n 9; then
 fi
 
 START=$(date +%s)
+WORK="$(mktemp -d)"
+trap 'rm -rf "${WORK}"' EXIT
 
 {% if tsdb_backup_pair_guard | bool %}
 # ── Paire primaire/réplica : seul le primaire dumpe ────────────────────────
 # Décidé à chaque exécution, sur l'état RÉEL de PostgreSQL : après une bascule, personne n'a rien à
 # déplacer. En cas de doute (PostgreSQL ne répond pas) on ne saute pas : le dump échouera de lui-même
 # et le dira, au lieu de se taire.
-IN_RECOVERY="$(docker exec "${CONTAINER}" psql -U "${DB_USER}" -d "${DB}" -Atc 'SELECT pg_is_in_recovery()' 2>/dev/null || true)"
+IN_RECOVERY="$(sql "${DB}" 'SELECT pg_is_in_recovery()' 2>/dev/null || true)"
 if [ "${IN_RECOVERY}" = "t" ]; then
   log "Ignoré : ce serveur est un réplica (le primaire courant dumpe)."
   # La série s'éteint avec le rôle : un fichier de métriques figé ferait sonner l'alerte de fraîcheur
@@ -100,12 +94,13 @@ fi
 {% endif %}
 
 # ── Auto-limitation ────────────────────────────────────────────────────────
+# En heures, avec 2 h de marge : le dernier succès est enregistré APRÈS le départ du cron, un calcul en jours entiers
+# sauterait donc un jour de trop (même règle que postgres-backup-install).
 LAST_TS="$(last_success_ts)"
-LAST_TS="${LAST_TS:-0}"
-if [ "${LAST_TS}" != "0" ]; then
-  AGE_DAYS=$(( (START - LAST_TS) / 86400 ))
-  if [ "${AGE_DAYS}" -lt "${INTERVAL_DAYS}" ]; then
-    log "Ignoré : dernière sauvegarde vieille de ${AGE_DAYS} j (< ${INTERVAL_DAYS})."
+if [ "${LAST_TS}" != "0" ] && [ "${INTERVAL_DAYS}" -gt 0 ]; then
+  AGE_H=$(( (START - LAST_TS) / 3600 ))
+  if [ "${AGE_H}" -lt $(( INTERVAL_DAYS * 24 - 2 )) ]; then
+    log "Ignoré : dernière sauvegarde vieille de ${AGE_H} h (< $(( INTERVAL_DAYS * 24 - 2 )) h)."
     # Serveur devenu primaire depuis le dernier dump (bascule) : sans fichier de métriques, la fraîcheur
     # du dump ne serait plus surveillée jusqu'au prochain. On le recrée depuis la date du dernier succès.
     [ -f "${METRIC_FILE}" ] || write_metrics 1 0 0 "${LAST_TS}"
@@ -113,57 +108,44 @@ if [ "${LAST_TS}" != "0" ]; then
   fi
 fi
 
-dest_sh "mkdir -p '${DEST_DIR}'" || fail "Destination injoignable."
-
-# ── Contrôle de place ──────────────────────────────────────────────────────
-# Un `pg_dump | gzip` qui remplit le disque produit une archive tronquée que
-# rien ne distingue d'une archive complète tant qu'on n'essaie pas de la
-# restaurer. Le contrôle a lieu avant, et le renommage final après.
-FREE_KB="$(dest_sh "df -Pk '${DEST_DIR}' | awk 'NR==2 {print \$4}'")" \
-  || fail "Impossible de mesurer l'espace libre sur la destination."
+# ── Contrôle de place (et de joignabilité) ─────────────────────────────────
+FREE_KB="$(gate free-kb)" || fail "Destination injoignable ou passerelle en refus."
+case "${FREE_KB}" in ''|*[!0-9]*) fail "Espace libre illisible sur la destination (« ${FREE_KB} »)." ;; esac
 if [ "${FREE_KB}" -lt $(( MIN_FREE_GB * 1024 * 1024 )) ]; then
   fail "Place insuffisante : $(( FREE_KB / 1024 / 1024 )) Go libres, ${MIN_FREE_GB} Go requis."
 fi
 
 # ── Dump ───────────────────────────────────────────────────────────────────
-STAMP="$(date +%Y-%m-%dT%H%M%S)"
-OUT="${DEST_DIR}/${DB}-${STAMP}.sql.gz"
-TMP="${OUT}.tmp"
-
+OUT="${DB}-$(date +%Y-%m-%dT%H%M%S).sql.gz"
 log "Dump de ${DB} → ${OUT}"
 
-# `set -o pipefail` est déjà actif : une erreur de pg_dump ou de gzip fait
-# échouer le pipeline entier. Sans cela, seul le code de sortie du DERNIER
-# maillon compterait et un dump interrompu passerait pour un succès.
-{% if tsdb_backup_is_local | bool %}
-if ! docker exec "${CONTAINER}" pg_dump -U "${DB_USER}" -d "${DB}" | gzip > "${TMP}"; then
-  rm -f "${TMP}"
+# L'empreinte est calculée au passage, sur ce qui part (tube nommé : rien ne transite par le disque).
+mkfifo -m 600 "${WORK}/fifo"
+sha256sum < "${WORK}/fifo" > "${WORK}/sum" &
+SUM_PID=$!
+# `set -o pipefail` déjà actif : une erreur de pg_dump, de gzip ou de l'écriture distante fait échouer le pipeline.
+if ! docker exec "${CONTAINER}" pg_dump -U "${DB_USER}" -d "${DB}" | gzip | tee "${WORK}/fifo" | gate_put "${OUT}"; then
+  gate abort "${OUT}" || true
   fail "Échec du dump."
 fi
-{% else %}
-if ! docker exec "${CONTAINER}" pg_dump -U "${DB_USER}" -d "${DB}" | gzip \
-     | ssh -p "${DEST_PORT}" -i "${SSH_KEY}" -o BatchMode=yes \
-           -o ServerAliveInterval=60 -o ServerAliveCountMax=10 \
-           "${DEST}" "cat > '${TMP}'"; then
-  dest_sh "rm -f '${TMP}'" || true
-  fail "Échec du dump."
-fi
-{% endif %}
+wait "${SUM_PID}" || { gate abort "${OUT}" || true; fail "Empreinte du dump illisible."; }
+DIGEST="$(cut -d' ' -f1 "${WORK}/sum")"
+[[ "${DIGEST}" =~ ^[0-9a-f]{64}$ ]] || { gate abort "${OUT}" || true; fail "Empreinte du dump illisible."; }
 
-# Le renommage n'a lieu qu'après un dump complet : un `.tmp` traînant est
-# visiblement un échec, alors qu'un `.sql.gz` tronqué se ferait passer pour une
-# sauvegarde valide auprès de la rétention comme de la restauration.
-dest_sh "mv '${TMP}' '${OUT}'" || fail "Échec du renommage final."
+# L'empreinte AVANT la validation : un dump visible sur la destination a toujours la sienne ici.
+sql postgres "CREATE TABLE IF NOT EXISTS backup_digest (name text PRIMARY KEY, sha256 text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+  INSERT INTO backup_digest (name, sha256) VALUES ('${OUT}', '${DIGEST}');
+  DELETE FROM backup_digest WHERE created_at < now() - interval '1 year';" \
+  || { gate abort "${OUT}" || true; fail "Empreinte non enregistrée : dump abandonné."; }
 
-# ── Rétention ──────────────────────────────────────────────────────────────
-# Purge APRÈS le succès du nouveau dump : purger d'abord ferait passer par un
-# instant où il n'existe qu'une seule copie — ou aucune, si le dump échoue.
-# Le tri porte sur le nom, dont l'horodatage est ISO donc trié lexicalement.
-dest_sh "ls -1 '${DEST_DIR}'/${DB}-*.sql.gz 2>/dev/null | sort -r | tail -n +$(( KEEP + 1 )) | xargs -r rm -f" \
-  || log "[WARN] Purge des anciennes générations en échec."
+# La passerelle contrôle le `.tmp` (flux gzip complet et non vide), le rend visible, élague, puis enregistre le succès
+# avec SON horloge.
+SIZE_BYTES="$(gate commit "${OUT}")" || { gate abort "${OUT}" || true; fail "Dump refusé par la destination."; }
+case "${SIZE_BYTES}" in ''|*[!0-9]*) SIZE_BYTES=0 ;; esac
+LISTING="$(gate list)" || fail "Liste des générations illisible après le dépôt."
+printf '%s\n' "${LISTING}" | awk -F'\t' -v n="${OUT}" '$1 == n { found = 1 } END { exit !found }' \
+  || fail "${OUT} absent de la destination après l'élagage."
 
 END=$(date +%s)
-dest_sh "echo ${END} > '${DEST_DIR}/last-success'"
-SIZE_BYTES="$(dest_sh "stat -c %s '${OUT}'" || echo 0)"
 write_metrics 1 "$(( END - START ))" "${SIZE_BYTES}" "${END}"
-log "Terminé en $(( END - START )) s — $(( SIZE_BYTES / 1024 / 1024 )) Mo."
+log "Terminé en $(( END - START )) s — $(( SIZE_BYTES / 1024 / 1024 )) Mo, sha256 ${DIGEST}."

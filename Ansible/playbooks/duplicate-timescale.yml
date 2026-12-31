@@ -21,8 +21,8 @@
 # ── Ce que ce playbook NE fait PAS ───────────────────────────────────────────
 #   • il ne touche pas au DNS : timescale.<domaine> se déplace À LA MAIN ;
 #   • il ne planifie aucune sauvegarde sur la cible (`tsdb_backup_enabled: false`, host_vars) ;
-#   • il n'efface jamais la source. La cible, elle, est ÉCRASÉE (DROP DATABASE) : refusée si
-#     elle est la source.
+#   • il n'efface jamais la source. La base de la cible, elle, est REMPLACÉE (l'ancienne est gardée à côté) : refusé si
+#     la cible est la source.
 #
 # ── Runbook de bascule ───────────────────────────────────────────────────────
 #   0. Cible déployée et saine (deploy-timescaledb[-standalone].yml -e tsdb_target=…),
@@ -164,10 +164,20 @@
       ansible.builtin.debug:
         var: tsdb_dumps_dst.stdout_lines
 
+    # L'empreinte est lue sur la SOURCE, par la connexion d'Ansible : la cible n'a pas sa table `backup_digest`.
+    - name: Lire le dernier dump et son empreinte sur la source
+      ansible.builtin.command: "/home/{{ remote_username | quote }}/papangmetrics-db/timescaledb-restore.sh --digest"
+      changed_when: false
+      register: tsdb_dump_digest
+      delegate_to: "{{ src_host if src_host in groups['all'] else undef(hint='src_host: not an inventory host') }}"
+      when: (confirm | default('')) == 'yes'
+
     - name: Restaurer le dump le plus récent
       ansible.builtin.shell:
         cmd: >-
           /home/{{ remote_username | quote }}/papangmetrics-db/timescaledb-restore.sh --yes
+          --file {{ tsdb_dump_digest.stdout.split()[0] | quote }}
+          --sha256 {{ tsdb_dump_digest.stdout.split()[1] | quote }}
           > /home/{{ remote_username | quote }}/papangmetrics-db/restore.log 2>&1
         executable: /bin/bash
       async: 21600

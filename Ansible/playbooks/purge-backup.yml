@@ -21,7 +21,7 @@
     - brk-backup-purge
 
 - name: Purge de la sauvegarde de la base d'indicateurs
-  hosts: timescale1
+  hosts: timescale1:timescale2
   remote_user: "{{ remote_username }}"
   roles:
     - timescaledb-backup-purge

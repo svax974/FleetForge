@@ -1,9 +1,6 @@
 ---
-# Installe la sauvegarde de la base d'indicateurs vers `{{ tsdb_backup_dest_host }}`.
-#
-# Comme côté BRK, tout est dérivé de l'inventaire. La seule différence est que
-# la destination peut être la machine elle-même — c'est le cas aujourd'hui — et
-# le script est alors rendu sans SSH.
+# Installe la sauvegarde de la base d'indicateurs vers `{{ tsdb_backup_dest_host }}`, toujours une AUTRE machine, où la
+# source écrit par le compte dédié et la passerelle `backup-gate` (rôle backup-setup), jamais par `remote_username`.
 
 # `-e` l'emporte sur l'inventaire : `tsdb_dir` désigne le script lancé par cron.
 - name: Check the database directory is a plain absolute path
@@ -19,15 +16,30 @@
       L'hôte de destination `{{ tsdb_backup_dest_host }}` est absent de
       l'inventaire. Ajoute-le au groupe `backups` avant de jouer ce rôle.
   when: tsdb_backup_dest_host not in hostvars
+  tags: [always]
 
-- name: Report the resolved backup mode
+- name: Check the destination and the names given to the gate
+  ansible.builtin.assert:
+    that:
+      - tsdb_backup_dest_addr != ansible_host
+      - tsdb_backup_name is match('^[a-z0-9][a-z0-9-]{0,62}(?!(?s:.))')
+      - tsdb_db is match('^[A-Za-z0-9_][A-Za-z0-9_-]{0,62}(?!(?s:.))')
+      - tsdb_user is match('^[A-Za-z0-9_][A-Za-z0-9_-]{0,62}(?!(?s:.))')
+      - tsdb_restore_space_factor | string is match('^[1-9][0-9]?(?!(?s:.))')
+    fail_msg: >-
+      `{{ tsdb_backup_dest_host }}` désigne la machine de la base (un dump sur place ne survit pas à sa perte), ou
+      tsdb_backup_name, tsdb_db, tsdb_user, tsdb_restore_space_factor invalide.
+    quiet: true
+  tags: [always]
+
+- name: Report the resolved backup destination
   ansible.builtin.debug:
     msg: >-
-      Sauvegarde {{ 'LOCALE (destination = cette machine)' if tsdb_backup_is_local | bool
-      else 'DISTANTE vers ' ~ tsdb_backup_dest_user ~ '@' ~ tsdb_backup_dest_addr ~ ':' ~ tsdb_backup_dest_port }}
-      → {{ tsdb_backup_dest_dir }}
+      Sauvegarde de {{ tsdb_db }} → {{ tsdb_backup_dest_user }}@{{ tsdb_backup_dest_addr }}:{{ tsdb_backup_dest_port }}
+      ({{ tsdb_backup_dest_dir }}).
+  tags: [retarget]
 
-# ── Cas distant : clé, autorisation, pare-feu, known_hosts ─────────────────
+# ── Clé, destination (compte dédié, répertoire, clé liée, pare-feu), known_hosts ──
 
 - name: Generate the dedicated backup SSH key
   community.crypto.openssh_keypair:
@@ -35,98 +47,30 @@
     type: ed25519
     comment: "{{ inventory_hostname }}-tsdb-backup-to-{{ tsdb_backup_dest_host }}"
   register: tsdb_backup_key
-  when: not (tsdb_backup_is_local | bool)
   tags: [retarget]
 
-- name: Authorize the key on the destination host
-  ansible.posix.authorized_key:
-    user: "{{ tsdb_backup_dest_user }}"
-    state: present
-    key: "{{ tsdb_backup_key.public_key }}"
-    comment: "{{ inventory_hostname }}-tsdb-backup"
-  delegate_to: "{{ tsdb_backup_dest_host if tsdb_backup_dest_host in groups['all'] else undef(hint='tsdb_backup_dest_host: not an inventory host') }}"
-  become: true
-  when: not (tsdb_backup_is_local | bool)
-  tags: [retarget]
-
-- name: Open SSH on the destination for this host
-  community.general.ufw:
-    rule: allow
-    proto: tcp
-    from_ip: "{{ ansible_host }}"
-    port: "{{ ssh_custom_port }}"
-    comment: "backup source {{ inventory_hostname }} - ssh push"
-  delegate_to: "{{ tsdb_backup_dest_host if tsdb_backup_dest_host in groups['all'] else undef(hint='tsdb_backup_dest_host: not an inventory host') }}"
-  become: true
-  when: not (tsdb_backup_is_local | bool)
-  tags: [retarget]
-
-# La destination filtre SSH sur DEUX couches : ufw (ci-dessus) et tcpwrappers — `sshd` est lié
-# à libwrap, `/etc/hosts.deny` porte `sshd: ALL` et `/etc/hosts.allow` ne liste que les IP
-# opérateur. Ufw ouvert sans hosts.allow : la connexion TCP aboutit puis sshd la coupe avant
-# l'authentification (`refused connect from …`, vu comme `Connection reset` côté source) — une
-# sauvegarde ou une restauration qui ne part jamais alors que tout paraît configuré (timescale1,
-# 25/10/2026). Ligne `sshd:` DISTINCTE de celle de ssh-security-update, pour qu'un rejeu de ce
-# rôle de sécurité ne l'efface pas. Même motif que brk-backup-install.
-- name: Allow the source through tcpwrappers on the destination (sshd)
-  ansible.builtin.lineinfile:
-    path: /etc/hosts.allow
-    line: "sshd: {{ ansible_host }}"
-    regexp: "^sshd: {{ ansible_host | regex_escape }}$"
-    create: true
-    owner: root
-    group: root
-    mode: '0644'
-  delegate_to: "{{ tsdb_backup_dest_host if tsdb_backup_dest_host in groups['all'] else undef(hint='tsdb_backup_dest_host: not an inventory host') }}"
-  become: true
-  when: not (tsdb_backup_is_local | bool)
+# `bk_comment` : celui que portait la clé sur `remote_username` (ancien schéma, sans restriction), pour que
+# backup-setup/tasks/legacy.yml l'en retire même si la clé a changé.
+- name: Prepare the destination for this source
+  ansible.builtin.import_role:
+    name: backup-setup
+    tasks_from: source
+  vars:
+    bk_dest_host: "{{ tsdb_backup_dest_host }}"
+    bk_dest_port: "{{ tsdb_backup_dest_port }}"
+    bk_name: "{{ tsdb_backup_name }}"
+    bk_keep: "{{ tsdb_backup_keep }}"
+    bk_pubkey: "{{ tsdb_backup_key.public_key }}"
+    bk_comment: "{{ inventory_hostname }}-tsdb-backup"
   tags: [retarget]
 
 - name: Refresh the destination host key in known_hosts
   ansible.builtin.known_hosts:
     path: "{{ ansible_env.HOME }}/.ssh/known_hosts"
-    name: "[{{ tsdb_backup_dest_addr }}]:{{ tsdb_backup_dest_port }}"
-    key: "{{ lookup('pipe', 'ssh-keyscan -p ' ~ (tsdb_backup_dest_port | quote) ~ ' -t ed25519 ' ~ (tsdb_backup_dest_addr | quote) ~ ' 2>/dev/null | grep -v \"^#\"') }}"
+    name: "{{ tsdb_backup_known_host }}"
+    key: "{{ tsdb_backup_known_host }} {{ bk_dest_hostkey }}"
     state: present
-  when: not (tsdb_backup_is_local | bool)
   tags: [retarget]
-
-# ── Répertoire de destination ──────────────────────────────────────────────
-
-- name: Create the destination backup directory
-  ansible.builtin.file:
-    path: "{{ tsdb_backup_dest_dir }}"
-    state: directory
-    owner: "{{ tsdb_backup_dest_user }}"
-    group: "{{ tsdb_backup_dest_user }}"
-    mode: '0750'
-  delegate_to: "{{ tsdb_backup_dest_host if tsdb_backup_dest_host in groups['all'] else undef(hint='tsdb_backup_dest_host: not an inventory host') }}"
-  become: true
-  tags: [retarget]
-
-# ── Reprise du dump existant ───────────────────────────────────────────────
-# Uniquement en mode local : à distance, il faudrait retransférer 22 Go, ce que
-# la première exécution du cron fera de toute façon.
-
-- name: Look for a legacy backup
-  ansible.builtin.stat:
-    path: "{{ tsdb_backup_legacy_dir }}/{{ tsdb_db }}-latest.sql.gz"
-  register: tsdb_legacy_dump
-  when: tsdb_backup_migrate_legacy | bool and tsdb_backup_is_local | bool
-
-- name: Move the legacy backup into the new layout
-  ansible.builtin.shell: >-
-    set -o pipefail;
-    dest={{ tsdb_backup_dest_dir | quote }}"/"{{ tsdb_db | quote }}"-$(date -d @{{ tsdb_legacy_dump.stat.mtime | default(0) | int }} +%Y-%m-%dT%H%M%S).sql.gz";
-    [ -e "$dest" ] || mv -- {{ tsdb_backup_legacy_dir | quote }}"/"{{ tsdb_db | quote }}"-latest.sql.gz" "$dest";
-    echo "{{ tsdb_legacy_dump.stat.mtime | default(0) | int }}" > {{ tsdb_backup_dest_dir | quote }}"/last-success"
-  args:
-    executable: /bin/bash
-    creates: "{{ tsdb_backup_dest_dir }}/last-success"
-  when:
-    - tsdb_backup_migrate_legacy | bool
-    - tsdb_backup_is_local | bool
-    - tsdb_legacy_dump.stat.exists | default(false)
 
 # ── Métriques ──────────────────────────────────────────────────────────────
 
@@ -164,8 +108,7 @@
     state: "{{ 'present' if tsdb_backup_enabled | bool else 'absent' }}"
   tags: [retarget]
 
-# Les deux anciens scripts sont retirés — pas laissés « au cas où ». Un
-# backup.sh périmé qui écrit encore dans {{ tsdb_backup_legacy_dir }} donnerait
+# Les deux anciens scripts sont retirés — pas laissés « au cas où » : ils donneraient
 # deux jeux de sauvegardes divergents, dont un que plus personne ne surveille.
 - name: Remove the superseded backup scripts
   ansible.builtin.file:

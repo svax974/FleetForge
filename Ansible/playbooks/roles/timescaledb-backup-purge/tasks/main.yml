@@ -16,7 +16,19 @@
     src: "{{ tsdb_backup_ssh_key_path }}.pub"
   register: tsdb_backup_pubkey
   failed_when: false
-  when: not (tsdb_backup_is_local | bool)
+
+# AVANT de supprimer la clé de la source : révoquée sur le compte dédié ET sur `remote_username` (ancien schéma), par
+# son contenu et par son commentaire. Le répertoire est commun aux deux serveurs de la paire.
+- name: Revoke the key and remove the backup data on the destination host
+  ansible.builtin.import_role:
+    name: backup-setup
+    tasks_from: revoke
+  vars:
+    bk_dest_host: "{{ tsdb_backup_dest_host }}"
+    bk_pubkey: "{{ (tsdb_backup_pubkey.content | b64decode | trim) if tsdb_backup_pubkey.content is defined else '' }}"
+    bk_comment: "{{ inventory_hostname }}-tsdb-backup"
+    bk_name: "{{ tsdb_backup_name }}"
+    bk_remove_data: true
 
 - name: Remove the backup cron job
   ansible.builtin.cron:
@@ -48,22 +60,3 @@
   loop:
     - "{{ tsdb_backup_ssh_key_path }}"
     - "{{ tsdb_backup_ssh_key_path }}.pub"
-  when: not (tsdb_backup_is_local | bool)
-
-- name: Revoke the key on the destination host
-  ansible.posix.authorized_key:
-    user: "{{ tsdb_backup_dest_user }}"
-    state: absent
-    key: "{{ tsdb_backup_pubkey.content | b64decode | trim }}"
-  delegate_to: "{{ tsdb_backup_dest_host if tsdb_backup_dest_host in groups['all'] else undef(hint='tsdb_backup_dest_host: not an inventory host') }}"
-  become: true
-  when:
-    - not (tsdb_backup_is_local | bool)
-    - tsdb_backup_pubkey.content is defined
-
-- name: Remove the backup data on the destination host
-  ansible.builtin.file:
-    path: "{{ tsdb_backup_dest_dir }}"
-    state: absent
-  delegate_to: "{{ tsdb_backup_dest_host if tsdb_backup_dest_host in groups['all'] else undef(hint='tsdb_backup_dest_host: not an inventory host') }}"
-  become: true

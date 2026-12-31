@@ -60,7 +60,7 @@
     - brk-backup-install
 
 - name: Repointage de la sauvegarde de la base d'indicateurs
-  hosts: timescale1
+  hosts: timescale1:timescale2
   remote_user: "{{ remote_username }}"
   roles:
     - timescaledb-backup-install
@@ -99,7 +99,7 @@
         var: brk_check.stdout_lines
 
 - name: Vérification — la destination des indicateurs répond
-  hosts: timescale1
+  hosts: timescale1:timescale2
   remote_user: "{{ remote_username }}"
   tasks:
     - name: Interroger la destination via timescaledb-restore.sh --check
@@ -179,16 +179,17 @@
   tasks:
     - name: Révoquer les clés de sauvegarde
       ansible.builtin.lineinfile:
-        path: "/home/{{ remote_username }}/.ssh/authorized_keys"
-        regexp: "{{ item }}"
+        path: "/home/{{ item.0 }}/.ssh/authorized_keys"
+        regexp: "{{ item.1 }}"
         state: absent
-      loop:
-        - '.*-brk-backup$'
-        - '.*-tsdb-backup$'
+      loop: "{{ [remote_username, backup_account | default('dbbackup')] | product(['.*-brk-backup$', '.*-tsdb-backup$']) | list }}"
       become: true
 
-    - name: Supprimer les sauvegardes
+    - name: Supprimer les sauvegardes (BRK, puis base d'indicateurs sous le compte dédié)
       ansible.builtin.file:
-        path: "{{ backup_root }}"
+        path: "{{ item }}"
         state: absent
+      loop:
+        - "{{ backup_root }}"
+        - "/home/{{ backup_account | default('dbbackup') }}/backups/papangmetrics"
       become: true

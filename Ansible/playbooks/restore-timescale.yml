@@ -5,19 +5,23 @@
 #   ./play.sh papanglabs restore-timescale.yml -e confirm=yes     # restaure le plus récent
 #   ./play.sh papanglabs restore-timescale.yml -e confirm=yes -e dump=papangmetrics-2026-08-09T042500.sql.gz
 #   ./play.sh papanglabs restore-timescale.yml -e tsdb_target=<hôte> -e confirm=yes   # un AUTRE serveur
+#   … -e dump=<nom> -e dump_sha256=<empreinte>      # empreinte lue ailleurs (backup.log, l'autre serveur)
+#   … -e dump_unverified=yes                        # dump d'avant les empreintes : contenu NON vérifié
+#
+# Le dump n'est chargé que si son sha256 est celui noté à la sauvegarde. La base actuelle n'est pas supprimée : elle est
+# gardée sous `<base>_before_<horodatage>`, à supprimer à la main une fois la restauration validée.
 #
 # Cible : par défaut le PRIMAIRE courant de la paire, élu à l'exécution (le serveur réellement inscriptible,
 # timescaledb-install/tasks/discover.yml) — aucune valeur d'inventaire à tenir à jour après une bascule.
 # `-e tsdb_target=<hôte>` vise n'importe quel serveur de l'inventaire. Un réplica est refusé : en lecture
 # seule, il ne peut rien recevoir. Sur le primaire, la restauration se réplique d'elle-même vers le réplica
-# (le DROP DATABASE et le rechargement passent par le WAL) ; restaurer sur un hôte HORS paire ne déplace pas
+# (le rechargement et l'échange passent par le WAL) ; restaurer sur un hôte HORS paire ne déplace pas
 # le routage de PapangMetrics.
 #
 # Contrairement à la restauration BRK, celle-ci ARRÊTE L'ETL ET L'API sur papangmetrics1
 # avant l'opération et les relance après. Ce n'est pas un excès de prudence :
-# l'ETL écrit en continu dans la base, et le laisser tourner ferait échouer le
-# DROP DATABASE — ou pire, réussir, puis se faire réécrire par le balayage en
-# cours sur une base à moitié reconstruite.
+# l'ETL écrit en continu dans la base, et ce qu'il écrirait pendant le
+# chargement resterait dans l'ancienne, mise de côté à l'échange.
 
 - name: Arrêt de l'ETL et de l'API pendant la restauration
   hosts: papangmetrics1
@@ -104,6 +108,8 @@
           ansible.builtin.command: >-
             {{ ansible_env.HOME }}/papangmetrics-db/timescaledb-restore.sh --yes
             {{ ('--file ' ~ (dump | quote)) if dump is defined else '' }}
+            {{ ('--sha256 ' ~ (dump_sha256 | quote)) if dump_sha256 is defined else '' }}
+            {{ '--unverified' if (dump_unverified | default('')) == 'yes' else '' }}
           changed_when: true
           register: tsdb_restore
           when: (confirm | default('')) == 'yes'

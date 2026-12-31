@@ -17,6 +17,7 @@
 No address, key or secret of a real parc."""
 import fcntl
 import getpass
+import hashlib
 import importlib.util
 import io
 import json
@@ -40,6 +41,7 @@ PLAYBOOKS = os.path.join(ANSIBLE, "playbooks")
 ROLES = os.path.join(PLAYBOOKS, "roles")
 GATE = os.path.join(ROLES, "backup-setup", "files", "backup-gate.py")
 PG_TEMPLATES = os.path.join(ROLES, "postgres-backup-install", "templates")
+TSDB_TEMPLATES = os.path.join(ROLES, "timescaledb-backup-install", "templates")
 SYNC_TEMPLATES = os.path.join(ROLES, "sync-backup-install", "templates")
 
 # Fake recipient/identity pair understood by the age DOUBLE below (bech32 alphabet, real length) — not a key. The
@@ -195,13 +197,43 @@ class GateTests(unittest.TestCase):
         early = [f"appdb-{stamp(20 + i)}.sql.gz" for i in range(3)]
         for i, name in enumerate(early):
             self.assertEqual(self.put_commit(name, gzip_bytes(b"%d\n" % i)).returncode, 0)
-            os.utime(os.path.join(self.app, name), (time.time() - 3600 * (10 - i),) * 2)
+            os.utime(os.path.join(self.app, name), (time.time() - 86400 * (4 - i),) * 2)
         late = [f"appdb-{stamp(-20 + i)}.sql.gz" for i in range(2)]
-        for name in late:
+        for i, name in enumerate(late):
             self.assertEqual(self.put_commit(name, gzip_bytes(b"late\n"), keep="2").returncode, 0)
+            os.utime(os.path.join(self.app, name), (time.time() - 86400 * (1 - i),) * 2)
         self.assertEqual(self.backups(), sorted(late))
         listing = run_gate(self.root, "app", "list").stdout.decode().splitlines()
         self.assertEqual(listing[0].split("\t")[0], late[-1], "the default restore choice is the last received")
+
+    def test_a_burst_of_valid_dumps_evicts_no_good_generation(self):
+        # DATA-9: a source under control pushes complete but worthless dumps in a row.
+        good = []
+        for days in (3, 2, 1):
+            name = f"appdb-{stamp(-days)}.sql.gz"
+            self.assertEqual(self.put_commit(name, gzip_bytes(b"good\n")).returncode, 0)
+            os.utime(os.path.join(self.app, name), (time.time() - 86400 * days,) * 2)
+            good.append(name)
+        burst = [f"appdb-{stamp(1 + i / 10)}.sql.gz" for i in range(6)]
+        for name in burst:
+            self.assertEqual(self.put_commit(name, gzip_bytes(b"worthless\n")).returncode, 0, "never refused")
+            left = self.backups()
+            self.assertEqual([n for n in good[1:] if n in left], good[1:])
+            self.assertLessEqual(len(left), 4, "nor does the burst fill the disk")
+        self.assertEqual(run_gate(self.root, "app", "list").stdout.decode().split("\t")[0], burst[-1])
+
+    def test_a_second_run_of_the_day_replaces_the_first_and_the_daily_rhythm_goes_on(self):
+        def at(hours_ago, keep="3"):
+            name = f"appdb-{stamp(-hours_ago / 100)}.sql.gz"
+            self.assertEqual(self.put_commit(name, gzip_bytes(b"x\n"), keep=keep).returncode, 0)
+            os.utime(os.path.join(self.app, name), (time.time() - 3600 * hours_ago,) * 2)
+            return name
+        day1, day2, manual, day3, day4 = at(96), at(72), at(66), at(48), at(24)
+        self.assertNotIn(manual, self.backups(), "it goes once the next daily run counts")
+        day5 = at(0)
+        self.assertEqual(self.backups(), sorted([day3, day4, day5]))
+        self.assertNotIn(day1, self.backups())
+        self.assertNotIn(day2, self.backups())
 
     def test_last_success_is_written_by_the_destination_at_commit_only(self):
         # `stamp` is gone: freshness cannot be claimed without a validated generation.
@@ -809,6 +841,126 @@ class PostgresScriptTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertNotEqual(self.run_script("restore.sh", "--yes", "--file", name).returncode, 0)
         self.assertFalse(os.path.exists(os.path.join(self.log, "restored.sql")))
+
+
+# The PostgreSQL double above, plus the `backup_digest` table kept in a file and the role of the server in its pair.
+TSDB_DOCKER_STUB = DOCKER_STUB.replace("""    case "$*" in
+      *"SELECT count(*)"*)""", """    case "$*" in
+      *"INSERT INTO backup_digest"*)
+        [ -z "${STUB_DIGEST_FAIL:-}" ] || exit 1
+        echo "$*" | sed -n "s/.*VALUES ('\\\\([^']*\\\\)', '\\\\([0-9a-f]*\\\\)').*/\\\\1 \\\\2/p" >> "$STUB_LOG/digests" ;;
+      *to_regclass*) if [ -e "$STUB_LOG/digests" ]; then echo t; else echo f; fi ;;
+      *"SELECT sha256 FROM backup_digest"*)
+        while read -r name sum; do case "$*" in *"'$name'"*) echo "$sum" ;; esac; done < "$STUB_LOG/digests" ;;
+      *pg_is_in_recovery*) echo "${STUB_RECOVERY:-f}" ;;
+      *"SELECT count(*)"*)""".replace("\\\\", "\\"), 1)
+
+
+class TimescaleScriptTests(unittest.TestCase):
+    """timescaledb-backup.sh and timescaledb-restore.sh, rendered as the role renders them, run on the same doubles. The
+    round trip through a real TimescaleDB (compressed chunks, pre/post restore) is not exercised here."""
+
+    stub, run_script = PostgresScriptTests.stub, PostgresScriptTests.run_script
+    files, dumps, docker_log = PostgresScriptTests.files, PostgresScriptTests.dumps, PostgresScriptTests.docker_log
+    assert_live_database_untouched = PostgresScriptTests.assert_live_database_untouched
+    tearDown = PostgresScriptTests.tearDown
+
+    def setUp(self):
+        PostgresScriptTests.setUp(self)
+        self.assertIn("backup_digest", TSDB_DOCKER_STUB)
+        self.stub("docker", TSDB_DOCKER_STUB)
+        variables = dict(
+            tsdb_db="appdb", tsdb_user="app", tsdb_container="app_timescale", tsdb_dir=self.tmp,
+            tsdb_backup_dest_host="backup-app", tsdb_backup_dest_user="dbbackup", tsdb_backup_dest_addr="192.0.2.5",
+            tsdb_backup_dest_port=22, tsdb_backup_dest_dir="/home/dbbackup/backups/app", tsdb_backup_interval_days=0,
+            tsdb_backup_min_free_gb=0, tsdb_backup_ssh_key_path="/nonexistent/key", tsdb_restore_space_factor=2,
+            tsdb_backup_pair_guard="true", node_exporter_textfile_dir=self.metrics)
+        env = jinja2.Environment(loader=jinja2.FileSystemLoader(TSDB_TEMPLATES), trim_blocks=True,
+                                 keep_trailing_newline=True, undefined=jinja2.StrictUndefined)
+        env.filters["bool"] = lambda value: str(value).lower() == "true"  # Ansible's filter
+        for name in ("backup", "restore"):
+            text = env.get_template(f"timescaledb-{name}.sh.j2").render(**variables)
+            text = text.replace('LOCK="/tmp/timescaledb-backup.lock"', f'LOCK="{self.tmp}/lock"')
+            with open(os.path.join(self.tmp, f"{name}.sh"), "w") as f:
+                f.write(text)
+
+    def backup(self, **env):
+        return self.run_script("backup.sh", extra_env=env)
+
+    def restore(self, *args, **env):
+        return self.run_script("restore.sh", *args, extra_env=env)
+
+    def path(self, name):
+        return os.path.join(self.root, "app", name)
+
+    def test_a_backup_records_its_digest_and_a_restore_swaps_the_databases(self):
+        done = self.backup()
+        self.assertEqual(done.returncode, 0, done.stdout.decode() + done.stderr.decode())
+        (name,) = self.dumps()
+        with open(self.path(name), "rb") as f:
+            digest = hashlib.sha256(f.read()).hexdigest()
+        self.assertEqual(self.restore("--digest").stdout.decode(), f"{name} {digest}\n")
+        self.assertIn(digest, done.stdout.decode(), "also in the log, for a server without the table")
+        done = self.restore("--yes")
+        self.assertEqual(done.returncode, 0, done.stdout.decode() + done.stderr.decode())
+        log = self.docker_log()
+        with open(os.path.join(self.log, "restored.sql")) as f:
+            self.assertEqual(f.read(), FIXTURE_SQL)
+        order = [log.index(s) for s in ("timescaledb_pre_restore", "-d appdb_restore -v ON_ERROR_STOP=1 -q\n",
+                                        "timescaledb_post_restore", 'ALTER DATABASE "appdb" WITH ALLOW_CONNECTIONS false',
+                                        'RENAME TO "appdb_before_', 'ALTER DATABASE "appdb" WITH ALLOW_CONNECTIONS true')]
+        self.assertEqual(order, sorted(order))
+        self.assertNotIn('DROP DATABASE IF EXISTS "appdb" ', log)
+
+    def test_a_dump_changed_on_the_destination_is_never_loaded(self):
+        self.assertEqual(self.backup().returncode, 0)
+        (name,) = self.dumps()
+        with open(self.path(name), "wb") as f:
+            f.write(gzip_bytes(b"CREATE ROLE planted SUPERUSER;\n" + FIXTURE_SQL.encode()))
+        for mode in ("--verify", "--yes"):
+            done = self.restore(mode)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn("MODIFIÉ", done.stderr.decode())
+        self.assert_live_database_untouched()
+        self.assertFalse(os.path.exists(os.path.join(self.log, "restored.sql")))
+
+    def test_a_dump_without_a_known_digest_needs_an_explicit_choice(self):
+        self.assertEqual(self.backup().returncode, 0)
+        (name,) = self.dumps()
+        os.unlink(os.path.join(self.log, "digests"))
+        done = self.restore("--yes")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("aucune empreinte connue", done.stderr.decode())
+        self.assert_live_database_untouched()
+        with open(self.path(name), "rb") as f:
+            digest = hashlib.sha256(f.read()).hexdigest()
+        self.assertEqual(self.restore("--verify", "--file", name, "--sha256", digest).returncode, 0)
+        self.assertNotEqual(self.restore("--verify", "--file", name, "--sha256", "0" * 64).returncode, 0)
+        self.assertEqual(self.restore("--verify", "--unverified").returncode, 0)
+        for wrong in (("--verify", "--sha256", digest), ("--verify", "--file", name, "--sha256", "x"),
+                      ("--verify", "--file", name, "--sha256", digest, "--unverified"), ("--yes", "--check")):
+            self.assertEqual(self.restore(*wrong).returncode, 2, wrong)
+
+    def test_a_dump_whose_digest_cannot_be_recorded_is_not_kept(self):
+        done = self.backup(STUB_DIGEST_FAIL="1")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertEqual([f for f in self.files() if f.startswith("appdb-")], [])
+
+    def test_a_replica_neither_dumps_nor_restores(self):
+        self.assertEqual(self.backup().returncode, 0)
+        self.assertEqual(self.backup(STUB_RECOVERY="t").returncode, 0)
+        self.assertEqual(len(self.dumps()), 1)
+        done = self.restore("--yes", STUB_RECOVERY="t")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("réplica", done.stderr.decode())
+        self.assert_live_database_untouched()
+
+    def test_a_failed_load_leaves_the_live_database(self):
+        self.assertEqual(self.backup().returncode, 0)
+        done = self.restore("--yes", STUB_PSQL_FAIL="1")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("INTACTE", done.stderr.decode())
+        self.assertNotIn("RENAME", self.docker_log())
 
 
 class SyncScriptTests(unittest.TestCase):

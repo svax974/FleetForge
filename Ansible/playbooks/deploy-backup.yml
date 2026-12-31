@@ -21,7 +21,7 @@
 # de la source. Chiffrement pour la clé de l'opérateur dès que
 # `backup_encrypt_recipient` (ou `pgbak_/sync_backup_encrypt_recipient`) est posé
 # — EXIGÉ pour la passerelle MCP. Mode d'emploi : Ansible/README.md, « Sauvegardes ».
-# BRK et TimescaleDB (papanglabs) écrivent encore par `remote_username`.
+# Seul BRK (papanglabs) écrit encore par `remote_username`.
 #
 #   ./play.sh papanglabs deploy-backup.yml
 #   ./play.sh web3c deploy-backup.yml
@@ -54,7 +54,7 @@
 
 # ── Contrôle préalable (OBLIGATOIRE, voir CLAUDE.md) ───────────────────────
 - name: Contrôle préalable (sources natives)
-  hosts: brk1:timescale1
+  hosts: brk1:timescale1:timescale2
   remote_user: "{{ remote_username }}"
   roles:
     - role: host-preflight
@@ -76,8 +76,8 @@
   roles:
     - brk-backup-install
 
-- name: Sauvegarde de la base d'indicateurs
-  hosts: timescale1
+- name: Sauvegarde de la base d'indicateurs (les deux serveurs de la paire, seul le primaire dumpe)
+  hosts: timescale1:timescale2
   remote_user: "{{ remote_username }}"
   roles:
     - timescaledb-backup-install
@@ -137,7 +137,7 @@
 # node_exporter n'active le collecteur `textfile` que depuis cette mise à jour :
 # le rôle est rejoué ici pour que les hôtes concernés le portent réellement.
 - name: Collecteur textfile de node_exporter (métriques de sauvegarde)
-  hosts: brk1:timescale1
+  hosts: brk1:timescale1:timescale2
   remote_user: "{{ remote_username }}"
   become: true
   roles:

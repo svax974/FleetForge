@@ -63,8 +63,8 @@
     - timescaledb-monitoring
 
 # ── 2. Restauration de la base depuis le dernier dump ───────────────────────
-# La base cible est fraîche (vide) : aucun ETL ne tourne encore ici, le
-# DROP DATABASE du restore ne coupe donc aucune écriture. Synchrone (le
+# La base cible est fraîche (vide) : aucun ETL ne tourne encore ici, l'échange
+# de bases du restore ne coupe donc aucune écriture. Synchrone (le
 # chargement dure) — prévoir un `tmux` côté poste ou un délai SSH large.
 - name: Restauration de la base
   hosts: "{{ dst_host }}"
@@ -80,9 +80,18 @@
       ansible.builtin.debug:
         var: tsdb_restore_check.stdout_lines
 
+    # L'empreinte est lue sur la SOURCE, par la connexion d'Ansible : la cible n'a pas sa table `backup_digest`.
+    - name: Lire le dernier dump et son empreinte sur la source
+      ansible.builtin.command: "/home/{{ remote_username | quote }}/papangmetrics-db/timescaledb-restore.sh --digest"
+      changed_when: false
+      register: tsdb_dump_digest
+      delegate_to: "{{ src_host if src_host in groups['all'] else undef(hint='src_host: not an inventory host') }}"
+
     - name: Restaurer le plus récent dump
       ansible.builtin.command: >-
         /home/{{ remote_username | quote }}/papangmetrics-db/timescaledb-restore.sh --yes
+        --file {{ tsdb_dump_digest.stdout.split()[0] | quote }}
+        --sha256 {{ tsdb_dump_digest.stdout.split()[1] | quote }}
       changed_when: true
       register: tsdb_restore
 
