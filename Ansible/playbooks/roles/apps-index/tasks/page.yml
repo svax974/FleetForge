@@ -28,7 +28,7 @@
 
 # Le LIBELLÉ est calculé ICI, pas au moment du marqueur : le nom de projet de l'entrée (`webapp_project`), sinon le nom
 # d'entrée d'inventaire — jamais le nom d'hôte, qui mélangeait les deux présentations. Le marqueur porte l'URL, qui
-# identifie l'entrée.
+# identifie l'entrée. Une entrée `disabled: true` n'est pas listée ; son marqueur reste, elle revient avec le drapeau.
 - name: Work out the entries of the page
   vars:
     _by_url: >-
@@ -43,8 +43,11 @@
       {%- set out = [] -%}
       {%- for marker in (apps_index_contents.results | default([]) | map(attribute='content') | map('b64decode') | map('from_json') | list) -%}
       {%- set entry = _by_url.get(marker.url, marker.entry | default('')) -%}
+      {%- set owner = marker.entry if marker.entry | default('') in hostvars else entry -%}
+      {%- if not (owner in hostvars and hostvars[owner].disabled | default(false) | bool) -%}
       {%- set label = (hostvars[entry].webapp_project | default(entry)) if entry | length > 0 else marker.label | default(marker.url) -%}
       {%- set _ = out.append({'label': label, 'url': marker.url, 'mode': marker.mode | default('private')}) -%}
+      {%- endif -%}
       {%- endfor -%}
       {{ out | sort(attribute='label') }}
 
