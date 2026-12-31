@@ -5904,10 +5904,11 @@ class GatewayBackupInDeployFleetforgeTests(unittest.TestCase):
         code, out = run_local_play(None, self.inventory(), playbook=os.path.join(PLAYBOOKS, "deploy-backup.yml"), args=["--list-tasks"])
         self.assertEqual(code, 0, out[-3000:])
         self.assertEqual(re.findall(r"play #\d+ \(([^)]*)\)", out),
-                         ["fleetforge_gateways", "brk1:timescale1", "tradekong:ctdapi:llm-proxy:sync_servers:btcpay_servers", "brk1", "timescale1",
+                         ["fleetforge_gateways", "brk1:timescale1:timescale2", "tradekong:ctdapi:llm-proxy:sync_servers:btcpay_servers", "brk1",
+                          "timescale1:timescale2",
                           "tradekong:ctdapi:llm-proxy", "fleetforge_gateways_backup", "fleetforge_gateways_backup", "sync_servers", "btcpay_servers",
                           "backups",
-                          "brk1:timescale1", "prometheus1:monitor"])
+                          "brk1:timescale1:timescale2", "prometheus1:monitor"])
 
 
 @unittest.skipUnless(shutil.which("ansible-playbook"), "ansible-playbook absent")

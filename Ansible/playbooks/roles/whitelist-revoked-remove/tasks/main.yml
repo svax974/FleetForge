@@ -26,13 +26,13 @@
   check_mode: false
   when: whitelist_revoked | length > 0
 
-# `ufw show added` rend chaque règle sous la forme exacte que `ufw delete` accepte. Découpée en arguments (`shlex`),
-# jamais passée à un shell : un commentaire de règle est du texte libre.
+# `ufw show added` rend chaque règle sous la forme exacte que `ufw delete` accepte. Découpée en arguments,
+# jamais passée à un shell. Le commentaire, texte libre qui peut citer l'adresse, est retiré avant toute comparaison.
 - name: Delete the rules of the revoked addresses
   ansible.builtin.command:
-    argv: "{{ ['ufw', '--force', 'delete'] + (item | regex_replace('^ufw ', '') | regex_replace(\" comment '.*'$\", '') | split) }}"
+    argv: "{{ ['ufw', '--force', 'delete'] + (item | regex_replace('^ufw ', '') | split) }}"
   loop: >-
-    {{ wrr_rules.stdout_lines | default([])
-       | select('match', '^ufw (allow|limit) .*from (' ~ (whitelist_revoked | map('regex_escape') | join('|')) ~ ')( |$)') | list }}
+    {{ wrr_rules.stdout_lines | default([]) | map('regex_replace', " comment '.*'$", '')
+       | select('match', '^ufw (allow|limit) .*from (' ~ (whitelist_revoked | map('regex_escape') | join('|')) ~ ')( |(?!(?s:.)))') | list }}
   become: true
   when: whitelist_revoked | length > 0
