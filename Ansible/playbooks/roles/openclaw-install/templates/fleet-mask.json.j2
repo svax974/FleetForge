@@ -1,0 +1,9 @@
+{#- Adresse → nom des machines du parc : elles restent reconnaissables dans les journaux masqués. -#}
+{%- set ns = namespace(names={}) -%}
+{%- for h in openclaw_fleet_hosts -%}
+{%- set address = hostvars[h].ansible_host | default(h) -%}
+{%- if address not in ns.names -%}
+{%- set ns.names = ns.names | combine({address: h}) -%}
+{%- endif -%}
+{%- endfor -%}
+{{ {'names': ns.names, 'accounts': [remote_username | default('srvc')]} | to_nice_json }}

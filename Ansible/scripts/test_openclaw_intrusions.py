@@ -215,7 +215,8 @@ class Rendered(unittest.TestCase):
                          "db2 ansible_host=192.0.2.2 ansible_port=2222\n")
         variables = {"openclaw_fleet_hosts": ["db", "db2", "web", "web-alias"], "openclaw_fleet_ssh_config": "/dev/null",
                      "openclaw_heartbeat_to": 4242, "openclaw_heartbeat_account_id": "", "parc_name": "essai",
-                     "openclaw_prefix": "/oc", "openclaw_home": "/home/oc", "openclaw_watch_agent": "watch"}
+                     "openclaw_prefix": "/oc", "openclaw_home": "/home/oc", "openclaw_watch_agent": "watch",
+                     "openclaw_mask_journal_identities": False}
         result = subprocess.run(["ansible-playbook", "-i", hosts, play, "-e", json.dumps(variables)],
                                 env=dict(os.environ, OBJC_DISABLE_INITIALIZE_FORK_SAFETY="YES"),
                                 capture_output=True, text=True, timeout=120)

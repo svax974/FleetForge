@@ -412,9 +412,16 @@ openclaw_fix_enabled: false
 
 # Détail de la veille d'intrusion hors du modèle : la commande Telegram `/intrusions` de `openclaw_heartbeat_to` le lit
 # sur chaque machine et l'envoie sans passer par OpenClaw, l'agent ne peut plus le demander (`fleet-ssh … security`
-# refusé) et les alertes d'intrusion partent sans modèle. Exige `openclaw_restrict_main_agent`. Les journaux système que
-# l'agent lit par ailleurs (`logs`, `fleet-journal`) peuvent, eux, porter des adresses et des noms de comptes.
+# refusé) et les alertes d'intrusion partent sans modèle. Exige `openclaw_restrict_main_agent`.
+# Les journaux que l'agent lit par ailleurs relèvent d'`openclaw_mask_journal_identities`.
 openclaw_intrusions_command_enabled: false
+
+# Journaux lus par l'agent (`fleet-ssh … logs`, donc aussi `fleet-journal`) : adresses publiques (`[IP]`, ou le nom de la
+# machine du parc) et noms de comptes (`[compte]`) masqués sur le serveur d'OpenClaw avant que le modèle ne les lise.
+# FleetForge n'est pas concerné. Exige `openclaw_restrict_main_agent`.
+openclaw_mask_journal_identities: false
+openclaw_fleet_mask: /usr/local/lib/openclaw/fleet-mask.py
+openclaw_fleet_mask_config: /etc/openclaw/fleet-mask.json
 openclaw_fix_ssh_key: "{{ openclaw_home }}/.ssh/id_openclaw_fix"
 # Doit valoir `fix_gate_user` de fix-gate-install.
 openclaw_fix_ssh_user: openclaw-fix

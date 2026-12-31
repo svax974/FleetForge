@@ -1,0 +1,67 @@
+---
+# Masquage des adresses et des noms de comptes dans les journaux lus par l'agent. Root : l'agent ne peut pas le réécrire.
+- name: Install the journal masking
+  when: openclaw_mask_journal_identities | bool
+  become: true
+  block:
+    - name: Check what the journal masking needs
+      ansible.builtin.assert:
+        that:
+          - openclaw_fleetwatch_source != 'fleetforge'
+          # Sans quoi `main` appellerait ssh lui-même et lirait les journaux en clair.
+          - openclaw_restrict_main_agent | bool
+        fail_msg: openclaw_mask_journal_identities exige l'accès fleet-ssh et openclaw_restrict_main_agent.
+
+    - name: Look for an earlier masking
+      ansible.builtin.stat:
+        path: "{{ openclaw_fleet_mask_config }}"
+      register: openclaw_mask_before
+
+    # Les lignes mises en attente AVANT le masquage partiraient telles quelles à la prochaine analyse.
+    - name: Forget the journal lines queued before the masking
+      ansible.builtin.command:
+        cmd: "{{ openclaw_as_user }} python3 -I - {{ (openclaw_home ~ '/.openclaw/state/fleet-journal.json') | quote }}"
+        stdin: |
+          import json, pathlib, sys
+          path = pathlib.Path(sys.argv[1])
+          if path.exists():
+              state = json.loads(path.read_text())
+              if state.get("pending"):
+                  state["pending"] = {}
+                  path.write_text(json.dumps(state))
+                  print("changed")
+      register: openclaw_mask_queue
+      changed_when: openclaw_mask_queue.stdout | default('') == 'changed'
+      when: not openclaw_mask_before.stat.exists
+
+    - name: Create the directory of the masking filter
+      ansible.builtin.file:
+        path: "{{ openclaw_fleet_mask | dirname }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Deploy the masking filter
+      ansible.builtin.copy:
+        src: fleet-mask.py
+        dest: "{{ openclaw_fleet_mask }}"
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Deploy the machines and accounts it keeps readable
+      ansible.builtin.template:
+        src: fleet-mask.json.j2
+        dest: "{{ openclaw_fleet_mask_config }}"
+        owner: root
+        group: root
+        mode: "0644"
+
+- name: Remove the journal masking when disabled
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: ["{{ openclaw_fleet_mask }}", "{{ openclaw_fleet_mask_config }}"]
+  become: true
+  when: not (openclaw_mask_journal_identities | bool)

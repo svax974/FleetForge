@@ -2,3 +2,6 @@
   `logs docker <conteneur> [30m|2h|1d]`, `logs unit <unité> [durée]`, `logs journal [durée]`, `logs containers [durée]` (tous les conteneurs) (lignes d'erreur/avertissement regroupées par motif ; ajoute `all` pour tout voir, regroupé quand même) ;
   `status <unité>`, `containers`, `stats`, `firewall`, `system` (charge, mémoire, disques), `disk` (ce qui remplit les disques et ce qui est récupérable, en octets), `ports`, `http <port> [/chemin]` (GET sur 127.0.0.1 de la machine, pour interroger un service local).
   Exemple : `fleet-ssh proxy2 logs docker searxng 1h`. Commence par une durée courte. Les sorties sont caviardées (`[REDACTED]`) : ne cherche pas à retrouver une valeur masquée.
+{% if openclaw_mask_journal_identities | bool %}
+  Dans les journaux, `[IP]` est une adresse publique, `[compte]` un nom de personne ou inconnu, et `[nom]` à la place d'une adresse désigne la machine du parc de ce nom.
+{% endif %}

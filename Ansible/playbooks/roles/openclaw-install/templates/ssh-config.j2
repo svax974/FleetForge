@@ -12,5 +12,8 @@ Host *
   IdentitiesOnly yes
   BatchMode yes
   ConnectTimeout 8
+  # Une liaison morte se ferme seule : avec le masquage, un délai dépassé ne tue plus que le script, pas ssh.
+  ServerAliveInterval 15
+  ServerAliveCountMax 3
   StrictHostKeyChecking accept-new
   UserKnownHostsFile ~/.ssh/known_hosts_fleet

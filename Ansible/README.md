@@ -51,8 +51,11 @@ bloque rien. Posé par `setup-server.yml` et par :
 - **Détail depuis Telegram** (`openclaw_intrusions_command_enabled`, papanglabs) : `/intrusions` pour les constats du
   parc, `/intrusions <machine>` pour une machine (tentatives, adresses, comptes visés). Le texte part directement par
   l'API Telegram : OpenClaw ne garde qu'un accusé, `fleet-ssh … security` est refusé à l'agent et `fleet-watch` annonce
-  les alertes `Intrusion*` sans modèle. Ne pas « Répondre » à ces messages : le texte cité irait au modèle. Les
-  journaux système que l'agent lit par ailleurs peuvent toujours porter des adresses et des noms de comptes.
+  les alertes `Intrusion*` sans modèle. Ne pas « Répondre » à ces messages : le texte cité irait au modèle.
+- **Journaux lus par l'agent** (`openclaw_mask_journal_identities`, papanglabs) : `fleet-ssh … logs` passe par
+  `fleet-mask.py` sur le serveur OpenClaw. Adresses publiques en `[IP]` (une machine du parc garde son nom), noms de
+  comptes en `[compte]` dans les tournures de connexion, de session, de `sudo` et de gestion des comptes ; les comptes
+  de service (`root`, `srvc`…) restent lisibles. Un nom écrit en texte libre par une application n'est pas reconnu.
 - **Sources connues** : `whitelist`, `sshd_extra_allow`, `access_local_cidrs`, tous les `ansible_host` du parc,
   boucle locale, `intrusion_known_sources_extra` (adresses ou CIDR ; un nom d'hôte fait échouer le déploiement).
   Une connexion depuis un conteneur ou un client VPN routé se déclare dans cette dernière.

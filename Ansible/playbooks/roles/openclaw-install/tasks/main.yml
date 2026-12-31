@@ -495,6 +495,14 @@
   become: true
   tags: [fleet-watch]
 
+# Avant `fleet-ssh`, qui l'appelle : masquage des journaux lus par l'agent (files/fleet-mask.py).
+- name: Install or remove the journal masking
+  ansible.builtin.include_tasks:
+    file: journal-masking.yml
+    apply:
+      tags: [fleet-watch]
+  tags: [fleet-watch]
+
 - name: Install the fleet-ssh command
   ansible.builtin.template:
     src: fleet-ssh.j2

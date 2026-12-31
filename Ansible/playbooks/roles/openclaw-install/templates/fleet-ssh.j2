@@ -48,5 +48,19 @@ if [[ $rest =~ $intrusions ]]; then
 fi
 
 {% endif %}
+{% if openclaw_mask_journal_identities | bool %}
+# Les journaux partent chez le fournisseur du modèle : adresses publiques et noms de comptes sont masqués ici, sur le
+# seul chemin de lecture de l'agent. Masqué par défaut, seuls les verbes qui ne rendent aucun journal passent tels quels.
+read -r verb _ <<< "${*:2}" || true
+case "$verb" in
+  alerts | containers | disk | firewall | http | ports | stats | status | system) ;;
+  *)
+    /usr/bin/ssh -F {{ openclaw_fleet_ssh_config }} -- "$@" \
+      | /usr/bin/python3 -I {{ openclaw_fleet_mask }} {{ openclaw_fleet_mask_config }}
+    exit
+    ;;
+esac
+
+{% endif %}
 # `--` avant l'hôte : ssh cesse alors toute lecture d'options.
 exec /usr/bin/ssh -F {{ openclaw_fleet_ssh_config }} -- "$@"
