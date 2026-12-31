@@ -20,8 +20,14 @@ pm_src: "/Users/steph/Dev/Projects/PapangLabs/PapangMetrics/"
 pm_db_host: "{{ '127.0.0.1' if (tsdb_ha_proxy_enabled | default(false) | bool) else (timescale_service_hostname | default('timescale.' ~ domain_name)) }}"
 pm_db_port: "{{ papangmetrics_db_port | default(5432) }}"
 pm_db_name: "{{ papangmetrics_db | default('papangmetrics') }}"
-pm_db_user: "{{ papangmetrics_user | default('papangmetrics') }}"
-pm_db_pass: "{{ papangmetrics_pass }}"
+# Compte des services : celui de timescaledb-install/tasks/app-role.yml (lignes seulement) dès que `papangmetrics_app_pass`
+# est au coffre, sinon le superutilisateur comme avant. Ordre : coffre, deploy-timescaledb.yml --tags app-role, puis
+# deploy-papangmetrics.yml. Les migrations, elles, gardent le superutilisateur, passé au seul processus qui les joue.
+pm_db_restricted: "{{ papangmetrics_app_pass | default('') | length > 0 }}"
+pm_db_user: "{{ papangmetrics_app_user | default('papangmetrics_app') if (pm_db_restricted | bool) else pm_db_admin_user }}"
+pm_db_pass: "{{ papangmetrics_app_pass if (pm_db_restricted | bool) else pm_db_admin_pass }}"
+pm_db_admin_user: "{{ papangmetrics_user | default('papangmetrics') }}"
+pm_db_admin_pass: "{{ papangmetrics_pass }}"
 pm_brk_url: "http://localhost:3110"
 pm_api_port: "{{ papangmetrics_api_port | default(9743) }}"
 pm_etl_metrics_port: "{{ papangmetrics_etl_metrics_port | default(9611) }}"

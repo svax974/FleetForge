@@ -1,0 +1,33 @@
+---
+# Compte de l'API et de l'ETL (`tsdb_app_user`) : les lignes des tables de `public`, ni schéma, ni extension, ni rôle, ni
+# fichier du serveur. Les tables gardent leur propriétaire (`tsdb_user`, qui joue les migrations) : aucun transfert de
+# propriété à faire sur les hypertables et leurs chunks. Les droits par défaut couvrent les tables des migrations à venir.
+# Sur le PRIMAIRE seulement : le réplica reçoit rôle et droits par le flux.
+- name: Read whether this server is a replica
+  ansible.builtin.command:
+    argv: [docker, exec, papangmetrics-timescaledb, psql, -U, "{{ tsdb_user }}", -d, "{{ tsdb_db }}", -Atc, "SELECT pg_is_in_recovery()"]
+  register: tsdb_app_recovery
+  changed_when: false
+  check_mode: false
+  retries: 30
+  delay: 5
+  until: tsdb_app_recovery.rc == 0
+
+- name: Application account
+  when: tsdb_app_recovery.stdout | trim == 'f'
+  block:
+    - name: Check the application secret
+      ansible.builtin.assert:
+        that: tsdb_app_pass is match('^[A-Za-z0-9_.~-]{24,}(?!(?s:.))')
+        fail_msg: "papangmetrics_app_pass : 24 caractères minimum, lettres, chiffres, `_.~-` (`openssl rand -hex 32`)."
+        quiet: true
+      no_log: true
+
+    # Mot de passe par stdin, jamais par la ligne de commande (visible dans `ps`). Une seule transaction : le compte n'existe
+    # jamais avec la moitié de ses droits.
+    - name: Create or update the application account
+      ansible.builtin.command:
+        argv: [docker, exec, -i, papangmetrics-timescaledb, psql, -q, -1, -U, "{{ tsdb_user }}", -d, "{{ tsdb_db }}", -v, ON_ERROR_STOP=1]
+        stdin: "{{ lookup('ansible.builtin.template', 'app-role.sql.j2') }}"
+      changed_when: false
+      no_log: true

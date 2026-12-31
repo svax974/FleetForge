@@ -227,6 +227,24 @@
 # Tag `env` : réécrit le .env (et le certificat de l'AC dont il dépend) SANS livrer le code ni
 # rejouer les migrations — pour changer METRICS_DB_HOST (bascule du nom de service TimescaleDB)
 # sans publier ce que contient le dépôt local de PapangMetrics.
+# Un compte absent ou sans droit arrêterait l'API et l'ETL au redémarrage : il est éprouvé AVANT d'écrire .env.
+- name: Check the restricted database account works before the services use it
+  ansible.builtin.command:
+    argv: [node, -e, "{{ lookup('ansible.builtin.file', 'check-db-account.js') }}"]
+    chdir: "{{ pm_dir }}"
+  environment:
+    PGHOST: "{{ pm_db_host }}"
+    PGPORT: "{{ pm_db_port | string }}"
+    PGUSER: "{{ pm_db_user }}"
+    PGPASSWORD: "{{ pm_db_pass }}"
+    PGDATABASE: "{{ pm_db_name }}"
+    CHECK_CA: "{{ pm_db_ssl_ca_path }}"
+  become: true
+  become_user: "{{ pm_user }}"
+  changed_when: false
+  when: (pm_db_restricted | bool) and not ansible_check_mode
+  tags: [code, env]
+
 - name: Write .env
   ansible.builtin.template:
     src: env.j2
@@ -242,8 +260,12 @@
 
 - name: Run SQL migrations
   ansible.builtin.command:
-    cmd: npm run migration:run
+    # `--no-override` : le compte des migrations, donné par l'environnement, l'emporte sur celui des services dans .env.
+    cmd: npx --no-install env-cmd --no-override -f .env npx --no-install ts-node scripts/run-migrations.ts
     chdir: "{{ pm_dir }}"
+  environment:
+    METRICS_DB_USER: "{{ pm_db_admin_user }}"
+    METRICS_DB_PASSWORD: "{{ pm_db_admin_pass }}"
   become: true
   become_user: "{{ pm_user }}"
 

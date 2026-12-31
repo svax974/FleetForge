@@ -118,6 +118,14 @@
   when: tsdb_replication_enabled | bool
   tags: [config, replication]
 
+- name: Database account of the API and the ETL (rows only, no superuser)
+  ansible.builtin.include_tasks:
+    file: app-role.yml
+    apply:
+      tags: [config, app-role]
+  when: tsdb_app_pass | length > 0
+  tags: [config, app-role]
+
 - name: Pair reconciler (rebuilds a stale former primary by itself)
   ansible.builtin.include_tasks:
     file: reconcile.yml

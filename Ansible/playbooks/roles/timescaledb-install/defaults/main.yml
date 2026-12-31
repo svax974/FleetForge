@@ -10,6 +10,11 @@ tsdb_dir: "{{ ansible_env.HOME }}/papangmetrics-db"
 tsdb_db: "{{ papangmetrics_db | default('papangmetrics') }}"
 tsdb_user: "{{ papangmetrics_user | default('papangmetrics') }}"
 tsdb_pass: "{{ papangmetrics_pass }}"
+# Compte de l'API et de l'ETL PapangMetrics : lecture et écriture des lignes, rien d'autre (DATA-4). `tsdb_user` est le
+# SUPERUTILISATEUR du serveur : avec lui, une injection SQL lit les fichiers du serveur et y lance des programmes. Il reste
+# le compte des outils locaux (`docker exec`) et des migrations. Mot de passe vide : compte non créé, rien ne change.
+tsdb_app_user: "{{ papangmetrics_app_user | default('papangmetrics_app') }}"
+tsdb_app_pass: "{{ papangmetrics_app_pass | default('') }}"
 tsdb_port: "{{ papangmetrics_db_port | default(5432) }}"
 
 # Bind to localhost only: ETL + API are co-located on the same host.

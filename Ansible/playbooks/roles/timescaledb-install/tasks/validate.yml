@@ -9,9 +9,12 @@
   ansible.builtin.assert:
     that:
       - tsdb_db is match('^[A-Za-z0-9_][A-Za-z0-9_.-]*(?!(?s:.))')
+      - tsdb_app_user is match('^[a-z_][a-z0-9_]{0,62}(?!(?s:.))')
+      - tsdb_app_user != tsdb_user
       - tsdb_user is match('^[A-Za-z0-9_][A-Za-z0-9_.-]*(?!(?s:.))')
       - tsdb_repl_user is match('^[A-Za-z0-9_][A-Za-z0-9_.-]*(?!(?s:.))')
       - (tsdb_port | string) is match('^[0-9]+(?!(?s:.))')
     fail_msg: >-
+      tsdb_app_user : nom en [a-z0-9_], différent de tsdb_user ;
       tsdb_db, tsdb_user, tsdb_repl_user : nom simple ([A-Za-z0-9_.-], sans `-` en tête) ; tsdb_port : un nombre.
     quiet: true
