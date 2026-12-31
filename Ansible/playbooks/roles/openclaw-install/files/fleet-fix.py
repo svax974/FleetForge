@@ -25,7 +25,7 @@ import sys
 import time
 from pathlib import Path
 
-from fleet_common import PROPOSAL_TTL_S, admitted, describe, locked
+from fleet_common import PROPOSAL_TTL_S, RESERVED, admitted, describe, locked, refused_caller
 
 CODE = re.compile(r"[0-9a-f]{8}")
 CONFIRM_TTL_S = 300
@@ -98,13 +98,10 @@ def apply(conf: dict, code: str, proposal: dict) -> str:
 
 
 def answer(conf: dict, channel: str, sender: str, chat: str, text: str) -> str:
-    admin = conf["approver"]
-    seen = {"canal": channel == "telegram", "expéditeur": bool(admin) and sender.removeprefix("telegram:") == admin,
-            # `telegram:<id>` est la conversation privée ; un groupe s'écrit `telegram:group:<id>`.
-            "conversation privée": chat == f"telegram:{admin}"}
-    if not all(seen.values()):
-        audit(conf, "refus : " + ", ".join(name for name, ok in seen.items() if not ok))
-        return "Réservé à l'administrateur du parc, en conversation privée."
+    refused = refused_caller(conf["approver"], channel, sender, chat)
+    if refused:
+        audit(conf, "refus : " + ", ".join(refused))
+        return RESERVED
     words = text.replace("`", "").split()
     now = time.time()
     if not words or words == ["list"]:

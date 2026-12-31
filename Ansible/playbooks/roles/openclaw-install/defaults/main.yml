@@ -409,6 +409,12 @@ openclaw_fleetwatch_expect_watchdog: false
 # Correctifs validés : l'analyse propose des actions d'une liste fermée, et la commande Telegram `/fix <code>` de
 # `openclaw_heartbeat_to`, elle seule, les exécute par le compte `openclaw-fix` (rôle fix-gate-install).
 openclaw_fix_enabled: false
+
+# Détail de la veille d'intrusion hors du modèle : la commande Telegram `/intrusions` de `openclaw_heartbeat_to` le lit
+# sur chaque machine et l'envoie sans passer par OpenClaw, l'agent ne peut plus le demander (`fleet-ssh … security`
+# refusé) et les alertes d'intrusion partent sans modèle. Exige `openclaw_restrict_main_agent`. Les journaux système que
+# l'agent lit par ailleurs (`logs`, `fleet-journal`) peuvent, eux, porter des adresses et des noms de comptes.
+openclaw_intrusions_command_enabled: false
 openclaw_fix_ssh_key: "{{ openclaw_home }}/.ssh/id_openclaw_fix"
 # Doit valoir `fix_gate_user` de fix-gate-install.
 openclaw_fix_ssh_user: openclaw-fix

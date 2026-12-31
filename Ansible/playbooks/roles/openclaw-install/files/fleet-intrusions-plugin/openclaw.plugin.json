@@ -1,0 +1,14 @@
+{
+  "id": "fleet-intrusions",
+  "name": "Fleet intrusions",
+  "version": "1.0.0",
+  "description": "Commande /intrusions : envoie à l'administrateur le détail des intrusions, hors du modèle.",
+  "activation": {
+    "onStartup": true
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  }
+}

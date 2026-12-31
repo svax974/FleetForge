@@ -483,6 +483,7 @@
     group: root
     mode: "0755"
   become: true
+  tags: [fleet-watch]
 
 - name: Render the fleet SSH configuration
   ansible.builtin.template:
@@ -492,6 +493,7 @@
     group: root
     mode: "0644"
   become: true
+  tags: [fleet-watch]
 
 - name: Install the fleet-ssh command
   ansible.builtin.template:
@@ -501,6 +503,25 @@
     group: root
     mode: "0755"
   become: true
+  tags: [fleet-watch]
+
+- name: Ensure the fleet-watch directory exists
+  ansible.builtin.command:
+    cmd: "{{ openclaw_as_user }} install -d -m 0750 .openclaw/bin"
+  become: true
+  changed_when: false
+  tags: [fleet-watch]
+
+- name: Deploy the module shared by the watchers
+  ansible.builtin.include_tasks:
+    file: put-file.yml
+    apply:
+      tags: [fleet-watch]
+  tags: [fleet-watch]
+  vars:
+    openclaw_file_dest: "{{ openclaw_home }}/.openclaw/bin/fleet_common.py"
+    openclaw_file_content: "{{ lookup('ansible.builtin.file', 'fleet_common.py', rstrip=False) }}"
+    openclaw_file_mode: "0640"
 
 # === Correctifs validés (`/fix`) ===
 # Clé SÉPARÉE de la clé de lecture, et commande hors de la liste blanche des agents : le modèle propose, seul un message
@@ -836,34 +857,28 @@
   when: openclaw_restrict_main_agent | bool
 
 - name: Allow only fleet-ssh to the restricted agents
-  ansible.builtin.include_tasks: fleet-ssh-approval.yml
+  ansible.builtin.include_tasks:
+    file: fleet-ssh-approval.yml
+    apply:
+      tags: [fleet-watch]
+  tags: [fleet-watch]
   loop: "{{ [openclaw_watch_agent] + (['main'] if openclaw_restrict_main_agent | bool else []) }}"
   loop_control:
     loop_var: openclaw_restricted_agent
+
+# === Détail des intrusions (`/intrusions`) ===
+- name: Install or remove the intrusions command
+  ansible.builtin.include_tasks:
+    file: intrusions-command.yml
+    apply:
+      tags: [fleet-watch]
+  tags: [fleet-watch]
 
 # Veille du parc : remplace le heartbeat LLM (désactivé plus haut, `token-budget.yml`).
 # L'automation `fleet-watch` (commande, sans modèle) ne réveille le modèle que sur
 # changement d'alertes. `--declaration-key` rend l'ajout idempotent.
 # `--tags fleet-watch` : destinataire, consigne ou script de la veille sans rejouer tout le rôle. L'automation relit
 # ces fichiers à chaque passage, sans redémarrage.
-- name: Ensure the fleet-watch directory exists
-  ansible.builtin.command:
-    cmd: "{{ openclaw_as_user }} install -d -m 0750 .openclaw/bin"
-  become: true
-  changed_when: false
-  tags: [fleet-watch]
-
-- name: Deploy the module shared by the watchers
-  ansible.builtin.include_tasks:
-    file: put-file.yml
-    apply:
-      tags: [fleet-watch]
-  tags: [fleet-watch]
-  vars:
-    openclaw_file_dest: "{{ openclaw_home }}/.openclaw/bin/fleet_common.py"
-    openclaw_file_content: "{{ lookup('ansible.builtin.file', 'fleet_common.py', rstrip=False) }}"
-    openclaw_file_mode: "0640"
-
 - name: Deploy the journal reader
   ansible.builtin.include_tasks:
     file: put-file.yml

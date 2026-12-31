@@ -4,7 +4,7 @@
 # Copyright © 2025 Stéphane VAXELAIRE
 # SPDX-License-Identifier: MIT — see LICENSE
 #
-"""Ce que les veilles (`fleet-watch.py`, `fleet-journal.py`) partagent : état, envoi, appel de l'agent.
+"""Ce que les veilles (`fleet-watch.py`, `fleet-journal.py`) et les commandes partagent : état, envoi, appel de l'agent.
 
 Posé à côté d'elles : Python cherche les modules dans le dossier du script lancé.
 """
@@ -32,6 +32,17 @@ def save_state(path: Path, state: dict) -> None:
     partial = path.with_name(path.name + ".tmp")
     partial.write_text(json.dumps(state))
     partial.replace(path)
+
+
+RESERVED = "Réservé à l'administrateur du parc, en conversation privée."
+
+
+def refused_caller(admin: str, channel: str, sender: str, chat: str) -> list:
+    """Ce qui ne va pas chez l'appelant d'une commande d'administrateur (`/fix`, `/intrusions`) ; vide s'il est admis."""
+    seen = {"canal": channel == "telegram", "expéditeur": bool(admin) and sender.removeprefix("telegram:") == admin,
+            # `telegram:<id>` est la conversation privée ; un groupe s'écrit `telegram:group:<id>`.
+            "conversation privée": chat == f"telegram:{admin}"}
+    return [name for name, ok in seen.items() if not ok]
 
 
 def send(conf: dict, text: str) -> bool:

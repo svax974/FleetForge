@@ -19,7 +19,7 @@
     approvals: "{{ (openclaw_approvals_raw.stdout | from_json).file | default({'version': 1}) }}"
     current: "{{ approvals.get('agents', {}).get(openclaw_restricted_agent, {}) }}"
     arg_pattern: >-
-      ^(?:{{ openclaw_fleet_hosts | map('regex_escape') | join('|') }})(?: [A-Za-z0-9_.@:/=?&%+,][A-Za-z0-9_.@:/=?&%+,-]*)+$
+      ^(?:{{ openclaw_fleet_hosts | map('regex_escape') | join('|') }}){{ '(?! security(?: |$))' if openclaw_intrusions_command_enabled | bool else '' }}(?: [A-Za-z0-9_.@:/=?&%+,][A-Za-z0-9_.@:/=?&%+,-]*)+$
     desired:
       security: allowlist
       ask: "off"

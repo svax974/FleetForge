@@ -48,13 +48,18 @@ bloque rien. Posé par `setup-server.yml` et par :
   refermé depuis `intrusion_port_finding_hold_hours` (72) s'efface seul.
   `security-ssh`, `security-create-user` et `readonly-user-install` adoptent eux-mêmes leurs changements
   (`tasks_from: before`, puis `accept`) ; ce qui est adopté est affiché et rendu par `ro-gate security`.
+- **Détail depuis Telegram** (`openclaw_intrusions_command_enabled`, papanglabs) : `/intrusions` pour les constats du
+  parc, `/intrusions <machine>` pour une machine (tentatives, adresses, comptes visés). Le texte part directement par
+  l'API Telegram : OpenClaw ne garde qu'un accusé, `fleet-ssh … security` est refusé à l'agent et `fleet-watch` annonce
+  les alertes `Intrusion*` sans modèle. Ne pas « Répondre » à ces messages : le texte cité irait au modèle. Les
+  journaux système que l'agent lit par ailleurs peuvent toujours porter des adresses et des noms de comptes.
 - **Sources connues** : `whitelist`, `sshd_extra_allow`, `access_local_cidrs`, tous les `ansible_host` du parc,
   boucle locale, `intrusion_known_sources_extra` (adresses ou CIDR ; un nom d'hôte fait échouer le déploiement).
   Une connexion depuis un conteneur ou un client VPN routé se déclare dans cette dernière.
 - **Constats attendus** : les autres rôles qui posent une clé ou un compte (`backup-setup`, `*-backup-install`,
   `timescale-ha-agent`, migrations, `agenthub-install` tag flutter) et les comptes Linux que crée AgentHub pour ses
   utilisateurs sortent en constat la première fois : vérifier, puis `intrusion_accept=true`.
-- **Alertes** : groupe `intrusion` de `prom_alert_groups` (web3c seulement ; ailleurs le relevé tourne sans alerter). `category: intrusion` les sort de l'inhibition
+- **Alertes** : groupe `intrusion` de `prom_alert_groups` (web3c et papanglabs ; ailleurs le relevé tourne sans alerter). `category: intrusion` les sort de l'inhibition
   « critique masque avertissement » (`alertmanager-install` : rejouer `deploy-alertmanager.yml` après modification).
 - **Limites** : un root peut effacer ses traces ; ufw plafonne sa journalisation (minimum) ; les nginx en
   conteneur ne sont pas lus. Tests : `python3 scripts/test_intrusion_watch.py`.

@@ -25,5 +25,28 @@ for arg in "${@:2}"; do
   fi
 done
 
+{% if openclaw_intrusions_command_enabled | bool %}
+# Le détail des intrusions (adresses, comptes) ne passe pas par le modèle : l'administrateur le lit par `/intrusions`.
+# Guillemets et barres obliques inverses refusés : la passerelle les relirait (`'security'` y vaut `security`).
+# Arguments vides aussi : ssh les recolle avec des espaces, que la passerelle ignore.
+for arg in "${@:2}"; do
+  if [[ -z $arg ]]; then
+    echo "argument vide refusé" >&2
+    exit 2
+  fi
+done
+rest="${*:2}"
+quoting='["\\'"'"']'
+intrusions='^[[:space:]]*security([[:space:]]|$)'
+if [[ $rest =~ $quoting ]]; then
+  echo "argument refusé : ni guillemet ni barre oblique inverse" >&2
+  exit 2
+fi
+if [[ $rest =~ $intrusions ]]; then
+  echo "refusé : le détail des intrusions n'est pas accessible à l'agent. L'administrateur l'obtient par /intrusions." >&2
+  exit 2
+fi
+
+{% endif %}
 # `--` avant l'hôte : ssh cesse alors toute lecture d'options.
 exec /usr/bin/ssh -F {{ openclaw_fleet_ssh_config }} -- "$@"

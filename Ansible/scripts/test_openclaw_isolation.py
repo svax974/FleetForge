@@ -123,7 +123,7 @@ LOOP = """      loop: [watch, main]
 
 @unittest.skipUnless(shutil.which("ansible-playbook"), "ansible-playbook absent")
 class Approvals(unittest.TestCase):
-    def apply(self, restrict_main):
+    def apply(self, restrict_main, **extra):
         """Joue deux fois l'approbation face à un faux `openclaw` ; rend (document, appels)."""
         with tempfile.TemporaryDirectory() as folder:
             doc, calls = os.path.join(folder, "doc.json"), os.path.join(folder, "calls")
@@ -138,7 +138,7 @@ class Approvals(unittest.TestCase):
             for _ in range(2):
                 run_tasks(folder, "fleet-ssh-approval",
                           {"openclaw_binary": fake, "openclaw_fleet_hosts": ["box1", "box.2"],
-                           "openclaw_restrict_main_agent": restrict_main}, loop=True)
+                           "openclaw_restrict_main_agent": restrict_main, **extra}, loop=True)
             return json.loads(read(doc)), read(calls).decode().splitlines()
 
     def test_every_restricted_agent_gets_only_fleet_ssh_then_nothing_changes(self):
@@ -152,6 +152,14 @@ class Approvals(unittest.TestCase):
             for refused in ("boxx2 status", "box1 -oProxyCommand=id", "box1 a;id", "box1 a $(id)", "other ls"):
                 self.assertIsNone(re.match(pattern, refused), refused)
         self.assertEqual(calls.count("approvals set"), 2)
+
+    def test_the_intrusion_detail_is_left_out_of_the_allowed_commands(self):
+        document, _ = self.apply(restrict_main=True, openclaw_intrusions_command_enabled=True)
+        pattern = document["agents"]["watch"]["allowlist"][0]["argPattern"]
+        for allowed in ("box1 status brk", "box.2 logs unit security-agent"):
+            self.assertTrue(re.match(pattern, allowed), allowed)
+        for refused in ("box1 security", "box.2 security x"):
+            self.assertIsNone(re.match(pattern, refused), refused)
 
     def test_nothing_else_may_execute_once_main_is_restricted(self):
         document, _ = self.apply(restrict_main=True)

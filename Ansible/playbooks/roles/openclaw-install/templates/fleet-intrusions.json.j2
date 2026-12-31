@@ -1,0 +1,15 @@
+{#- Une machine à plusieurs noms d'inventaire (même adresse et même port) n'est lue qu'une fois. -#}
+{%- set ns = namespace(machines={}) -%}
+{%- for h in openclaw_fleet_hosts -%}
+{%- set key = (hostvars[h].ansible_host | default(h)) ~ ':' ~ (hostvars[h].ansible_port | default(22)) -%}
+{%- set ns.machines = ns.machines | combine({key: ns.machines.get(key, []) + [h]}) -%}
+{%- endfor -%}
+{{ {
+  'approver': openclaw_heartbeat_to | string,
+  'account': openclaw_heartbeat_account_id,
+  'parc': parc_name,
+  'machines': ns.machines.values() | list,
+  'ssh_config': openclaw_fleet_ssh_config,
+  'openclaw_config': openclaw_prefix ~ '/openclaw.json',
+  'log_file': openclaw_home ~ '/.openclaw/state/fleet-intrusions.log'
+} | to_nice_json }}

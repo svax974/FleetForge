@@ -40,6 +40,7 @@
 {{ origin | combine({
   'renotify_hours': openclaw_fleetwatch_renotify_hours,
   'expect_watchdog': openclaw_fleetwatch_expect_watchdog | bool,
+  'intrusions_command': openclaw_intrusions_command_enabled | bool,
   'fix': ({'hosts': openclaw_fleet_hosts, 'store': openclaw_home ~ '/.openclaw/state/fleet-proposals.json'}
           if openclaw_fix_enabled | bool else none),
   'state_file': openclaw_home ~ '/.openclaw/state/fleet-watch.json',

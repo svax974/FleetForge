@@ -127,6 +127,23 @@ def check_prometheus(state: dict, alive: bool, now: float) -> None:
         state["blind_told"] = now
 
 
+def tell_intrusions(state: dict, found: list, now: float) -> None:
+    """Les alertes d'intrusion partent sans modèle : il ne peut pas en lire le détail, et un « rien à signaler » de sa
+    part les tairait. Chaque alerte est redite après `renotify_hours` ; un nouveau constat change sa date de début,
+    sauf pour un port (règle sans compte de constats) : il attend ce renvoi."""
+    every = CONF["renotify_hours"] * 3600
+    told = {k: at for k, at in state.get("intrusions_told", {}).items() if now - at < every}
+    due = {}
+    for a in found:
+        lb = a["labels"]
+        key = "|".join((lb.get("alertname", ""), lb.get("instance", ""), a.get("startsAt") or ""))
+        if key not in told:
+            due[key] = a.get("annotations", {}).get("summary") or f"{lb.get('alertname')} sur {lb.get('instance')}"
+    if due and send("\n".join(["🚨 Veille d'intrusion :", *(f"- {s}" for s in due.values()), "Détail : /intrusions"])):
+        told.update(dict.fromkeys(due, now))
+    state["intrusions_told"] = told
+
+
 def main() -> int:
     if not CONF["to"]:
         # Automation installée avant la route Telegram : rien à interroger ni à
@@ -157,6 +174,11 @@ def main() -> int:
         a for a in alerts
         if not ({a["labels"].get("instance"), a["labels"].get("node")} & ignored)
     ]
+    if CONF.get("intrusions_command"):
+        found = [a for a in open_alerts if a["labels"].get("alertname", "").startswith("Intrusion")]
+        open_alerts = [a for a in open_alerts if a not in found]
+        tell_intrusions(state, found, now)
+        common.save_state(STATE_FILE, state)
     # Alertes que la source n'a pas détaillées : jamais prises pour du calme.
     left_out = CONF.get("left_out", 0)
     more = f"⚠️ {left_out} alertes de plus, non détaillées." if left_out else ""

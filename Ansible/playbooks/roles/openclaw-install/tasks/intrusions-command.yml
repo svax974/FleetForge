@@ -1,0 +1,97 @@
+---
+# `/intrusions` : le détail des intrusions à la demande, hors du modèle (files/fleet-intrusions.py). Désactivée, la
+# commande et son extension disparaissent.
+- name: Install the intrusions command
+  when: openclaw_intrusions_command_enabled | bool
+  block:
+    - name: Check what the intrusions command needs
+      ansible.builtin.assert:
+        that:
+          # Un identifiant de personne : un canal ou un groupe (négatif) montrerait le détail à ses membres.
+          - openclaw_heartbeat_to | string is match('^[1-9][0-9]*$')
+          - openclaw_heartbeat_target == 'telegram'
+          - openclaw_fleetwatch_source != 'fleetforge'
+          # Sans quoi `main` appellerait ssh lui-même et lirait le détail malgré `fleet-ssh`.
+          - openclaw_restrict_main_agent | bool
+        fail_msg: >-
+          openclaw_intrusions_command_enabled exige un destinataire Telegram (openclaw_heartbeat_to), l'accès
+          fleet-ssh et openclaw_restrict_main_agent.
+
+    - name: Create the intrusions command directories
+      ansible.builtin.command:
+        cmd: "{{ openclaw_as_user }} install -d -m 0755 .openclaw/extensions .openclaw/extensions/fleet-intrusions"
+      become: true
+      changed_when: false
+
+    - name: Deploy the intrusions command and its configuration
+      ansible.builtin.include_tasks:
+        file: put-file.yml
+        apply:
+          tags: [fleet-watch]
+      loop:
+        - name: fleet-intrusions.py
+          content: "{{ lookup('ansible.builtin.file', 'fleet-intrusions.py', rstrip=False) }}"
+          mode: "0750"
+        - name: fleet-intrusions.json
+          content: "{{ lookup('ansible.builtin.template', 'fleet-intrusions.json.j2') }}"
+          mode: "0600"
+      loop_control:
+        loop_var: openclaw_intrusions_file
+        label: "{{ openclaw_intrusions_file.name }}"
+      vars:
+        openclaw_file_dest: "{{ openclaw_home }}/.openclaw/bin/{{ openclaw_intrusions_file.name }}"
+        openclaw_file_content: "{{ openclaw_intrusions_file.content }}"
+        openclaw_file_mode: "{{ openclaw_intrusions_file.mode }}"
+
+    - name: Deploy the intrusions plugin
+      ansible.builtin.include_tasks:
+        file: put-file.yml
+        apply:
+          tags: [fleet-watch]
+      loop: [index.js, package.json, openclaw.plugin.json]
+      loop_control:
+        loop_var: openclaw_plugin_file
+      vars:
+        openclaw_file_dest: "{{ openclaw_home }}/.openclaw/extensions/fleet-intrusions/{{ openclaw_plugin_file }}"
+        openclaw_file_content: >-
+          {{ lookup('ansible.builtin.file', 'fleet-intrusions-plugin/' ~ openclaw_plugin_file, rstrip=False) }}
+        openclaw_file_mode: "0644"
+        openclaw_file_notify: [restart openclaw gateway]
+
+- name: Read whether the intrusions plugin is enabled
+  ansible.builtin.command:
+    cmd: "{{ openclaw_as_user }} {{ openclaw_binary | quote }} config get plugins.entries.fleet-intrusions.enabled"
+  become: true
+  register: openclaw_intrusions_plugin_state
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Enable the intrusions plugin so the gateway loads it
+  ansible.builtin.command:
+    cmd: "{{ openclaw_as_user }} {{ openclaw_binary | quote }} plugins enable fleet-intrusions"
+  become: true
+  changed_when: true
+  when:
+    - openclaw_intrusions_command_enabled | bool
+    - openclaw_intrusions_plugin_state.stdout | default('') | trim != 'true'
+  notify: restart openclaw gateway
+
+- name: Forget the intrusions plugin entry when the command is disabled
+  ansible.builtin.command:
+    cmd: "{{ openclaw_as_user }} {{ openclaw_binary | quote }} config unset plugins.entries.fleet-intrusions"
+  become: true
+  changed_when: true
+  when:
+    - not (openclaw_intrusions_command_enabled | bool)
+    - openclaw_intrusions_plugin_state.stdout | default('') | trim | length > 0
+  notify: restart openclaw gateway
+
+- name: Remove the intrusions command and plugin when disabled
+  ansible.builtin.command:
+    cmd: >-
+      {{ openclaw_as_user }} rm -rf .openclaw/extensions/fleet-intrusions .openclaw/bin/fleet-intrusions.py
+      .openclaw/bin/fleet-intrusions.json
+    removes: "{{ openclaw_home }}/.openclaw/extensions/fleet-intrusions"
+  become: true
+  when: not (openclaw_intrusions_command_enabled | bool)
