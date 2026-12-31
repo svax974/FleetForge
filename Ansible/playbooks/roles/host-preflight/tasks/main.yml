@@ -329,15 +329,18 @@
     - preflight_registered_as | length == 0
     - preflight_remediate | bool
 
-# Signalé, pas corrigé : renommer la cible reviendrait à rompre l'historique
-# des séries de la machine (le label `instance` changerait). C'est une décision
-# d'exploitation, pas quelque chose qu'un contrôle préalable doit trancher.
+# Signalé, pas corrigé : renommer la cible rompt l'historique des séries de la machine (le label `instance` change). Un
+# contrôle préalable ne tranche pas cela : c'est `deploy-exporter-sys.yml` qui remplace une cible dont le nom n'est plus
+# dans l'inventaire (exporter-sys-install/tasks/target.yml).
 - name: Note the inventory name carrying the scrape
   ansible.builtin.debug:
     msg: >-
       {{ inventory_hostname }} ({{ ansible_host }}) est scrapé sous
-      l'instance « {{ preflight_registered_as }} » — plusieurs entrées
-      d'inventaire partagent cette machine.
+      l'instance « {{ preflight_registered_as }} » —
+      {{ "plusieurs entrées d'inventaire partagent cette machine."
+         if preflight_registered_as in groups['all'] else
+         "nom absent de l'inventaire : ses alertes arrivent sous un nom inconnu. Le remplacer (l'historique reste sous"
+         ~ " l'ancien nom) : deploy-exporter-sys.yml --limit " ~ inventory_hostname ~ " --tags monitoring" }}
   when:
     - preflight_registered_as | length > 0
     - preflight_registered_as != inventory_hostname

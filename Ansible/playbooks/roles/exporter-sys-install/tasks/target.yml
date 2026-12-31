@@ -53,6 +53,17 @@
   check_mode: false
   tags: [monitoring]
 
+# Une cible dont le nom n'est PLUS dans l'inventaire est orpheline (hôte renommé) : la garder ferait arriver les alertes de la
+# machine sous un nom que personne ne connaît, AgentHub compris (constat du 31/12/2026 : proxy3 encore scrapé sous « small1 »,
+# son nom d'avant le 04/11). Elle est remplacée par l'entrée courante.
+- name: Split the known names from the orphan ones
+  ansible.builtin.set_fact:
+    exporter_known_targets: "{{ _names | select('in', groups['all']) | list }}"
+    exporter_orphan_targets: "{{ _names | reject('in', groups['all']) | list }}"
+  vars:
+    _names: "{{ exporter_existing_target.stdout_lines | default([]) | map('basename') | map('splitext') | map('first') | list }}"
+  tags: [monitoring]
+
 # Déposé si aucune cible n'existe pour la machine, ou si c'est la nôtre (un
 # rejeu doit pouvoir la mettre à jour). Sinon une AUTRE entrée d'inventaire la
 # porte déjà : on n'en crée pas de seconde.
@@ -67,19 +78,28 @@
   remote_user: "{{ remote_username }}"
   notify: reload prometheus
   when: >-
-    (exporter_existing_target.stdout_lines | default([])) | length == 0
-    or (inventory_hostname ~ '.json') in ((exporter_existing_target.stdout_lines | default([])) | map('basename') | list)
+    exporter_known_targets | length == 0 or inventory_hostname in exporter_known_targets
+  tags: [monitoring]
+
+# APRÈS la pose de la nouvelle : la machine ne reste jamais sans cible.
+- name: Remove the targets of this machine registered under a name the inventory no longer has
+  ansible.builtin.file:
+    path: "{{ prometheus_home }}/prometheus-configs/exporter/{{ item }}.json"
+    state: absent
+  loop: "{{ exporter_orphan_targets }}"
+  delegate_to: "{{ prometheus_host if prometheus_host in groups['all'] else undef(hint='prometheus_host: not an inventory host') }}"
+  remote_user: "{{ remote_username }}"
   tags: [monitoring]
 
 - name: Note the inventory name carrying the node_exporter scrape
   ansible.builtin.debug:
     msg: >-
       {{ ansible_host }} est déjà scrapé sous
-      « {{ (exporter_existing_target.stdout_lines | default([])) | first | basename | splitext | first }} » :
+      « {{ exporter_known_targets | first }} » :
       aucune seconde cible n'est créée pour {{ inventory_hostname }}.
   when:
-    - (exporter_existing_target.stdout_lines | default([])) | length > 0
-    - (inventory_hostname ~ '.json') not in ((exporter_existing_target.stdout_lines | default([])) | map('basename') | list)
+    - exporter_known_targets | length > 0
+    - inventory_hostname not in exporter_known_targets
   tags: [monitoring]
 
 # Ouvertures de pare-feu — déportées dans firewall.yml pour être rejouables
