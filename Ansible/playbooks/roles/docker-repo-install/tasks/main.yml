@@ -172,6 +172,11 @@
   # Premier passage en `--check` : l'unité n'est pas encore sur le disque.
   ignore_errors: "{{ ansible_check_mode }}"
 
+# ── Images locales ─────────────────────────────────────────────────────────
+- name: Prune the local images of the builder
+  ansible.builtin.import_tasks: images-prune.yml
+  tags: [images-prune]
+
 # ── Nom public ─────────────────────────────────────────────────────────────
 # Les hôtes tirent par `docker-repo.<domaine>` (CNAME vers le front des proxies, TLS, vhost docker-repo-ssl.conf) : le
 # CNAME est garanti dès le premier déploiement, sans attendre `update-cloudflare-dns.yml` (CLAUDE.md, « Obligation DNS +

@@ -1,0 +1,47 @@
+---
+# Purge des images LOCALES (`docker_repo_images_prune_days`, 0 = aucune). Rejouable seule : --tags images-prune.
+- name: Deploy the local image pruning script
+  ansible.builtin.copy:
+    src: docker-images-prune.py
+    dest: /usr/local/sbin/docker-images-prune.py
+    owner: root
+    group: root
+    mode: '0750'
+  when: docker_repo_images_prune_days | int > 0
+  become: true
+
+- name: Deploy the local image pruning unit and timer
+  ansible.builtin.template:
+    src: "docker-images-prune.{{ item }}.j2"
+    dest: "/etc/systemd/system/docker-images-prune.{{ item }}"
+    owner: root
+    group: root
+    mode: '0644'
+  loop: [service, timer]
+  when: docker_repo_images_prune_days | int > 0
+  become: true
+
+- name: Enable the local image pruning timer
+  ansible.builtin.systemd:
+    name: docker-images-prune.timer
+    state: started
+    enabled: true
+    daemon_reload: true
+  when: docker_repo_images_prune_days | int > 0
+  become: true
+  # Premier passage en `--check` : l'unité n'est pas encore sur le disque.
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: Look for a pruning timer left over
+  ansible.builtin.stat:
+    path: /etc/systemd/system/docker-images-prune.timer
+  register: docker_repo_images_timer
+  when: docker_repo_images_prune_days | int == 0
+
+- name: Stop the pruning timer switched off
+  ansible.builtin.systemd:
+    name: docker-images-prune.timer
+    state: stopped
+    enabled: false
+  when: docker_repo_images_prune_days | int == 0 and docker_repo_images_timer.stat.exists
+  become: true

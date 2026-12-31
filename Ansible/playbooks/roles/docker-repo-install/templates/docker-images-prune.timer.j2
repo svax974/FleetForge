@@ -1,0 +1,9 @@
+[Unit]
+Description=Purge hebdomadaire des images Docker locales
+
+[Timer]
+OnCalendar=Sun *-*-* 05:15:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -18,6 +18,14 @@
   become: true
   failed_when: false
 
+- name: Stop and remove the local image pruning timer
+  ansible.builtin.systemd:
+    name: docker-images-prune.timer
+    state: stopped
+    enabled: false
+  become: true
+  failed_when: false
+
 - name: Remove the retention unit files and script
   ansible.builtin.file:
     path: "{{ item }}"
@@ -26,6 +34,9 @@
     - /etc/systemd/system/docker-repo-prune.timer
     - /etc/systemd/system/docker-repo-prune.service
     - /usr/local/sbin/docker-repo-prune.py
+    - /etc/systemd/system/docker-images-prune.timer
+    - /etc/systemd/system/docker-images-prune.service
+    - /usr/local/sbin/docker-images-prune.py
     - "{{ node_exporter_textfile_dir | default('/var/lib/node_exporter/textfile') }}/docker_repo_prune.prom"
   become: true
 

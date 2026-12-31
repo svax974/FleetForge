@@ -20,5 +20,9 @@ docker_repo_pull_user: srvc-pull
 docker_repo_keep_tags: 15
 docker_repo_prune_hour: 4
 
+# Purge HEBDOMADAIRE des images LOCALES de la machine (elle construit aussi les applications et rien d'autre ne les
+# retire) : sans conteneur et créées il y a plus de N jours, sauf les étiquettes `previous`. 0 = pas de purge.
+docker_repo_images_prune_days: 0
+
 # Répertoire des métriques du collecteur textfile de node_exporter (voir exporter-sys-install).
 docker_repo_textfile_dir: "{{ node_exporter_textfile_dir | default('/var/lib/node_exporter/textfile_collector') }}"

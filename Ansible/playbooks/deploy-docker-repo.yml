@@ -6,6 +6,7 @@
 # ne saura qu'il est tombé.
 # Les contrôles bloquants portent le tag `always` : ils s'appliquent même à un
 # rejeu ciblé par `--tags`.
+#   --tags images-prune   purge hebdomadaire des images locales (`docker_repo_images_prune_days`, 0 = aucune)
 - name: Contrôle préalable
   hosts: docker-repo
   remote_user: "{{ remote_username }}"

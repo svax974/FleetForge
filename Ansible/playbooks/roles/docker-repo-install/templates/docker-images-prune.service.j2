@@ -1,0 +1,7 @@
+[Unit]
+Description=Purge des images Docker locales sans conteneur (plus de {{ docker_repo_images_prune_days }} jours)
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/docker-images-prune.py {{ docker_repo_images_prune_days }}
