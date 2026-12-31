@@ -110,9 +110,12 @@ class Base(unittest.TestCase):
             lines.append("  0: %s:%04X 00000000:0000 0A 0:0 0:0 0 0 0 %s 1" % (address, port, inode))
         self.write("proc/net/tcp", "\n".join(lines) + "\n")
 
-    def process(self, name, inode="1"):
-        self.write("proc/10/comm", name + "\n")
-        link = self.tmp / "proc/10/fd/3"
+    def process(self, name, inode="1", pid=10, started=100):
+        (self.tmp / ("proc/%d/fd" % pid)).mkdir(parents=True, exist_ok=True)
+        self.write("proc/%d/comm" % pid, name + "\n")
+        # Champ 22 de /proc/PID/stat : le départ. Le nom (champ 2) peut contenir espaces et parenthèses.
+        self.write("proc/%d/stat" % pid, "%d (a) b (%s) S %s%d 0\n" % (pid, name, "0 " * 18, started))
+        link = self.tmp / ("proc/%d/fd/3" % pid)
         if link.is_symlink():
             link.unlink()
         link.symlink_to("socket:[%s]" % inode)
@@ -360,6 +363,31 @@ class State(Base):
         self.listen([(22, "1", "00000000")])
         self.run_watch()
         self.assertEqual(self.findings("new_listening_port"), 0)
+
+    def test_a_shared_socket_is_named_after_the_process_that_opened_it(self):
+        # Postfix après rebouclage des PID : le fils (smtpd) a un numéro plus petit que son parent (master).
+        self.listen([(25, "1", "00000000")])
+        self.process("master", pid=3862538, started=100)
+        (self.tmp / "proc/10/fd/3").unlink()
+        real = os.listdir
+
+        def in_pid_order(path="."):  # /proc rend les PID en ordre croissant, un répertoire ordinaire non
+            return sorted(real(path), key=lambda n: (0, int(n), "") if n.isdigit() else (1, 0, n))
+
+        with mock.patch.object(iw.os, "listdir", in_pid_order):
+            self.run_watch()
+            self.process("smtpd", pid=1892, started=5000)
+            self.run_watch()
+        self.assertEqual(self.findings("new_listening_port"), 0)
+
+    def test_a_socket_held_only_by_a_new_process_is_still_reported(self):
+        self.listen([(25, "1", "00000000")])
+        self.process("master", started=100)
+        self.run_watch()
+        self.listen([(25, "1", "00000000"), (4444, "2", "00000000")])
+        self.process("backdoor", inode="2", pid=11, started=5000)
+        self.run_watch()
+        self.assertEqual(self.findings("new_listening_port"), 1)
 
     def test_accept_keeps_recorded_findings_and_clear_erases_them(self):
         self.run_watch()

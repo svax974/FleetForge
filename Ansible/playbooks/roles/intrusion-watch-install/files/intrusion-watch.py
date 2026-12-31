@@ -668,6 +668,47 @@ def socket_address(text):
     return parse_ip(str(ipaddress.ip_address(b"".join(raw[i:i + 4][::-1] for i in range(0, len(raw), 4)))))
 
 
+def started_at(proc, pid):
+    """Départ du processus (/proc/PID/stat, champ 22, en tops depuis le démarrage) ; illisible : après tous les autres."""
+    try:
+        with open(os.path.join(proc, pid, "stat"), encoding="utf-8", errors="replace") as handle:
+            # Le champ 2, entre parenthèses, peut contenir espaces et parenthèses : on repart de la DERNIÈRE.
+            return int(handle.read(1024).rpartition(")")[2].split()[19])
+    except (OSError, ValueError, IndexError):
+        return float("inf")
+
+
+def socket_owners(proc, wanted):
+    """{inode: (rang, nom)}. Un socket partagé (Postfix, nginx : le parent le passe à ses fils) revient au plus ANCIEN
+    de ses porteurs, celui qui l'a ouvert. Le premier PID rencontré ne convient pas : après rebouclage des numéros, un
+    fils passe devant son parent et le port paraît nouveau (`smtpd` au lieu de `master`)."""
+    owners = {}
+    for pid in os.listdir(proc):
+        if not pid.isdigit():
+            continue
+        try:
+            fds = os.path.join(proc, pid, "fd")
+            held = set()
+            for fd in os.listdir(fds):
+                try:
+                    link = os.readlink(os.path.join(fds, fd))
+                except OSError:
+                    continue  # descripteur fermé pendant le parcours
+                if link.startswith("socket:[") and link[8:-1] in wanted:
+                    held.add(link[8:-1])
+            if not held:
+                continue
+            with open(os.path.join(proc, pid, "comm"), encoding="utf-8", errors="replace") as handle:
+                name = safe(handle.read(32).strip(), 32)
+        except OSError:
+            continue  # processus disparu pendant le parcours
+        rank = (started_at(proc, pid), int(pid))
+        for inode in held:
+            if inode not in owners or rank < owners[inode][0]:
+                owners[inode] = (rank, name)
+    return owners
+
+
 def collect_ports(cfg, passwd):
     proc = cfg["paths"]["proc"]
     listeners = {}
@@ -688,24 +729,10 @@ def collect_ports(cfg, passwd):
         except FileNotFoundError:
             if name == "tcp":
                 raise
-    names, wanted = {}, set(listeners)
-    for pid in os.listdir(proc):
-        if not wanted:
-            break
-        if not pid.isdigit():
-            continue
-        try:
-            for fd in os.listdir(os.path.join(proc, pid, "fd")):
-                link = os.readlink(os.path.join(proc, pid, "fd", fd))
-                if link.startswith("socket:[") and link[8:-1] in wanted:
-                    with open(os.path.join(proc, pid, "comm"), encoding="utf-8", errors="replace") as handle:
-                        names[link[8:-1]] = safe(handle.read(32).strip(), 32)
-                    wanted.discard(link[8:-1])
-        except OSError:
-            continue  # processus disparu pendant le parcours
+    owners = socket_owners(proc, set(listeners))
     items = {}
     for inode, port in listeners.items():
-        process = names.get(inode, "?")
+        process = owners.get(inode, (None, "?"))[1]
         items[f"{port}/{process}"] = {"port": port, "process": process}
     return items
 
