@@ -16,6 +16,34 @@
       `nodi_prune_mib` réservé à pruned ; `nodi_miner: true` exige `nodi_miner_address`.
   tags: [always]
 
+# `nvme-cli` active `nvmf-autoconnect` d'office ; un noyau sans module `nvme-fabrics` (Raspberry) le fait échouer à chaque
+# démarrage (SystemdUnitFailed). Le disque NVMe local n'est pas concerné.
+- name: Tell whether the kernel carries NVMe over Fabrics
+  ansible.builtin.command: modprobe -n nvme-fabrics
+  register: nodi_nvmf_module
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  become: true
+  tags: [nvmf]
+
+- name: Mask the NVMe-oF autoconnect unit the kernel cannot run
+  ansible.builtin.systemd_service:
+    name: nvmf-autoconnect.service
+    masked: true
+  register: nodi_nvmf_mask
+  when: nodi_nvmf_module.rc != 0
+  become: true
+  tags: [nvmf]
+
+- name: Forget the failure it already recorded
+  ansible.builtin.command: systemctl reset-failed nvmf-autoconnect.service
+  when: nodi_nvmf_mask is changed
+  failed_when: false
+  changed_when: true
+  become: true
+  tags: [nvmf]
+
 - name: Install git
   ansible.builtin.apt:
     name: [git, ca-certificates]

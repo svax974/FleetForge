@@ -1984,7 +1984,7 @@ groups:
       # `count(dmarc_last_report_end_timestamp_seconds)` domaine par domaine.
       - alert: DmarcReportsStale
         expr: >-
-          time() - max by (domain) (dmarc_last_report_end_timestamp_seconds{job="dmarc"})
+          time() - max by (domain) (dmarc_last_report_end_timestamp_seconds{job="dmarc"{% if prom_alert_dmarc_stale_exclude %},domain!~"{{ prom_alert_dmarc_stale_exclude | join('|') | replace('.', '[.]') }}"{% endif %}})
           > {{ prom_alert_dmarc_stale_seconds }}
         for: 1h
         labels:

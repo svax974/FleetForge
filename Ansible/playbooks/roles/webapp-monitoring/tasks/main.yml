@@ -50,6 +50,26 @@
     public: true
   tags: [monitoring]
 
+# Une application qui a son rôle `<projet>-monitoring` (sondes et métriques en plus) écrit le MÊME fichier
+# `checks.d/<projet>.json` : le lui laisser, sinon chaque déploiement applicatif l'écrase par la sonde générique et ses
+# métriques disparaissent. Le rôle doit figurer dans `ansible_roles`, il lit des variables propres à cette machine.
+- name: Tell whether the application brings its own probe
+  ansible.builtin.set_fact:
+    wa_own_probe: >-
+      {{ wa_project in (ansible_roles | default([]))
+         and (role_path ~ '/../' ~ wa_project ~ '-monitoring/templates/check.json.j2') is file }}
+  tags: [monitoring]
+
+- name: Warn that the generic extra checks are left out
+  ansible.builtin.debug:
+    msg: >-
+      {{ wa_project }} a sa propre sonde : les sondes de webapp_hardening, webapp_upstream_checks et
+      webapp_public_checks ne sont pas posées. Les ajouter à {{ wa_project }}-monitoring.
+  when: >-
+    wa_own_probe and (webapp_hardening is defined or webapp_upstream_checks is defined
+    or webapp_public_checks is defined)
+  tags: [monitoring]
+
 - name: Deploy the probe of the application
   ansible.builtin.template:
     src: check.json.j2
@@ -58,6 +78,15 @@
     group: root
     mode: '0644'
   become: true
+  when: not wa_own_probe
+  tags: [monitoring]
+
+- name: Deploy the probe of the project
+  ansible.builtin.include_role:
+    name: "{{ wa_project }}-monitoring"
+    apply:
+      tags: [monitoring]
+  when: wa_own_probe
   tags: [monitoring]
 
 # Une sonde déposée qui répond `service_up 0` juste après un déploiement réussi est MAL ÉCRITE, et ferait sonner une

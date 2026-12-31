@@ -298,6 +298,9 @@ prom_alert_backup_downtime_seconds: 3600
 # qu'à voir un `rua` rompu ; les anomalies d'un rapport relèvent de
 # DmarcUnalignedMail.
 prom_alert_dmarc_stale_seconds: 604800
+# Domaines qui n'envoient pas de courrier (adresses humaines en réception) : quelques rapports isolés, puis le silence
+# normal. Exclus de DmarcReportsStale seulement ; DmarcUnalignedMail les surveille toujours.
+prom_alert_dmarc_stale_exclude: []
 
 # ── Relai SearXNG (groupe `searxng`) ──────────────────────────────────────────
 # Séries alimentées par le collecteur svcprobe du rôle `searxng-monitoring`,
