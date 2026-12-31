@@ -21,6 +21,13 @@ tsha_haproxy_container: timescale-ha-haproxy
 tsha_bind: "127.0.0.1"
 tsha_haproxy_port: "{{ papangmetrics_db_port | default(5432) }}"
 
+# Repli BRK, porté par le même HAProxy (hors de la main de l'agent) : le client lit `127.0.0.1:{{ tsha_brk_port }}`,
+# servi par `tsha_brk_primary` et, tant qu'il ne répond plus, par `tsha_brk_backup`. Vide = pas de repli.
+# Port hors de la plage 3110-3210, que BRK peut prendre lui-même si 3110 est occupé.
+tsha_brk_primary: ""
+tsha_brk_backup: "127.0.0.1:3110"
+tsha_brk_port: 13110
+
 # Alertmanager : l'agent lit son API (sortant), il n'expose aucun point d'entrée.
 tsha_alertmanager_host: alertmanager1
 tsha_alertmanager_port: 9093

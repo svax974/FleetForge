@@ -23,3 +23,16 @@ listen timescale
 {% for s in tsha_servers %}
     server {{ s }} {{ hostvars[s].ansible_host }}:{{ tsdb_port | default(5432) }}{{ '' if s == tsdb_primary else ' disabled' }}
 {% endfor %}
+{% if tsha_brk_primary %}
+
+# Repli BRK : ici c'est HAProxy qui sonde et bascule, l'agent n'y touche pas. La sonde voit un BRK qui ne répond
+# plus, pas un BRK en retard (alerte BrkHeightStalled).
+listen brk
+    bind 127.0.0.1:{{ tsha_brk_port }}
+    option httpchk GET /health
+    option dontlog-normal
+    default-server check inter 5s fall 3 rise 2 on-marked-down shutdown-sessions
+    # De retour, le principal reprend aussi les connexions ouvertes sur le secours.
+    server brk-primary {{ tsha_brk_primary }} on-marked-up shutdown-backup-sessions
+    server brk-backup {{ tsha_brk_backup }} backup
+{% endif %}

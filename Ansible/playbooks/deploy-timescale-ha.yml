@@ -3,6 +3,8 @@
 #
 #   ./play.sh papanglabs deploy-timescale-ha.yml
 #
+# Le même HAProxy porte le repli BRK de PapangMetrics quand `tsha_brk_primary` est posé (voir les defaults du rôle).
+#
 # Prérequis, dans cet ordre :
 #   1. la paire déployée : deploy-timescaledb.yml -e tsdb_target=timescale1, puis timescale2 ;
 #   2. l'accès d'`brk1` à l'API d'Alertmanager (9093) : host_vars de prometheus1, puis
