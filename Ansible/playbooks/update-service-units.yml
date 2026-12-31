@@ -9,8 +9,13 @@
 #
 # BRK est visé par son GROUPE : deploy-brk.yml ne connaît que brk1, pas brk2 qui
 # sert l'ETL.
+#
+# Une machine à la fois, et le service doit tenir : avec `Type=simple`, systemd rend « démarré » même quand le programme
+# meurt aussitôt. Un échec sur la première arrête le passage avant la seconde.
 - name: Unité BRK
   hosts: brks
+  serial: 1
+  any_errors_fatal: true
   remote_user: "{{ remote_username }}"
   gather_facts: false
   tasks:
@@ -18,6 +23,13 @@
       ansible.builtin.include_role:
         name: brk-install
         tasks_from: unit
+
+    - name: Restart now when the unit changed
+      ansible.builtin.meta: flush_handlers
+
+    - name: Check BRK stays up
+      ansible.builtin.include_tasks: lib/service-stays-up.yml
+      vars: { service_names: [brk] }
 
 - name: Unités PapangMetrics
   hosts: papangmetrics1
@@ -33,3 +45,10 @@
       ansible.builtin.include_role:
         name: papangmetrics-etl-install
         tasks_from: unit
+
+    - name: Restart now when a unit changed
+      ansible.builtin.meta: flush_handlers
+
+    - name: Check the API and the ETL stay up
+      ansible.builtin.include_tasks: lib/service-stays-up.yml
+      vars: { service_names: [papangmetrics-api, papangmetrics-etl] }

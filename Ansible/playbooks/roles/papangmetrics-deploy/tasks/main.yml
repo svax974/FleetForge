@@ -260,14 +260,29 @@
 
 - name: Run SQL migrations
   ansible.builtin.command:
+    # Mot de passe par stdin : `environment:` le mettrait sur la ligne de commande de `sh -c`, lisible par tout processus.
     # `--no-override` : le compte des migrations, donné par l'environnement, l'emporte sur celui des services dans .env.
-    cmd: npx --no-install env-cmd --no-override -f .env npx --no-install ts-node scripts/run-migrations.ts
+    argv:
+      - bash
+      - -c
+      - >-
+        IFS= read -r METRICS_DB_PASSWORD && export METRICS_DB_PASSWORD METRICS_DB_USER="$1" &&
+        exec npx --no-install env-cmd --no-override -f .env npx --no-install ts-node scripts/run-migrations.ts </dev/null
+      - migrations
+      - "{{ pm_db_admin_user }}"
     chdir: "{{ pm_dir }}"
-  environment:
-    METRICS_DB_USER: "{{ pm_db_admin_user }}"
-    METRICS_DB_PASSWORD: "{{ pm_db_admin_pass }}"
+    stdin: "{{ pm_db_admin_pass }}"
   become: true
   become_user: "{{ pm_user }}"
+  register: pm_migrations
+  no_log: true
+  failed_when: false
+
+- name: Stop when a migration failed
+  ansible.builtin.assert:
+    that: pm_migrations is skipped or pm_migrations.rc | default(1) == 0
+    fail_msg: "{{ ((pm_migrations.stdout_lines | default([])) + (pm_migrations.stderr_lines | default([pm_migrations.msg | default('')])))[-40:] | join('\n') }}"
+    quiet: true
 
 - name: Make disk-watchdog executable
   ansible.builtin.file:

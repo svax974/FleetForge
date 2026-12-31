@@ -74,7 +74,9 @@ sql_in() { docker exec "${CONTAINER}" psql -U "${DB_USER}" -d "$1" -v ON_ERROR_S
 sql() { sql_in postgres "$1"; }
 gate() { ssh -n "${SSH_OPTS[@]}" "${DEST}" "$@"; }
 
-WORK="$(mktemp -d)"
+# À côté du script et non dans /tmp (souvent en mémoire) : le dump entier y est gardé le temps de la restauration.
+umask 077
+WORK="$(mktemp -d "$(dirname "$(readlink -f "$0")")/.restore.XXXXXX")"
 SWAPPING=no
 cleanup() {
   rm -rf "${WORK}"
@@ -83,32 +85,27 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Dump tel que la destination l'envoie, décompressé sur la sortie ; son empreinte (sha256) dans $2.
-stream() {
-  local fifo="${WORK}/fifo.${RANDOM}" pid rc=0
-  mkfifo -m 600 "${fifo}"
-  sha256sum < "${fifo}" > "$2" &
-  pid=$!
-  gate get "$1" | tee "${fifo}" | gunzip -c || rc=$?
-  wait "${pid}" || rc=1
-  rm -f "${fifo}"
-  return "${rc}"
-}
-
 recorded_digest() {
   [ "$(sql "SELECT to_regclass('public.backup_digest') IS NOT NULL;")" = "t" ] || return 0
   sql "SELECT sha256 FROM backup_digest WHERE name = '$1';"
 }
 
-LISTING="$(gate list)" || die "destination injoignable ou passerelle en refus."
+# Tout ce que la destination répond est une donnée non fiable : ni séquence de terminal, ni nom repris tel quel.
+LISTING="$(gate list | LC_ALL=C tr -cd '\11\12\40-\176')" || die "destination injoignable ou passerelle en refus."
+
+# Le nom part dans une requête SQL et sur une ligne de commande : même contrôle qu'il soit donné ou lu sur la destination.
+check_name() {
+  [[ "$1" =~ ^[A-Za-z0-9_-]+\.sql\.gz$ ]] || die "nom de sauvegarde refusé, attendu ${DB}-<horodatage>.sql.gz (sans chemin)."
+  case "$1" in "${DB}-"*) ;; *) die "$1 : nom attendu ${DB}-<horodatage>.sql.gz." ;; esac
+}
 
 if [ -n "${DUMP_NAME}" ]; then
-  [[ "${DUMP_NAME}" =~ ^[A-Za-z0-9_-]+\.sql\.gz$ ]] || die "nom attendu ${DB}-<horodatage>.sql.gz (sans chemin)."
-  case "${DUMP_NAME}" in "${DB}-"*) ;; *) die "${DUMP_NAME} : nom attendu ${DB}-<horodatage>.sql.gz." ;; esac
+  check_name "${DUMP_NAME}"
   printf '%s\n' "${LISTING}" | awk -F'\t' -v n="${DUMP_NAME}" '$1 == n { found = 1 } END { exit !found }' \
     || die "${DUMP_NAME} introuvable sur la destination."
 else
-  DUMP_NAME="$(printf '%s\n' "${LISTING}" | awk -F'\t' -v p="${DB}-" 'index($1, p) == 1 { print $1; exit }')"
+  DUMP_NAME="$(printf '%s\n' "${LISTING}" | awk -F'\t' -v p="${DB}-" 'index($1, p) == 1 && !done { print $1; done = 1 }')"
+  [ -z "${DUMP_NAME}" ] || check_name "${DUMP_NAME}"
 fi
 
 if [ "${MODE}" = "digest" ]; then
@@ -152,20 +149,33 @@ if [ -z "${EXPECTED}" ] && [ "${UNVERIFIED}" = no ]; then
   [ -n "${EXPECTED}" ] || die "aucune empreinte connue de ${DUMP_NAME} : la donner (--sha256, lue sur l'autre serveur ou dans son backup.log), ou --unverified en connaissance de cause."
 fi
 
-# 1. Relecture COMPLÈTE avant toute écriture.
-log "Relecture complète de ${DUMP_NAME}."
-TAIL="$(stream "${DUMP_NAME}" "${WORK}/sum1" | tail -c 512)" || die "relecture en échec (transfert ou compression) — base NON modifiée."
+# 1. UNE lecture de la destination, gardée ici. C'est ce fichier qui est contrôlé puis chargé : une seconde lecture pourrait
+#    rendre autre chose, et son SQL aurait déjà tourné en superutilisateur quand l'écart serait vu.
+BYTES="$(printf '%s\n' "${LISTING}" | awk -F'\t' -v n="${DUMP_NAME}" '$1 == n && !done { print $2; done = 1 }')"
+[[ "${BYTES}" =~ ^[0-9]{1,15}$ ]] || die "taille de ${DUMP_NAME} illisible sur la destination."
+WORK_FREE_KB="$(df -Pk "${WORK}" | awk 'END { print $4 }')"
+case "${WORK_FREE_KB}" in ''|*[!0-9]*) die "espace libre de ${WORK} illisible." ;; esac
+[ "${WORK_FREE_KB}" -gt $(( BYTES / 1024 + {{ tsdb_restore_margin_mb }} * 1024 )) ] \
+  || die "place insuffisante sous ${WORK%/*} pour ${DUMP_NAME} (${BYTES} octets, marge {{ tsdb_restore_margin_mb }} Mio)."
+DUMP="${WORK}/dump.sql.gz"
+log "Copie de ${DUMP_NAME} sur ce serveur."
+# `head` : la destination ne peut pas envoyer plus que ce qu'elle annonce.
+gate get "${DUMP_NAME}" | head -c "$(( BYTES + 1 ))" > "${DUMP}" || die "transfert en échec — base NON modifiée."
+sha256sum "${DUMP}" > "${WORK}/sum"
+ACTUAL="$(cut -d' ' -f1 "${WORK}/sum")"
+if [ -n "${EXPECTED}" ]; then
+  [ "${ACTUAL}" = "${EXPECTED}" ] || die "empreinte différente de celle notée à la sauvegarde (attendue ${EXPECTED}, reçue ${ACTUAL}) : dump MODIFIÉ sur la destination, base NON modifiée."
+  log "Empreinte conforme (${ACTUAL})."
+else
+  log "[WARN] Empreinte NON vérifiée (${ACTUAL})."
+fi
+# Décompressée après le contrôle d'empreinte seulement.
+TAIL="$(gunzip -c "${DUMP}" | tail -c 512)" || die "compression abîmée — base NON modifiée."
 case "${TAIL}" in
   *"${DUMP_END}"*) ;;
   *) die "dump incomplet (ligne « ${DUMP_END} » absente) — base NON modifiée." ;;
 esac
-ACTUAL="$(cut -d' ' -f1 "${WORK}/sum1")"
-if [ -n "${EXPECTED}" ]; then
-  [ "${ACTUAL}" = "${EXPECTED}" ] || die "empreinte différente de celle notée à la sauvegarde (attendue ${EXPECTED}, reçue ${ACTUAL}) : dump MODIFIÉ sur la destination, base NON modifiée."
-  log "Sauvegarde complète, empreinte conforme (${ACTUAL})."
-else
-  log "[WARN] Sauvegarde complète, empreinte NON vérifiée (${ACTUAL})."
-fi
+log "Sauvegarde complète."
 
 [ "${MODE}" = "verify" ] && exit 0
 
@@ -193,20 +203,19 @@ NEED_KB=$(( DB_BYTES * {{ tsdb_restore_space_factor }} / 1024 ))
 #    d'intercepter les données du dump : sans lui, la base obtenue répond aux requêtes mais sa structure est fausse.
 log "Chargement dans ${RESTORE_DB} (base vivante intacte) — cela peut durer."
 sql "DROP DATABASE IF EXISTS \"${RESTORE_DB}\" WITH (FORCE);"
-sql "CREATE DATABASE \"${RESTORE_DB}\" OWNER \"${DB_USER}\";"
-sql_in "${RESTORE_DB}" "CREATE EXTENSION IF NOT EXISTS timescaledb;"
+# `template0` : l'image installe l'extension dans `template1`, dans la version du PREMIER démarrage. La version est celle de la
+# base vivante (le dump ne se charge que dans la sienne) ; base absente ou vide : celle de l'image.
+sql "CREATE DATABASE \"${RESTORE_DB}\" OWNER \"${DB_USER}\" TEMPLATE template0;"
+EXT_VERSION="$(sql_in "${DB}" "SELECT extversion FROM pg_extension WHERE extname = 'timescaledb';")" || EXT_VERSION=""
+sql_in "${RESTORE_DB}" "CREATE EXTENSION timescaledb${EXT_VERSION:+ VERSION '${EXT_VERSION}'};"
 sql_in "${RESTORE_DB}" "SELECT timescaledb_pre_restore();" >/dev/null
-if ! stream "${DUMP_NAME}" "${WORK}/sum2" \
+if ! gunzip -c "${DUMP}" \
      | docker exec -i "${CONTAINER}" psql -U "${DB_USER}" -d "${RESTORE_DB}" -v ON_ERROR_STOP=1 -q >/dev/null; then
   die "chargement en échec : ${DB} INTACTE ; copie partielle laissée dans ${RESTORE_DB} (à supprimer)."
 fi
 sql_in "${RESTORE_DB}" "SELECT timescaledb_post_restore();" >/dev/null
 
-# 3. Ce qui vient d'être chargé est bien ce qui a été vérifié.
-[ "${ACTUAL}" = "$(cut -d' ' -f1 "${WORK}/sum2")" ] \
-  || die "les deux relectures diffèrent (fichier changé sur la destination ?) : ${DB} INTACTE, ${RESTORE_DB} à supprimer."
-
-# 4. Échange. Les deux bases sont d'abord fermées aux connexions : l'ordonnanceur de TimescaleDB se reconnecte seul, et
+# 3. Échange. Les deux bases sont d'abord fermées aux connexions : l'ordonnanceur de TimescaleDB se reconnecte seul, et
 #    une seule connexion suffit à faire refuser le renommage.
 log "Échange : ${DB} → ${OLD_DB}, ${RESTORE_DB} → ${DB}."
 SWAPPING=yes
@@ -230,4 +239,6 @@ sql_in "${DB}" "SELECT hypertable_name, count(*) AS chunks FROM timescaledb_info
 sql "SELECT pg_size_pretty(pg_database_size('${DB}'));"
 
 log "Restauration terminée. Ancienne base GARDÉE sous ${OLD_DB}, fermée aux connexions : la supprimer à la main une fois"
-log "l'ETL et l'API validés (DROP DATABASE \"${OLD_DB}\";). Relance l'ETL et l'API."
+log "l'ETL et l'API validés (DROP DATABASE \"${OLD_DB}\";)."
+log "Dump antérieur au compte de l'application : ses droits manquent. restore-timescale.yml les repose ; à la main :"
+log "deploy-timescaledb.yml --tags app-role, AVANT de relancer l'ETL et l'API."

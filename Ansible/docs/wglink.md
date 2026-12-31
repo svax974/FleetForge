@@ -68,7 +68,8 @@ Un lien dont une extrémité est un proxy et l'autre une origine porte ce trafic
 `proxy_origin_addresses` (rôle `proxy-update`) donne alors aux vhosts l'adresse de tunnel au lieu de l'adresse publique.
 Un lien par couple proxy/origine, un port UDP par lien. Un vhost y a droit s'il lit
 `(proxy_origin_addresses | default({}))[h] | default(hostvars[h].ansible_host)` (papanglabs : `back-prod`,
-`backindicators-prod`, `btcpay`, `fleetforge`).
+`backindicators-prod`, `btcpay`, `fleetforge`). Quand le vhost lit une autre entrée que l'hôte du lien, le lien la nomme :
+`proxy_upstream_entry: btcpay` pour un lien vers `btcpay1`.
 
 1. Déclarer les liens (`proxy_upstream: false`), les deux machines dans `wglink_hosts`, puis
    `./play.sh papanglabs deploy-wglink.yml --limit proxy1:proxy2:back1-prod:back2-prod` : chaque lien doit répondre.

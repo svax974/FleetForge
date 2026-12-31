@@ -63,11 +63,11 @@
     mode: '0600'
   when: not ansible_check_mode
 
-- name: Enable TX indexing, needed to get full info through RPC
+- name: Set TX indexing, needed to get full info through RPC
   ansible.builtin.lineinfile:
     path: "~/bitcoin/bitcoin.conf"
-    regexp: '[#|]txindex=.*'
-    line: "txindex=1"
+    regexp: '^#?txindex=.*'
+    line: "txindex={{ rpcbtc_txindex | bool | ternary(1, 0) }}"
   notify: restart bitcoind
 
 - name: Set dbcache to speed up initial block download

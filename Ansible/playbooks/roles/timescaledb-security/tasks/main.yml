@@ -88,7 +88,32 @@
     mode: '0644'
   become: true
   when: tsdb_manage_docker_rules
+  register: tsdb_firewall_unit
   notify: reapply timescaledb firewall
+
+- name: Deploy the lock set before Docker starts
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { src: timescaledb-firewall-early.sh.j2, dest: /usr/local/sbin/timescaledb-firewall-early.sh, mode: '0750' }
+    - { src: timescaledb-firewall-early.service, dest: /etc/systemd/system/timescaledb-firewall-early.service, mode: '0644' }
+  loop_control:
+    label: "{{ item.dest }}"
+  become: true
+  when: tsdb_manage_docker_rules
+  register: tsdb_firewall_early
+
+# `reenable` : une unité déjà active ne reprend pas un `WantedBy` ajouté. Le verrou n'est PAS démarré ici, il couperait la
+# base ; il agit au prochain démarrage de Docker.
+- name: Register the two units with Docker
+  ansible.builtin.command: systemctl reenable timescaledb-firewall-early.service timescaledb-firewall.service
+  become: true
+  when: tsdb_manage_docker_rules and (tsdb_firewall_unit is changed or tsdb_firewall_early is changed)
+  changed_when: true
 
 - name: Enable and start the DB port firewall unit
   ansible.builtin.systemd:

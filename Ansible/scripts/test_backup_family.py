@@ -442,6 +442,8 @@ shift
 export SSH_ORIGINAL_COMMAND="$*"
 echo "n=$n $SSH_ORIGINAL_COMMAND" >> "$STUB_LOG/ssh.log"
 gate=("$STUB_PY" "$STUB_GATE" "$STUB_ROOT" "$STUB_NAME" "$STUB_KEEP" 0)
+if [ "$1" = list ] && [ -n "${STUB_LIST:-}" ]; then printf '%b' "$STUB_LIST"; exit 0; fi
+if [ "$1" = get ] && [ -n "${STUB_GET_ONCE:-}" ] && [ "$(grep -c ' get ' "$STUB_LOG/ssh.log")" -ge 2 ]; then echo other; exit 0; fi
 if [ "$1" = list ] && [ -n "${STUB_EVICT:-}" ]; then rm -f "$STUB_ROOT/$STUB_NAME"/appdb-*; fi
 if [ "$1" = get ] && [ -n "${STUB_GET_TRUNCATE:-}" ]; then
   echo x >> "$STUB_LOG/gets"
@@ -858,7 +860,8 @@ TSDB_DOCKER_STUB = DOCKER_STUB.replace("""    case "$*" in
 
 class TimescaleScriptTests(unittest.TestCase):
     """timescaledb-backup.sh and timescaledb-restore.sh, rendered as the role renders them, run on the same doubles. The
-    round trip through a real TimescaleDB (compressed chunks, pre/post restore) is not exercised here."""
+    round trip through a real TimescaleDB (compressed chunks, pre/post restore) is not exercised here (played by hand on
+    2026-12-31, 2.32.3)."""
 
     stub, run_script = PostgresScriptTests.stub, PostgresScriptTests.run_script
     files, dumps, docker_log = PostgresScriptTests.files, PostgresScriptTests.dumps, PostgresScriptTests.docker_log
@@ -874,7 +877,7 @@ class TimescaleScriptTests(unittest.TestCase):
             tsdb_backup_dest_host="backup-app", tsdb_backup_dest_user="dbbackup", tsdb_backup_dest_addr="192.0.2.5",
             tsdb_backup_dest_port=22, tsdb_backup_dest_dir="/home/dbbackup/backups/app", tsdb_backup_interval_days=0,
             tsdb_backup_min_free_gb=0, tsdb_backup_ssh_key_path="/nonexistent/key", tsdb_restore_space_factor=2,
-            tsdb_backup_pair_guard="true", node_exporter_textfile_dir=self.metrics)
+            tsdb_restore_margin_mb=1, tsdb_backup_pair_guard="true", node_exporter_textfile_dir=self.metrics)
         env = jinja2.Environment(loader=jinja2.FileSystemLoader(TSDB_TEMPLATES), trim_blocks=True,
                                  keep_trailing_newline=True, undefined=jinja2.StrictUndefined)
         env.filters["bool"] = lambda value: str(value).lower() == "true"  # Ansible's filter
@@ -923,6 +926,34 @@ class TimescaleScriptTests(unittest.TestCase):
             self.assertIn("MODIFIÉ", done.stderr.decode())
         self.assert_live_database_untouched()
         self.assertFalse(os.path.exists(os.path.join(self.log, "restored.sql")))
+
+    def test_the_destination_is_read_once(self):
+        # A second read could answer something else: what was checked is what is loaded.
+        self.assertEqual(self.backup().returncode, 0)
+        done = self.restore("--yes", STUB_GET_ONCE="1")
+        self.assertEqual(done.returncode, 0, done.stdout.decode() + done.stderr.decode())
+        with open(os.path.join(self.log, "ssh.log")) as f:
+            self.assertEqual(f.read().count(" get "), 1)
+        with open(os.path.join(self.log, "restored.sql")) as f:
+            self.assertEqual(f.read(), FIXTURE_SQL)
+        self.assertIn("TEMPLATE template0", self.docker_log())
+        self.assertEqual([f for f in os.listdir(self.tmp) if f.startswith(".restore")], [], "the copy is removed")
+
+    def test_a_name_from_the_destination_never_reaches_a_query(self):
+        self.assertEqual(self.backup().returncode, 0)
+        before = self.docker_log()
+        for name in ("appdb-'; COPY (SELECT 1) TO PROGRAM 'id'; --.sql.gz", "appdb-$(id).sql.gz", "appdb-../x.sql.gz", "appdb-a b.sql.gz"):
+            for mode in ("--digest", "--verify", "--yes"):
+                with self.subTest(name=name, mode=mode):
+                    done = self.restore(mode, STUB_LIST=name + "\\t100\\t2026-12-31\\n")
+                    self.assertNotEqual(done.returncode, 0)
+                    self.assertEqual(self.docker_log(), before)
+
+    def test_more_than_the_announced_size_is_never_loaded(self):
+        self.assertEqual(self.backup().returncode, 0)
+        (name,) = self.dumps()
+        self.assertNotEqual(self.restore("--yes", STUB_LIST=name + "\\t10\\t2026-12-31\\n").returncode, 0)
+        self.assert_live_database_untouched()
 
     def test_a_dump_without_a_known_digest_needs_an_explicit_choice(self):
         self.assertEqual(self.backup().returncode, 0)

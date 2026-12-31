@@ -12,4 +12,5 @@ RemainAfterExit=yes
 ExecStart=/usr/local/sbin/timescaledb-firewall.sh
 
 [Install]
-WantedBy=multi-user.target
+# `docker.service` aussi : après un `stop` puis un `start` de Docker, cette unité restait arrêtée (Requires).
+WantedBy=multi-user.target docker.service

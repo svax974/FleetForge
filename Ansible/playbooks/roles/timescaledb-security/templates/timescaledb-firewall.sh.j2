@@ -41,3 +41,11 @@ iptables -A DOCKER-USER -s "${INTERNAL}" -p tcp --dport "${PORT}" \
 
 iptables -A DOCKER-USER -p tcp --dport "${PORT}" \
   -m comment --comment "TimescaleDB - deny external" -j DROP
+
+# Toutes les règles sont posées : lever le verrou d'avant-démarrage (timescaledb-firewall-early.sh).
+for tool in iptables ip6tables; do
+  "${tool}" -w -t raw -S PREROUTING >/dev/null 2>&1 || continue
+  while n=$("${tool}" -w -t raw -L PREROUTING --line-numbers -n | awk '/timescaledb-early/ && !done {print $1; done=1}') && [ -n "${n}" ]; do
+    "${tool}" -w -t raw -D PREROUTING "${n}"
+  done
+done

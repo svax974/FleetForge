@@ -1,0 +1,15 @@
+#!/bin/bash
+# Verrou d'AVANT-DÉMARRAGE du port TimescaleDB — géré par Ansible (timescaledb-security), ne pas éditer.
+#
+# Docker relance le conteneur pendant son propre démarrage, avant que timescaledb-firewall.service (After=docker) ne repose
+# DOCKER-USER : la base était ouverte à Internet quelques secondes à chaque redémarrage. DROP dans la table `raw`, avant le
+# DNAT ; timescaledb-firewall.sh le retire une fois TOUTES ses règles posées. S'il échoue, le port reste fermé.
+set -euo pipefail
+
+TAG="timescaledb-early"
+for tool in iptables ip6tables; do
+  # Table `raw` absente ou machine sans IPv6 : rien à verrouiller de ce côté.
+  "${tool}" -w -t raw -S PREROUTING >/dev/null 2>&1 || continue
+  "${tool}" -w -t raw -C PREROUTING ! -i lo -p tcp --dport {{ tsdb_port }} -m comment --comment "${TAG}" -j DROP >/dev/null 2>&1 && continue
+  "${tool}" -w -t raw -I PREROUTING ! -i lo -p tcp --dport {{ tsdb_port }} -m comment --comment "${TAG}" -j DROP
+done

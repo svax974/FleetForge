@@ -1,0 +1,14 @@
+[Unit]
+Description=Close the TimescaleDB port until its filter rules are set
+# Même verrou que docker-ports-firewall-early.service (rôle docker-ports-security) : avant docker.service, et reposé avec lui.
+Before=docker.service
+After=local-fs.target
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/timescaledb-firewall-early.sh
+
+[Install]
+WantedBy=docker.service

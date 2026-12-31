@@ -115,8 +115,8 @@
     - vpn-security
 
 # ── Rôles par hôte ─────────────────────────────────────────────────────────
-- name: TimescaleDB host
-  hosts: timescale1
+- name: TimescaleDB hosts
+  hosts: timescale1:timescale2
   remote_user: "{{ remote_username }}"
   become: true
   roles:

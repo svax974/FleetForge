@@ -1,11 +1,14 @@
 ---
 # Configure VPN firewall rules
+# `proxy_vpn_streams: false` (voir proxy-security) : pas de serveur VPN dans ce parc, les entrées `vpns` y portent l'adresse
+# des proxies. Les ouvertures sont retirées ici aussi, sinon ce rôle rouvrait ce que proxy-security venait de fermer.
 - name: Allow https connections on vpn tcp port from proxies
   community.general.ufw:
     rule: allow
     proto: tcp
     from_ip: "{{ hostvars[item].ansible_host }}"
     port: "{{ vpn_tcp_port }}"
+    delete: "{{ not (proxy_vpn_streams | default(true) | bool) }}"
   loop: "{{ groups['proxies'] | default([]) }}"
 
 - name: Allow https connections on mongodb tcp port from proxies
@@ -31,9 +34,11 @@
     proto: tcp
     from_ip: any
     port: "{{ vpn_data_port }}"
+    delete: "{{ not (proxy_vpn_streams | default(true) | bool) }}"
 - name: Allow RPC connections on VPN TCP data port number 2 from everywhere
   community.general.ufw:
     rule: limit
     proto: tcp
     from_ip: any
     port: "{{ vpn_data_port2 }}"
+    delete: "{{ not (proxy_vpn_streams | default(true) | bool) }}"

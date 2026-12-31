@@ -48,6 +48,7 @@ ssh_dest() {
 
 # ── État ───────────────────────────────────────────────────────────────────
 LAST_TS="$(ssh_dest "cat '${DEST_DIR}/last-success' 2>/dev/null" || echo 0)"
+case "${LAST_TS}" in ''|*[!0-9]*) LAST_TS=0 ;; esac
 echo "Destination      : ${DEST_USER}@${DEST_HOST}:${DEST_DIR}"
 if [ "${LAST_TS}" != "0" ]; then
   echo "Dernier succès   : $(date -d "@${LAST_TS}" -Iseconds) ($(( ($(date +%s) - LAST_TS) / 86400 )) j)"

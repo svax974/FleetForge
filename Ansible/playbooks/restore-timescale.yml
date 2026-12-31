@@ -114,6 +114,15 @@
           register: tsdb_restore
           when: (confirm | default('')) == 'yes'
 
+        # Un dump pris avant la création du compte de l'application ne porte pas ses droits.
+        - name: Reposer les droits du compte de l'application
+          ansible.builtin.include_role:
+            name: timescaledb-install
+            tasks_from: app-role
+          when:
+            - (confirm | default('')) == 'yes'
+            - tsdb_app_pass | default(papangmetrics_app_pass | default('')) | length > 0
+
         - name: Journal de restauration
           ansible.builtin.debug:
             var: tsdb_restore.stdout_lines

@@ -92,12 +92,13 @@ proxy_healthz_path: /healthz
 # Origines jointes par un lien WireGuard plutôt qu'en HTTP clair sur Internet (EDGE-8) : { entrée d'origine: adresse de
 # tunnel }, vue de CE proxy, d'après les liens de `wglink_links` marqués `proxy_upstream: true`. Les vhosts lisent
 # `(proxy_origin_addresses | default({}))[h] | default(hostvars[h].ansible_host)` : aucun lien marqué, rendu inchangé.
+# `proxy_upstream_entry` : l'entrée que lit le vhost quand ce n'est pas l'hôte du lien (`btcpay` pour `btcpay1`).
 # tasks/origin-tunnel-check.yml vérifie que chaque origine répond par son tunnel AVANT que nginx n'y soit envoyé.
 proxy_origin_addresses: >-
   {%- set out = {} -%}
   {%- for link in wglink_links | default([]) if link.proxy_upstream | default(false) | bool
           and inventory_hostname in (link.peers | map(attribute='host') | list) -%}
   {%- set other = link.peers | rejectattr('host', 'equalto', inventory_hostname) | first -%}
-  {%- set _ = out.update({other.host: other.address}) -%}
+  {%- set _ = out.update({link.proxy_upstream_entry | default(other.host): other.address}) -%}
   {%- endfor -%}
   {{ out }}

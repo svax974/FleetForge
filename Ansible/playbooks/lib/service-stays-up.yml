@@ -1,0 +1,29 @@
+---
+# Un service qui vient d'être redémarré est encore le MÊME processus vingt secondes plus tard. `service_names` : unités système.
+- name: Read the running processes
+  ansible.builtin.command:
+    argv: "{{ ['systemctl', 'show', '-p', 'Id,ActiveState,MainPID'] + service_names }}"
+  register: ssu_first
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Leave the services some time
+  ansible.builtin.wait_for:
+    timeout: 20
+  when: not ansible_check_mode
+
+- name: Read them again
+  ansible.builtin.command:
+    argv: "{{ ['systemctl', 'show', '-p', 'Id,ActiveState,MainPID'] + service_names }}"
+  register: ssu_second
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Stop when a service did not hold
+  ansible.builtin.assert:
+    that:
+      - ssu_second.stdout == ssu_first.stdout
+      - ssu_second.stdout_lines | select('equalto', 'ActiveState=active') | list | length == service_names | length
+    fail_msg: "{{ service_names | join(', ') }} : un service ne tient pas après son redémarrage ({{ ssu_second.stdout_lines | default([]) | join(' ') }}). `journalctl -u <service>` ; retour arrière : -e unit_confinement=false."
+    quiet: true
+  when: not ansible_check_mode

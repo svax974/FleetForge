@@ -29,3 +29,7 @@ rpcbtc_btcpay_rpc_methods:
   - validateaddress
   - testmempoolaccept
   - sendrawtransaction
+
+# Index de toutes les transactions (~77 Go). `false` sur un nœud dont le disque ne le tient pas et dont les clients (BRK)
+# ont leur propre index : sans cette variable, chaque passage du rôle le réactivait.
+rpcbtc_txindex: true

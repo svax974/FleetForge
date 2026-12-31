@@ -181,7 +181,8 @@ trap restore_service EXIT
 
 # ── Auto-limitation ────────────────────────────────────────────────────────
 LAST_TS="$(last_success_ts)"
-LAST_TS="${LAST_TS:-0}"
+# Lu sur la destination : évalué par `$(( ))`, un texte autre qu'un nombre serait exécuté.
+case "${LAST_TS}" in ''|*[!0-9]*) LAST_TS=0 ;; esac
 if [ "${LAST_TS}" != "0" ]; then
   AGE_DAYS=$(( (START - LAST_TS) / 86400 ))
   if [ "${AGE_DAYS}" -lt "${INTERVAL_DAYS}" ]; then

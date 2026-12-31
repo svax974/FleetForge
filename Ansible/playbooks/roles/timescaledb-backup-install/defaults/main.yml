@@ -32,8 +32,10 @@ tsdb_backup_ssh_key_path: "{{ ansible_env.HOME }}/.ssh/id_ed25519_tsdbbackup"
 tsdb_backup_cron_hour: "4"
 tsdb_backup_interval_days: 2
 
-# Générations gardées par la destination : 4, soit 8 jours pour s'apercevoir d'une base abîmée (dumps de ~3 Go).
-tsdb_backup_keep: 4
+# Générations gardées par la destination : 12 jours pour s'apercevoir d'une base abîmée (dumps de ~3 Go). Pas moins : les deux
+# serveurs de la paire déposent sous le même nom, et un réplica compromis chasse les bons dumps en `keep` × 20 h (écart
+# minimal de la passerelle), ce qui doit rester plus long que `backup_max_age_hours_tsdb` (96 h) : BackupStale sonne avant.
+tsdb_backup_keep: 6
 
 # Marge libre exigée sur la destination avant de lancer le dump.
 tsdb_backup_min_free_gb: 60
@@ -41,6 +43,9 @@ tsdb_backup_min_free_gb: 60
 # Place exigée sur le volume PGDATA pour restaurer à côté de la base vivante, en multiple de sa taille : la copie (les
 # fragments compressés le restent dans le dump) et les journaux de transactions du chargement.
 tsdb_restore_space_factor: 2
+
+# Marge laissée libre sur le disque de l'hôte pendant qu'une restauration y garde le dump.
+tsdb_restore_margin_mb: 2048
 
 node_exporter_textfile_dir: /var/lib/node_exporter/textfile_collector
 
