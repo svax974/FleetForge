@@ -410,8 +410,8 @@ Détail : `docs/deploiement-webapp.md`.
 
 ## Site public www.web3c.cc (en ligne depuis le 31/12/2026)
 
-Site statique (famille `website`, `Ansible/README.md`), servi par Cloudflare Pages depuis le 31/12/2026 au soir ; WordPress arrêté le même jour (`remove-wordpress.yml`,
-fichiers et base conservés sur la machine, sauvegarde du 30/12 dans `Ansible/backups/wordpress/`). Historique : dépôt privé du parc.
+Site statique (famille `website`, `Ansible/README.md`), servi par Cloudflare Pages depuis le 31/12/2026 au soir ; WordPress arrêté puis effacé le même jour (`purge-wordpress.yml` ;
+sauvegarde du 30/12 dans `Ansible/backups/wordpress/`). Historique : dépôt privé du parc.
 
 - **Téléphone de l'éditeur** : mention obligatoire ABSENTE (mise en ligne par dérogation du propriétaire,
   `website_allow_incomplete_legal=true`). Le renseigner dans `src/company.ts` puis `deploy-website.yml` sans dérogation.
@@ -419,7 +419,6 @@ fichiers et base conservés sur la machine, sauvegarde du 30/12 dans `Ansible/ba
   (RGPD, art. 28) si la tâche touche à des données personnelles, journal transmis au client, suppression en fin de mission.
 - **Retrait de l'ancien hébergement** (solution de secours sur les proxies), à partir de mi-janvier 2027 si aucune sonde du site n'a sonné : `server` du nom public et `/apps/` dans `www.conf`,
   `/var/www/website`, `/var/www/website-pages`, `/var/lib/website/manifests`, constat `website_altered` et son alerte.
-- **`purge-wordpress.yml`** (fichiers, base, paquets) quand la conservation n'a plus d'intérêt ; `--check` d'abord (`autoremove`).
 - **À observer** : premier renouvellement du certificat du domaine nu (`apex.<domaine>`) sur les deux proxies, vers fin février 2027
   (`https://web3c.cc` sans erreur) ; `service_up{service="website"}` et les sondes « contenu de … » à 1 depuis les deux.
   Une vraie coupure d'un proxy doit donner `ServiceCheckFailing` depuis l'autre (« … (domaine nu) par … »), dont le relevé doit rester
