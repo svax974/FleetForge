@@ -83,7 +83,7 @@ backup_last_success_timestamp_seconds{backup="${BACKUP_NAME}"} ${ts}
 # HELP backup_last_duration_seconds Durée de la dernière exécution.
 # TYPE backup_last_duration_seconds gauge
 backup_last_duration_seconds{backup="${BACKUP_NAME}"} ${duration}
-# HELP backup_last_size_bytes Taille de la dernière archive.
+# HELP backup_last_size_bytes Taille du dernier dump.
 # TYPE backup_last_size_bytes gauge
 backup_last_size_bytes{backup="${BACKUP_NAME}"} ${size}
 EOT

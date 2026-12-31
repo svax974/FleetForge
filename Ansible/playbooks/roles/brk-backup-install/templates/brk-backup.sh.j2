@@ -115,6 +115,8 @@ ssh_dest() {
 # Écriture atomique : node_exporter relit le répertoire en continu, un fichier
 # tronqué lu à mi-écriture ferait disparaître la métrique — soit exactement
 # l'apparence d'une sauvegarde en panne.
+# backup_last_size_bytes : taille APPARENTE (trous du fichier sparse comptés) ; la taille réelle est
+# backup_last_disk_bytes. Son texte HELP est celui de toutes les sauvegardes (test_backup_family.py).
 write_metrics() {
   local status="$1" duration="$2" size="$3" downtime="$4" ts="$5" disk="${6:-0}"
   local tmp="${METRIC_FILE}.$$"
@@ -128,7 +130,7 @@ backup_last_success_timestamp_seconds{backup="${BACKUP_NAME}"} ${ts}
 # HELP backup_last_duration_seconds Durée de la dernière exécution.
 # TYPE backup_last_duration_seconds gauge
 backup_last_duration_seconds{backup="${BACKUP_NAME}"} ${duration}
-# HELP backup_last_size_bytes Taille APPARENTE de la dernière sauvegarde (trous du fichier sparse comptés).
+# HELP backup_last_size_bytes Taille du dernier dump.
 # TYPE backup_last_size_bytes gauge
 backup_last_size_bytes{backup="${BACKUP_NAME}"} ${size}
 # HELP backup_last_disk_bytes Taille RÉELLE occupée sur le disque de destination (blocs alloués, trous exclus).

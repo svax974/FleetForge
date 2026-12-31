@@ -21,6 +21,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -1134,6 +1135,24 @@ class PlaybookTests(unittest.TestCase):
                 group_by = [t for p in plays for t in p.get("tasks", []) if "ansible.builtin.group_by" in t]
                 self.assertTrue(group_by)
                 self.assertTrue(all("always" in t.get("tags", []) for t in group_by))
+
+
+class MetricTextTests(unittest.TestCase):
+    """Several backups write their own .prom file on ONE machine: node_exporter drops a metric whose HELP or TYPE
+    differs from the one it read first, and TextfileCollectorFailing stays on (ctdapi, 2026-12-31)."""
+
+    def test_every_backup_role_describes_a_shared_metric_the_same_way(self):
+        texts, writers = {}, set()
+        for role in sorted(os.listdir(ROLES)):
+            path = os.path.join(ROLES, role, "templates", role.removesuffix("-install") + ".sh.j2")
+            if not (role.endswith("-backup-install") and os.path.exists(path)):
+                continue
+            with open(path) as f:
+                for kind, metric, text in re.findall(r"^# (HELP|TYPE) (backup_[a-z_]+) (.+)$", f.read(), re.M):
+                    texts.setdefault((kind, metric), {}).setdefault(text, []).append(role)
+                    writers.add(role)
+        self.assertEqual({r for r in os.listdir(ROLES) if r.endswith("-backup-install")}, writers)
+        self.assertEqual({k: v for k, v in texts.items() if len(v) > 1}, {})
 
 
 @unittest.skipUnless(shutil.which("ansible-playbook"), "ansible-playbook absent")
