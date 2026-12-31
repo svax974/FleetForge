@@ -3,13 +3,17 @@
 #
 # Copyright © 2025 Stéphane VAXELAIRE
 # SPDX-License-Identifier: MIT — see LICENSE
-"""Tests of the `website` family pieces that run WITHOUT any host: packing of the pages (identifier, refusals), the release
-collector, and the intrusion watch reading what the packing wrote (the two halves of the integrity check).
+"""Tests of the `website` family WITHOUT any host nor Cloudflare: packing (identifier, refusals), the content check read by svcprobe, and
+the move of the public name to Cloudflare Pages against a fake API — above all, that a failed move puts the former DNS record back.
 
     python3 -I Ansible/scripts/test_website_family.py -v
 """
 
+import copy
+import hashlib
+import http.server
 import importlib.util
+import json
 import os
 import pathlib
 import shutil
@@ -17,17 +21,28 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
 
 ROLES = pathlib.Path(__file__).resolve().parent.parent / "playbooks" / "roles"
 PACK = ROLES / "website-install" / "files" / "pack.py"
-WATCH = ROLES / "intrusion-watch-install" / "files" / "intrusion-watch.py"
-COLLECTOR = ROLES / "website-monitoring" / "files" / "website-metrics.sh"
+COLLECTOR = ROLES / "website-monitoring" / "files" / "website-metrics.py"
+NAME = "www.example.org"
+TARGET = "site-x1.pages.dev"
+FORMER = {"id": "rec1", "type": "CNAME", "name": NAME, "content": "proxy.example.org", "proxied": False}
 
 
-class WebsiteFamily(unittest.TestCase):
+def load_collector():
+    spec = importlib.util.spec_from_file_location("website_metrics", COLLECTOR)
+    module = importlib.util.module_from_spec(spec)
+    with mock.patch("sys.dont_write_bytecode", True):
+        spec.loader.exec_module(module)
+    return module
+
+
+class Packing(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="website-test-"))
         self.addCleanup(shutil.rmtree, self.tmp)
@@ -36,32 +51,8 @@ class WebsiteFamily(unittest.TestCase):
         (self.dist / "index.html").write_text("<h1>Accueil</h1>")
         (self.dist / "en" / "index.html").write_text("<h1>Home</h1>")
 
-    def pack(self, out: str = "out") -> subprocess.CompletedProcess:
-        return subprocess.run([sys.executable, "-I", PACK, self.dist, self.tmp / out], capture_output=True, text=True)
-
-    def publish(self) -> pathlib.Path:
-        """Déplie la version comme le fait le rôle ; rend le dossier servi."""
-        release = self.pack().stdout.strip()
-        served = self.tmp / "www" / "releases" / release
-        served.mkdir(parents=True)
-        with tarfile.open(self.tmp / "out" / "site.tar.gz") as tar:
-            tar.extractall(served, filter="data")
-        (self.tmp / "state" / "manifests").mkdir(parents=True)
-        shutil.copy(self.tmp / "out" / "manifest.sha256", self.tmp / "state" / "manifests" / f"{release}.sha256")
-        os.symlink(f"releases/{release}", self.tmp / "www" / "current")
-        return served
-
-    def deviations(self) -> list[tuple[str, str]]:
-        """Ce que la veille d'intrusion dit du site publié."""
-        spec = importlib.util.spec_from_file_location("intrusion_watch", WATCH)
-        watch = importlib.util.module_from_spec(spec)
-        with mock.patch("sys.dont_write_bytecode", True):
-            spec.loader.exec_module(watch)
-        found = watch.site_deviations({"website_root": str(self.tmp / "www"), "website_state_dir": str(self.tmp / "state")})
-        return sorted((item["path"], item["why"]) for item in found.values())
-
-    def metrics(self) -> str:
-        return subprocess.run(["bash", COLLECTOR, self.tmp / "www"], capture_output=True, text=True, check=True).stdout
+    def pack(self, out: str = "out", source: pathlib.Path | None = None) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, "-I", PACK, source or self.dist, self.tmp / out], capture_output=True, text=True)
 
     def test_same_content_same_identifier(self) -> None:
         first = self.pack("a")
@@ -71,11 +62,11 @@ class WebsiteFamily(unittest.TestCase):
         (self.dist / "index.html").write_text("<h1>Autre</h1>")
         self.assertNotEqual(first.stdout, self.pack("c").stdout)
 
-    def test_files_carry_a_real_date(self) -> None:
-        # Une date figée donne un ETag nginx identique à taille égale : une page modifiée resterait en cache.
-        self.pack()
-        with tarfile.open(self.tmp / "out" / "site.tar.gz") as tar:
-            self.assertTrue(all(item.mtime > 1_600_000_000 and item.uid == 0 for item in tar))
+    def test_an_unpacked_archive_gives_the_same_identifier(self) -> None:
+        first = self.pack("a").stdout
+        with tarfile.open(self.tmp / "a" / "site.tar.gz") as tar:
+            tar.extractall(self.tmp / "again", filter="data")
+        self.assertEqual(first, self.pack("b", self.tmp / "again").stdout)
 
     def test_refusals(self) -> None:
         link = self.dist / "lien"
@@ -90,43 +81,231 @@ class WebsiteFamily(unittest.TestCase):
         (self.dist / "index.html").unlink()
         self.assertEqual(self.pack().returncode, 1)
 
-    def test_the_intrusion_watch_reads_what_the_packing_wrote(self) -> None:
-        served = self.publish()
-        self.assertEqual(self.deviations(), [])
-        (served / "shell.php").write_text("x")
-        (served / "index.html").write_text("altéré")
-        (served / "en" / "index.html").unlink()
-        self.assertEqual(self.deviations(), [("en/index.html", "missing"), ("index.html", "modified"), ("shell.php", "added")])
+    def test_the_collector_reads_what_the_packing_wrote(self) -> None:
+        (self.dist / "app").mkdir()
+        (self.dist / "app" / "privacy.en.html").write_text("p")
+        (self.dist / "app" / "list.m3u").write_text("m")
+        for hidden in ("_headers", "_redirects", "404.html"):
+            (self.dist / hidden).write_text("x")
+        release = self.pack().stdout.strip()
+        found, served = load_collector().read_manifest(str(self.tmp / "out" / "manifest.sha256"))
+        self.assertEqual(found, release)
+        self.assertEqual(sorted(served), ["/", "/app/list.m3u", "/app/privacy.en", "/en/"])
+        self.assertEqual(served["/app/privacy.en"], hashlib.sha256(b"p").hexdigest())
 
-    def test_collector_names_the_release(self) -> None:
-        self.assertIn('website_release_info{release="inconnue"} 1', self.metrics())
-        self.assertIn(f'website_release_info{{release="{self.publish().name}"}} 1', self.metrics())
 
-    def test_collector_probes_every_path_at_once(self) -> None:
-        fake = self.tmp / "bin"
-        fake.mkdir()
-        # Faux curl : note ses arguments ; un proxy éteint fait attendre, une page fermée échoue.
-        (fake / "curl").write_text(
-            '#!/bin/bash\necho "$*" >> "$CURL_LOG"\ncase "$*" in *192.0.2.*) sleep 1; exit 28 ;; */ferme/*) exit 22 ;; esac\n')
-        (fake / "curl").chmod(0o755)
-        log = self.tmp / "curl.log"
-        probes = ["/en/", "127.0.0.1", "www.example.org", "/en/",
-                  "/ferme/", "127.0.0.1", "www.example.org", "/ferme/",
-                  "adresse publique de proxyA", "192.0.2.1", "www.example.org", "/",
-                  "adresse publique de proxyB", "192.0.2.2", "www.example.org", "/",
-                  'nom "public" (DNS)', "-", "www.example.org", "/"]
-        env = {**os.environ, "PATH": f"{fake}:{os.environ['PATH']}", "CURL_LOG": str(log)}
+class Collector(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="website-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.manifest = self.tmp / "pages.sha256"
+        self.manifest.write_text("".join(f"{hashlib.sha256(name.encode()).hexdigest()}  {name}\n" for name in ("index.html", "en/index.html")))
+
+    def run_with(self, answers: dict[str, tuple[int, str]], *args: str) -> tuple[int, str]:
+        """Lance le vrai script avec une fausse lecture réseau : { chemin: (code, corps) }, `lent` : ne répond jamais."""
+        script = (
+            "import hashlib, runpy, sys, time, json\n"
+            f"answers = json.loads({json.dumps(json.dumps(answers))})\n"
+            "import http.client\n"
+            "class Answer:\n"
+            "    def __init__(self, status, body): self.status, self.body = status, body\n"
+            "    def read(self): return self.body.encode()\n"
+            "def request(self, method, path, headers=None): self.asked = path\n"
+            "def getresponse(self):\n"
+            "    status, body = answers.get(self.asked, (0, ''))\n"
+            "    if body == 'lent': time.sleep(60)\n"
+            "    if not status: raise OSError('muet')\n"
+            "    return Answer(status, body)\n"
+            "http.client.HTTPConnection.request = request\n"
+            "http.client.HTTPConnection.getresponse = getresponse\n"
+            f"sys.argv = {[str(COLLECTOR), *args]!r}\n"
+            f"runpy.run_path({str(COLLECTOR)!r}, run_name='__main__')\n")
+        done = subprocess.run([sys.executable, "-I", "-c", script], capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.stderr, "")
+        return done.returncode, done.stdout
+
+    def test_down_altered_and_intact_are_told_apart(self) -> None:
         started = time.monotonic()
-        out = subprocess.run(["bash", COLLECTOR, self.tmp / "www", *probes], capture_output=True, text=True, check=True, env=env).stdout
-        self.assertLess(time.monotonic() - started, 1.9, "sondes lancées l'une après l'autre")
+        code, out = self.run_with(
+            {"/": (200, "index.html"), "/en/": (200, "altéré"), "/ferme/": (403, ""), "/ancien.html": (308, ""), "/lent/": (200, "lent")},
+            str(self.manifest), *[part for path in ("/", "/en/", "/ferme/", "/ancien.html", "/lent/") for part in (path, "-", NAME, path)],
+            'nu "x"', "192.0.2.1", "example.org", "/")
+        self.assertLess(time.monotonic() - started, 8, "une lecture muette retient le relevé")
+        self.assertEqual(code, 0)
         self.assertEqual(
             sorted(line for line in out.splitlines() if line.startswith("service_check_up")),
             sorted(f'service_check_up{{service="website",check="{name}"}} {up}' for name, up in (
-                ("/en/", 1), ("/ferme/", 0), ("adresse publique de proxyA", 0), ("adresse publique de proxyB", 0), ("nom public (DNS)", 1))))
-        calls = log.read_text()
-        self.assertIn("--resolve www.example.org:443:127.0.0.1 https://www.example.org/en/", calls)
-        # Le nom public passe par le DNS : aucune adresse imposée.
-        self.assertIn("-o /dev/null https://www.example.org/\n", calls)
+                ("/", 1), ("contenu de /", 1), ("/en/", 1), ("contenu de /en/", 0), ("/ferme/", 0), ("/ancien.html", 1), ("/lent/", 0),
+                # Adresse imposée : c'est la redirection d'un proxy, pas une page du site.
+                ("nu x", 1))))
+
+    def test_without_fingerprints_the_release_is_unknown(self) -> None:
+        self.assertIn('website_release_info{release="inconnue"} 1', self.run_with({}, str(self.tmp / "absent"))[1])
+
+    def test_all_names_every_difference(self) -> None:
+        code, out = self.run_with({"/": (200, "index.html"), "/en/": (200, "en/index.html")}, "--all", str(self.manifest), NAME)
+        self.assertEqual((code, out.strip()), (0, f"2 fichiers identiques sur {NAME}"))
+        code, out = self.run_with({"/": (200, "autre"), "/en/": (522, "")}, "--all", str(self.manifest), NAME)
+        self.assertEqual((code, out.splitlines()), (1, ["/ : différent de ce qui a été construit", "/en/ : code 522"]))
+        self.assertEqual(self.run_with({}, "--all", str(self.tmp / "absent"), NAME)[0], 1)
+
+
+class FakeCloudflare:
+    """Zone, enregistrement DNS et projet Pages en mémoire ; note chaque écriture."""
+
+    def __init__(self, record: dict | None, activates: bool) -> None:
+        self.records = [copy.deepcopy(record)] if record else []
+        self.domains: dict[str, str] = {}
+        self.activates = activates
+        self.writes: list[str] = []
+        fake = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def answer(self, code: int, result: object) -> None:
+                body = json.dumps({"success": code < 400, "result": result}).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def handle_any(self) -> None:
+                size = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(size) or "{}") if size else {}
+                self.answer(*fake.route(self.command, self.path, body))
+
+            do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = handle_any
+
+            def log_message(self, *_args: object) -> None:
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def route(self, method: str, path: str, body: dict) -> tuple[int, object]:
+        if path.startswith("/zones?"):
+            return 200, [{"id": "z1", "account": {"id": "a1"}}]
+        if "/dns_records" in path:
+            if method == "GET":
+                return 200, self.records
+            self.writes.append(f"{method} dns {body.get('content', '')}".strip())
+            if method == "DELETE":
+                self.records = []
+            else:
+                self.records = [{"id": "rec1", **body}]
+            return 200, {}
+        if "/domains" in path:
+            name = path.rsplit("/", 1)[-1]
+            if method == "POST":
+                self.writes.append("POST domain")
+                self.domains[body["name"]] = "pending"
+                return 200, {"status": "pending"}
+            if name not in self.domains:
+                return 404, None
+            if method == "DELETE":
+                self.writes.append("DELETE domain")
+                del self.domains[name]
+                return 200, None
+            # Comme Cloudflare : le nom ne s'active que si le DNS pointe sur le projet.
+            if self.activates and self.records and self.records[0]["content"] == TARGET:
+                self.domains[name] = "active"
+            return 200, {"status": self.domains[name]}
+        return 200, {"subdomain": TARGET}
+
+
+@unittest.skipUnless(shutil.which("ansible-playbook"), "ansible-playbook absent")
+class PublicName(unittest.TestCase):
+    def play(self, fake: FakeCloudflare, tasks: list[dict], *args: str, served: int = 0, **extra: object) -> subprocess.CompletedProcess:
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix="website-test-"))
+        self.addCleanup(shutil.rmtree, tmp)
+        self.addCleanup(fake.server.shutdown)
+        (tmp / "ansible.cfg").write_text("[defaults]\n")
+        (tmp / "checker.py").write_text(f"import sys\nprint('contenu lu')\nsys.exit({served})\n")
+        (tmp / "play.json").write_text(json.dumps([{
+            "hosts": "localhost", "connection": "local", "gather_facts": False,
+            "vars": {
+                "ansible_python_interpreter": "{{ ansible_playbook_python }}", "ansible_roles": ["website"], "parc_name": "test",
+                "domain_name": "example.org", "website_hostname": NAME, "website_pages_token": "p", "website_dns_token": "d",
+                "website_cloudflare_api": fake.url, "website_domain_retries": 1, "website_pack_dir": {"path": str(tmp)}},
+            "tasks": tasks}]))
+        done = subprocess.run(
+            ["ansible-playbook", "-i", "localhost,", tmp / "play.json", "-e", json.dumps({"website_checker": str(tmp / "checker.py"), **extra}), *args],
+            capture_output=True, text=True, cwd=tmp,
+            env={**os.environ, "ANSIBLE_ROLES_PATH": str(ROLES), "ANSIBLE_CONFIG": str(tmp / "ansible.cfg"), "ANSIBLE_NOCOLOR": "1"})
+        self.assertNotIn(done.returncode, (4, 5), done.stderr)
+        return done
+
+    @staticmethod
+    def install(name: str) -> dict:
+        return {"include_role": {"name": "website-install", "tasks_from": name, "public": True}}
+
+    def move(self, fake: FakeCloudflare, *args: str, **kwargs: object) -> subprocess.CompletedProcess:
+        return self.play(fake, [self.install("project"), self.install("domain")], *args, **kwargs)
+
+    def test_the_name_moves_then_stays(self) -> None:
+        fake = FakeCloudflare(FORMER, activates=True)
+        done = self.move(fake)
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertEqual(fake.writes, ["POST domain", f"PUT dns {TARGET}"])
+        self.assertEqual((fake.records[0]["content"], fake.records[0]["proxied"]), (TARGET, True))
+        self.assertEqual(self.move(fake).returncode, 0)
+        self.assertEqual(len(fake.writes), 2, "une seconde publication ne doit rien réécrire")
+
+    def test_a_name_cloudflare_never_activates_goes_back(self) -> None:
+        fake = FakeCloudflare(FORMER, activates=False)
+        done = self.move(fake)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertEqual(fake.writes, ["POST domain", f"PUT dns {TARGET}", "PUT dns proxy.example.org"])
+        self.assertEqual((fake.records[0]["content"], fake.records[0]["proxied"]), ("proxy.example.org", False))
+        self.assertIn("est remis", done.stdout)
+
+    def test_an_altered_public_site_goes_back(self) -> None:
+        fake = FakeCloudflare(FORMER, activates=True)
+        with self.patched_waits():
+            done = self.move(fake, served=1)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertEqual(fake.records[0]["content"], "proxy.example.org")
+        self.assertIn("contenu lu", done.stdout)
+
+    def patched_waits(self):
+        """Copie des rôles avec des attentes nulles : la comparaison échoue douze fois avant le retour arrière."""
+        copy_dir = pathlib.Path(tempfile.mkdtemp(prefix="website-roles-"))
+        self.addCleanup(shutil.rmtree, copy_dir)
+        for role in ("website-install", "website-monitoring"):
+            shutil.copytree(ROLES / role, copy_dir / role)
+        domain = copy_dir / "website-install" / "tasks" / "domain.yml"
+        domain.write_text(domain.read_text().replace("delay: 5", "delay: 0"))
+        return mock.patch.dict(globals(), {"ROLES": copy_dir})
+
+    def test_a_new_name_that_fails_leaves_nothing(self) -> None:
+        fake = FakeCloudflare(None, activates=False)
+        self.assertNotEqual(self.move(fake).returncode, 0)
+        self.assertEqual(fake.records, [])
+
+    def test_a_name_that_is_not_an_alias_is_refused(self) -> None:
+        fake = FakeCloudflare({**FORMER, "type": "A", "content": "192.0.2.1"}, activates=True)
+        self.assertNotEqual(self.move(fake).returncode, 0)
+        self.assertEqual(fake.writes, [])
+
+    def test_check_mode_writes_nothing(self) -> None:
+        fake = FakeCloudflare(FORMER, activates=True)
+        done = self.move(fake, "--check")
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertEqual(fake.writes, [])
+
+    def test_removal_is_confirmed_and_spares_a_foreign_record(self) -> None:
+        remove = [{"include_role": {"name": "website-remove"}}]
+        fake = FakeCloudflare({**FORMER, "content": TARGET, "proxied": True}, activates=True)
+        fake.domains[NAME] = "active"
+        self.assertNotEqual(self.play(fake, remove).returncode, 0)
+        self.assertEqual(fake.writes, [])
+        done = self.play(fake, remove, website_drop_app_pages=True)
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertEqual(fake.writes, ["DELETE dns", "DELETE domain"])
+        other = FakeCloudflare(FORMER, activates=True)
+        self.assertEqual(self.play(other, remove, website_drop_app_pages=True).returncode, 0)
+        self.assertEqual(other.writes, [])
 
 
 if __name__ == "__main__":

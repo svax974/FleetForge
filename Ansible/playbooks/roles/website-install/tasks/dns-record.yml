@@ -1,0 +1,31 @@
+---
+# Pose (`present`) ou retire (`absent`) le CNAME du nom public. Un enregistrement en place est MODIFIÉ, jamais supprimé puis recréé :
+# aucun instant sans nom. `absent` ne retire que celui qui a exactement ce contenu.
+- name: Read the record in place
+  ansible.builtin.uri:
+    url: "{{ website_cloudflare_api }}/zones/{{ website_zone_id }}/dns_records?name={{ website_hostname }}&type=CNAME"
+    headers:
+      Authorization: "Bearer {{ website_dns_token }}"
+  register: website_dns_current
+  no_log: true
+  changed_when: false
+  check_mode: false
+
+- name: "Write the DNS record of {{ website_hostname }}"
+  vars:
+    _records: "{{ website_dns_current.json.result }}"
+    _present: "{{ website_dns_state == 'present' }}"
+    _same: "{{ _records | selectattr('content', 'equalto', website_dns_content) | list }}"
+    _path: "{{ website_cloudflare_api }}/zones/{{ website_zone_id }}/dns_records"
+  ansible.builtin.uri:
+    url: "{{ _path }}{{ '/' ~ (_records | first).id if _records else '' }}"
+    method: "{{ ('PUT' if _records else 'POST') if _present else 'DELETE' }}"
+    headers:
+      Authorization: "Bearer {{ website_dns_token }}"
+    body_format: json
+    body: "{{ {'type': 'CNAME', 'name': website_hostname, 'content': website_dns_content, 'proxied': website_dns_proxied | bool, 'ttl': 1} if _present else {} }}"
+  no_log: true
+  changed_when: true
+  when: >-
+    (_present and (_same | length == 0 or (_same | first).proxied != website_dns_proxied | bool))
+    or (not _present and _same | length > 0)

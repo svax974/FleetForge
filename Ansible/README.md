@@ -172,41 +172,31 @@ archives ; retirer EN MÊME TEMPS l'entrée d'inventaire ou son `proxy_hostname`
 
 # Site public (famille `website`, web3c)
 
-`www.<domaine>` : pages STATIQUES servies par le nginx de chaque proxy. Remplace un WordPress : plus de PHP, de base,
-de compte ni de port ouvert. Sources : `$WEBSITE_WORKSPACE` (défaut `~/Dev/Apps/web3c-site`).
+`www.<domaine>` : pages STATIQUES servies par Cloudflare Pages. Sources : `$WEBSITE_WORKSPACE` (défaut `~/Dev/Apps/web3c-site`).
 
-    ./play.sh web3c deploy-website.yml                                        # construit, contrôle, publie, DNS, vhost, sonde, alertes
-    ./play.sh web3c restore-website.yml -e website_release=<empreinte>        # retour arrière immédiat (5 versions gardées)
-    ./play.sh web3c backup-website.yml                                        # → backups/website/ (poste, hors de git)
-    ./play.sh web3c restore-website.yml -e website_restore_file=<archive>
+    ./play.sh web3c publish-website-preview.yml                               # aperçu non indexé, le nom public ne bouge pas
+    ./play.sh web3c deploy-website.yml                                        # construit, publie, compare, nom public, sonde, alertes
+    ./play.sh web3c restore-website.yml -e website_release=<identifiant>      # republie une version archivée, sans reconstruire
     ./play.sh web3c remove-website.yml | purge-website.yml
-    ./play.sh web3c publish-website-preview.yml                               # aperçu sur Cloudflare Pages, le nom public ne bouge pas
 
-- **Cloudflare Pages** (`website-pages-setup`, aperçu seulement au 31/12/2026) : projet `web3c-site` créé s'il manque, branche `apercu`
-  jamais indexée, pages légales des applications comprises (une publication Pages remplace tout le site). En-têtes et redirections :
-  `public/_headers` et `public/_redirects` du projet. Exige `cloudflare_pages_token` dans le coffre du parc, droit unique
-  « Compte > Cloudflare Pages > Modifier » ; le contenu relu sur l'aperçu est comparé à ce qui a été construit.
-
-- **Entrée d'inventaire** `www` : `ansible_roles: [website]`, `proxy_hostname`, `access_mode: public`, sans `app_port` ;
-  `website_apex` (domaine nu redirigé, certificat `apex.<domaine>` dédié), `website_extra_paths` (pages sondées en plus).
-- **Sur chaque proxy** : `/var/www/website/releases/<empreinte>`, `current` (lien, bascule atomique), empreintes attendues dans
-  `/var/lib/website/manifests` ; tout à root.
-- **Pages légales des applications** (`deploy-vxiptv-pages.yml`, `deploy-sosimplebank-pages.yml`) : même vhost, dossier distinct
-  `/var/www/website-pages`. `remove-website.yml` refuse de les couper par surprise.
-- **Supervision** (`ServiceDown` / `ServiceCheckFailing`, `service="website"`) : sur chaque proxy, la sonde se présente comme un
-  visiteur (boucle locale, hors liste blanche) — un filtre posé par erreur se voit —, page par page et sur le domaine nu. Elle
-  regarde aussi de l'EXTÉRIEUR : l'adresse publique de chaque autre proxy (port fermé chez l'hébergeur) et le nom public par le DNS.
-- **AgentHub** : aucune configuration à faire. L'Infrastructure Manager reçoit ces alertes sous le nom que Prometheus donne à la
-  machine : `monitor` pour proxy1 (même serveur), `proxy3`. Le déploiement échoue si Prometheus ne lit pas la sonde d'un proxy ;
-  la veille d'intrusion des mêmes machines couvre le site (`deploy-intrusion-watch.yml` AVANT : le déploiement du site la vérifie et
-  refuse de publier sans elle, mais ne la pose ni ne la règle — ce serait un contournement pour un compte à qui elle est refusée) :
-  - tentatives (`/.env`, `wp-login.php`, `/wp-json/batch`…) lues dans les journaux nginx, comptées dans le point du matin ;
-  - altération : constat `website_altered`, alerte `IntrusionWebsiteAltered` (critique, jamais inhibée), fichier nommé par le verbe
-    `security`. La référence est la version déployée. Republier RÉPARE les fichiers mais n'efface pas le constat : après
-    vérification, `deploy-intrusion-watch.yml --limit <proxy> -e intrusion_accept=true`.
-  - Non comparés : les pages légales des applications (`/var/www/website-pages`), qui n'ont pas d'empreintes.
-- **Mode d'accès** : poser `access_mode_local` dans CHAQUE `location` du vhost. Un `set` Jinja déborde sur les suivantes : du 19/11
-  au 30/12/2026, le `private` de `/apps/` a fermé tout le site au public.
+- **Entrée d'inventaire** `www` : `ansible_roles: [website]`, `website_hostname` (et non `proxy_hostname` : la synchronisation DNS
+  ramènerait le nom sur les proxies), `website_apex` (domaine nu), `website_extra_paths` (pages exigées, vérifiées avant publication et sondées).
+- **Jeton** `cloudflare_pages_token` (coffre du parc) : droit unique « Compte > Cloudflare Pages > Modifier ». Le DNS passe par `cloudflare_token`.
+- **Nom public** : déplacé seulement si Cloudflare sert déjà, fichier par fichier, ce qui a été construit. S'il ne s'active pas ou sert autre
+  chose, l'ancien enregistrement DNS est remis. Répétition sans toucher à `www` : `deploy-website.yml --limit www -e website_hostname=<essai>.<domaine>`,
+  puis `remove-website.yml --limit www` avec le même nom et `-e website_drop_app_pages=true`.
+- **Pages légales des applications** (`website_apps`) : elles partent avec le site, une publication Pages remplaçant tout. Après les avoir
+  modifiées dans leur projet, rejouer `deploy-website.yml`.
+- **Domaine nu** : toujours redirigé par les proxies (vhost `www.conf`, certificat `apex.<domaine>`).
+- **Archives** : chaque version publiée dans `backups/website/` (poste, hors de git, 20 gardées).
+- **Supervision** (`ServiceDown` / `ServiceCheckFailing`, `service="website"`) : chaque proxy lit le site comme un visiteur, page par page, et
+  compare le contenu à ce qui a été construit (sondes « contenu de … ») : c'est ainsi que se voit une altération, le site étant hors du
+  parc. AgentHub reçoit ces alertes sous le nom que Prometheus donne à la machine (`monitor` pour proxy1, `proxy3`).
+- **Ancien hébergement** : la copie d'avant la bascule reste sur les proxies comme solution de secours (`/var/www/website`, surveillée par
+  `website_altered` de la veille d'intrusion), à retirer une fois Cloudflare Pages éprouvé (`docs/avant-ouverture-public.md`).
+- **Répertoire des applications** (`update-apps-index.yml`) : page privée, entrée `wwwapps`, vhost `wwwapps.conf`.
+- **Mode d'accès** : poser `access_mode_local` dans CHAQUE `location` d'un vhost qui mêle public et privé. Un `set` Jinja déborde sur les
+  suivantes : du 19/11 au 30/12/2026, le `private` de `/apps/` a fermé tout le site au public.
 
 # BTCPay Server (famille `btcpay`, papanglabs)
 

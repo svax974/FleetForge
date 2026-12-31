@@ -184,7 +184,7 @@ fn get_service_label(service_name: &str) -> (String, String) {
         "docker-repo" => "Registre Docker privé.",
         "install-cert" => "Certificats Let's Encrypt.",
         "backup" => "Sauvegardes off-host (BRK, TimescaleDB, PostgreSQL, SQLite).",
-        "website" => "Site public statique, servi par les proxies.",
+        "website" => "Site public statique, servi par Cloudflare Pages.",
         "wordpress" => "CMS WordPress.",
         "ollama" => "Runtime de serving de modèles IA.",
         "llamacpp" => "Moteur d'inférence LLM llama.cpp (llama-server).",

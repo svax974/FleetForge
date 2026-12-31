@@ -1,5 +1,6 @@
 ---
-website_root: /var/www/website
 website_state_dir: /var/lib/website
-website_entry: www
-website_apex_domain: "{{ hostvars[website_entry].website_apex | default('') }}"
+# Copie du site laissée sur les proxies par l'hébergement d'avant Cloudflare Pages.
+website_root: /var/www/website
+website_pages_root: /var/www/website-pages
+website_apex_domain: "{{ hostvars['www'].website_apex | default('') }}"

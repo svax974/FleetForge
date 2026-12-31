@@ -1,4 +1,5 @@
 ---
+# Joué sur les PROXIES, qui redirigent le domaine nu vers le nom public (le certificat du parc, `*.<zone>`, ne le couvre pas).
 # Même jeton et même défi DNS-01 que le wildcard du parc (cert-install a posé certbot et `cloudflare_<zone>.ini`).
 - name: Check the bare domain is a zone of this parc
   ansible.builtin.assert:

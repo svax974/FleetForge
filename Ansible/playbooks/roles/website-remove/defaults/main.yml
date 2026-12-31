@@ -1,5 +1,3 @@
 ---
-website_entry: www
-# Pages légales d'applications publiées sous le MÊME nom (site-pages-install) : retirer le vhost les met hors ligne.
-website_pages_root: /var/www/website-pages
+# Le site porte les pages légales des applications, que les stores exigent : le mettre hors ligne les retire aussi.
 website_drop_app_pages: false

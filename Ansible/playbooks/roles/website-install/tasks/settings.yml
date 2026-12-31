@@ -1,0 +1,22 @@
+---
+- name: Check the site settings
+  ansible.builtin.assert:
+    that:
+      - "'website' in (ansible_roles | default([]))"
+      - website_hostname | default('') is match('^[a-z0-9-]+([.][a-z0-9-]+)+(?!(?s:.))')
+      - website_hostname.endswith('.' ~ domain_name)
+      - website_pages_project is match('^[a-z0-9][a-z0-9-]{0,56}(?!(?s:.))')
+      - website_pages_branch is match('^[a-z0-9][a-z0-9-]{0,27}(?!(?s:.))')
+      - (website_pages_branch == 'main') != (website_preview | bool)
+    fail_msg: >-
+      L'entrée du site doit porter `ansible_roles: [website]` et `website_hostname: <nom>.{{ domain_name }}` ; `main` est la branche de
+      production, réservée à deploy-website.yml.
+    quiet: true
+
+- name: Check the Cloudflare Pages token
+  ansible.builtin.assert:
+    that: website_pages_token | length > 0
+    fail_msg: >-
+      Il manque `cloudflare_pages_token` dans group_vars/{{ parc_name }}.yml : jeton Cloudflare, droit « Cloudflare Pages : Modifier », chiffré
+      dans le coffre.
+    quiet: true

@@ -1,6 +1,6 @@
 ---
-# Supervision du site public, sur CHAQUE proxy qui le sert : `service_up{service="website"}`, une sonde par page et la
-# version servie. L'intégrité des fichiers est relevée par la veille d'intrusion (deploy-intrusion-watch.yml, voir watch.yml).
+# Supervision du site public. Il est hébergé hors du parc : ce sont les PROXIES, deux points de vue extérieurs, qui le lisent comme un
+# visiteur. `service_up{service="website"}`, une sonde par page, et la comparaison du contenu à ce qui a été construit.
 # Cible Prometheus et ouverture ufw du scrape (9110) : celles de `svcprobe-install`.
 #   ./play.sh <parc> deploy-website.yml --tags monitoring
 - name: Ensure the shared probe is installed
@@ -9,10 +9,46 @@
     public: true
   tags: [monitoring]
 
+- name: Create the directory of the expected fingerprints
+  ansible.builtin.file:
+    path: "{{ webmon_manifest | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+  tags: [monitoring]
+
+# Connues seulement quand le site vient d'être publié : un rejeu `--tags monitoring` garde celles qui sont en place.
+- name: Write the expected fingerprints
+  ansible.builtin.copy:
+    content: "{{ hostvars[website_entry].website_manifest }}"
+    dest: "{{ webmon_manifest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+  when: hostvars[website_entry].website_manifest is defined
+  tags: [monitoring]
+
+- name: Look for the expected fingerprints
+  ansible.builtin.stat:
+    path: "{{ webmon_manifest }}"
+  register: webmon_manifest_stat
+  tags: [monitoring]
+
+- name: Refuse a probe that could not compare the content
+  ansible.builtin.assert:
+    that: webmon_manifest_stat.stat.exists
+    fail_msg: "Aucune empreinte sur {{ inventory_hostname }} ({{ webmon_manifest }}) : jouer deploy-website.yml en entier, sans --tags."
+    quiet: true
+  when: not ansible_check_mode
+  tags: [monitoring]
+
 - name: Deploy the site metric collector
   ansible.builtin.copy:
-    src: website-metrics.sh
-    dest: "{{ svcprobe_lib_dir }}/website-metrics.sh"
+    src: website-metrics.py
+    dest: "{{ svcprobe_lib_dir }}/website-metrics.py"
     owner: root
     group: root
     mode: "0755"
@@ -29,17 +65,25 @@
   become: true
   tags: [monitoring]
 
-# svcprobe garde ses résultats 10 s en cache : attendre leur expiration avant de conclure.
+- name: Remove the collector of the former hosting
+  ansible.builtin.file:
+    path: "{{ svcprobe_lib_dir }}/website-metrics.sh"
+    state: absent
+  become: true
+  tags: [monitoring]
+
+# svcprobe garde ses résultats 10 s en cache, et le DNS de la machine peut garder l'ancienne adresse cinq minutes.
 - name: Verify what the probe sees
   ansible.builtin.uri:
     url: "http://127.0.0.1:{{ svcprobe_listen_port }}/metrics"
     return_content: true
   register: webmon_probe
-  retries: 6
-  delay: 5
+  retries: 40
+  delay: 10
   until: >-
     'service_up{service="website"} 1' in (webmon_probe.content | default(''))
-    and 'website_release_info{' in (webmon_probe.content | default(''))
+    and 'check="contenu de /"} 1' in (webmon_probe.content | default(''))
+    and webmon_probe.content.split('\n') | select('search', '^service_check_up.service="website".* 0$') | list | length == 0
   changed_when: false
   when: not ansible_check_mode
   tags: [monitoring]
@@ -47,33 +91,6 @@
 - name: Report the probe result
   ansible.builtin.debug:
     msg: "{{ webmon_probe.content.split('\n') | select('search', '^(service_(up|check).*service=\"website\"|website_)') | list }}"
-  when: not ansible_check_mode
-  tags: [monitoring]
-
-# Un relevé de plus, tout de suite : le dernier date d'avant la publication.
-- name: Run the intrusion watch on what is now served
-  ansible.builtin.systemd:
-    name: intrusion-watch.service
-    state: started
-  become: true
-  when: not ansible_check_mode
-  tags: [monitoring]
-
-- name: Read its finding
-  ansible.builtin.include_tasks:
-    file: watch.yml
-    apply:
-      tags: [monitoring]
-  tags: [monitoring]
-
-- name: Check the intrusion watch finds the site intact
-  ansible.builtin.assert:
-    that: webmon_intrusion.stdout | trim == 'intrusion_findings{kind="website_altered"} 0'
-    fail_msg: >-
-      Constat d'altération du site en cours sur {{ inventory_hostname }} (détail : verbe `security`, ou /var/lib/fleet-intrusion/report.json).
-      Republier répare les fichiers, pas le constat : une fois vérifié,
-      deploy-intrusion-watch.yml --limit {{ inventory_hostname }} -e intrusion_accept=true.
-    quiet: true
   when: not ansible_check_mode
   tags: [monitoring]
 

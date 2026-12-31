@@ -1,11 +1,25 @@
 ---
-# Tout ce que fait remove-website.yml, plus les versions publiées, leurs empreintes et le certificat du domaine nu.
-# Les sources (poste de contrôle), les sauvegardes locales et l'enregistrement DNS ne sont pas touchés.
+# Tout ce que fait remove-website.yml, plus le projet Cloudflare Pages, les empreintes et le certificat du domaine nu.
+# Les sources et les archives locales ne sont pas touchées.
 #
 #   ./play.sh web3c purge-website.yml
 - name: Purge the website
+  hosts: www
+  connection: local
+  gather_facts: false
+  become: false
+  vars:
+    ansible_become: false
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+  roles:
+    - website-purge
+
+- name: Purge what the site leaves on the proxies
   hosts: proxies
   remote_user: "{{ remote_username }}"
   become: true
-  roles:
-    - website-purge
+  tasks:
+    - name: Purge the probe, the vhost and the files
+      ansible.builtin.include_role:
+        name: website-purge
+        tasks_from: proxies

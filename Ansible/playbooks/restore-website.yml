@@ -1,13 +1,16 @@
 ---
-# Remet une version du site en service sur tous les proxies, sans reconstruire.
+# Republie une version archivée du site (Ansible/backups/website/, 20 gardées), sans reconstruire.
 #
-#   ./play.sh web3c restore-website.yml -e website_release=<empreinte>                  # encore présente sur les proxies
-#   ./play.sh web3c restore-website.yml -e website_restore_file=$PWD/backups/website/website_<date>_<empreinte>.tar.gz
-#   … -e website_restore_app_pages=true                                                 # et les pages des applications
+#   ./play.sh web3c restore-website.yml -e website_release=<identifiant>
+#   ./play.sh web3c restore-website.yml -e website_restore_file=<chemin>/website_<date>_<identifiant>.tar.gz
 - name: Restore the website
-  hosts: proxies
-  remote_user: "{{ remote_username }}"
-  become: true
+  hosts: www
+  connection: local
+  gather_facts: false
+  become: false
+  vars:
+    ansible_become: false
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
   roles:
     - website-restore
 

@@ -1,12 +1,9 @@
 ---
-# Aperçu du site public sur Cloudflare Pages : crée le projet s'il manque, publie sur la branche `apercu`, vérifie le contenu
-# servi. Ne touche NI au nom public, NI aux proxies : www.<domaine> reste servi par deploy-website.yml.
+# Aperçu du site public sur Cloudflare Pages : même chaîne que deploy-website.yml (construction, publication, comparaison de chaque
+# fichier servi), sur la branche `apercu`, jamais indexée. Ne touche NI au nom public, NI aux proxies.
 #
-#   ./play.sh web3c publish-website-preview.yml --check                                    # construit et assemble, n'envoie rien
+#   ./play.sh web3c publish-website-preview.yml --check
 #   ./play.sh web3c publish-website-preview.yml -e website_allow_incomplete_legal=true     # mention légale manquante
-#
-# Exige `cloudflare_pages_token` (coffre du parc) : jeton Cloudflare, droit unique « Compte > Cloudflare Pages > Modifier ».
-# L'entrée du site apporte les variables du parc ; tout s'exécute sur le poste de contrôle, aucune connexion.
 - name: Aperçu du site sur Cloudflare Pages
   hosts: www
   connection: local
@@ -16,4 +13,5 @@
     ansible_become: false
     ansible_python_interpreter: "{{ ansible_playbook_python }}"
   roles:
-    - website-pages-setup
+    - role: website-install
+      website_preview: true

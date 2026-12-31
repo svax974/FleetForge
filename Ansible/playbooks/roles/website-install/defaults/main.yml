@@ -1,23 +1,40 @@
 ---
-# Site public STATIQUE, servi par le nginx de chaque proxy : aucun port, aucun amont, aucun langage exécuté côté serveur.
-# Le rôle se joue sur le groupe `proxies` et lit l'entrée dédiée du site (`website_entry`) par `hostvars`.
-
-# Entrée d'inventaire du site : `proxy_hostname` (nom public), `access_mode`, `website_apex`, `website_extra_paths`.
-website_entry: www
+# Site public STATIQUE sur Cloudflare Pages. Se joue sur l'entrée du site (`www`), en local : aucune machine du parc n'est touchée.
 
 # Sources du site sur le poste de contrôle (projet Astro, `package-lock.json` exigé).
 website_workspace: "{{ lookup('env', 'WEBSITE_WORKSPACE') | default(lookup('env', 'HOME') ~ '/Dev/Apps/web3c-site', true) }}"
-
-# <racine>/releases/<empreinte>/ et <racine>/current (lien, bascule atomique). Tout appartient à root : nginx lit, n'écrit pas.
-website_root: /var/www/website
-# Empreintes attendues de chaque version, HORS de la racine web (lues par website-monitoring).
-website_state_dir: /var/lib/website
-# Versions conservées sur chaque proxy (retour arrière immédiat : restore-website.yml -e website_release=<empreinte>).
-website_keep_releases: 5
-
 # Mise en ligne avec une mention légale obligatoire absente : dérogation explicite, jamais par défaut.
 website_allow_incomplete_legal: false
 
-# Domaine nu redirigé vers le nom public (`website_apex` de l'entrée, vide : rien). Le certificat du parc est un `*.<zone>`,
-# qui ne couvre PAS le domaine nu : il lui faut le sien (`apex.<zone>`), jamais mêlé au wildcard de tous les vhosts.
-website_apex_domain: "{{ hostvars[website_entry].website_apex | default('') }}"
+# Aperçu : branche `apercu` du projet, jamais indexée, le nom public n'est pas touché (publish-website-preview.yml).
+website_preview: false
+# Projet Pages, créé s'il manque. `main` est sa branche de production, la seule que sert le nom public.
+website_pages_project: web3c-site
+website_pages_branch: "{{ 'apercu' if website_preview | bool else 'main' }}"
+
+# Jeton d'API dédié, droit unique « Compte > Cloudflare Pages > Modifier » (coffre du parc). La zone et le DNS se lisent avec le jeton du parc.
+website_pages_token: "{{ cloudflare_pages_token | default('') }}"
+website_dns_token: "{{ cloudflare_token | default('') }}"
+website_wrangler: [npx, --yes, wrangler@4.177.0]
+
+# Pages légales des applications, servies sous le même nom : les stores exigent ces adresses. Une publication Pages remplace TOUT le
+# site, elles partent donc avec lui : après une modification dans le projet d'une application, rejouer deploy-website.yml.
+website_apps:
+  - src: "{{ lookup('env', 'VXIPTV_WORKSPACE') | default(lookup('env', 'HOME') ~ '/Dev/Apps/vxiptv-workspace', true) }}/docs/legal"
+    dest: vxiptv
+  - src: "{{ lookup('env', 'SOSIMPLEBANK_WORKSPACE') | default(lookup('env', 'HOME') ~ '/Dev/Apps/sosimplebank-workspace', true) }}/apps/sosimplebank/public/legal"
+    dest: sosimplebank/legal
+    replace: { regexp: 'href="/legal/', replace: 'href="/sosimplebank/legal/' }
+website_app_files:
+  - { src: "{{ website_apps[0].src }}/support.html", dest: vxiptv/index.html }
+  - { src: "{{ website_apps[0].src | dirname }}/store/demo-playlist.m3u", dest: vxiptv/demo-playlist.m3u }
+
+# Chaque version publiée est archivée sur le poste de contrôle, hors de git : restore-website.yml la republie sans reconstruire.
+website_backup_dir: "{{ playbook_dir }}/../backups/website"
+website_backup_keep: 20
+
+# Attente de l'activation du nom chez Cloudflare (tours de 5 s). Au-delà, l'ancien enregistrement DNS est remis.
+website_domain_retries: 36
+
+# Surchargée seulement pour tester contre un serveur factice.
+website_cloudflare_api: "https://api.cloudflare.com/client/v4"

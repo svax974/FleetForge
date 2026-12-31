@@ -1,0 +1,60 @@
+---
+- name: Read the zone and the account that owns it
+  ansible.builtin.uri:
+    url: "{{ website_cloudflare_api }}/zones?name={{ domain_name }}"
+    headers:
+      Authorization: "Bearer {{ website_dns_token }}"
+  register: website_zone
+  no_log: true
+  changed_when: false
+  check_mode: false
+
+- name: Keep the zone and the account
+  ansible.builtin.set_fact:
+    website_zone_id: "{{ (website_zone.json.result | first).id }}"
+    website_account: "{{ (website_zone.json.result | first).account.id }}"
+  no_log: true
+
+- name: Keep the address of the project in the API
+  ansible.builtin.set_fact:
+    website_project_url: "{{ website_cloudflare_api }}/accounts/{{ website_account }}/pages/projects/{{ website_pages_project }}"
+  no_log: true
+
+- name: Look up the Pages project
+  ansible.builtin.uri:
+    url: "{{ website_project_url }}"
+    headers:
+      Authorization: "Bearer {{ website_pages_token }}"
+    status_code: [200, 403, 404]
+  register: website_project
+  no_log: true
+  changed_when: false
+  check_mode: false
+
+- name: Refuse a token without the Pages permission
+  ansible.builtin.assert:
+    that: website_project.status != 403
+    fail_msg: "Cloudflare refuse `cloudflare_pages_token` (403) : il lui faut le droit « Compte > Cloudflare Pages > Modifier » sur le compte de {{ domain_name }}."
+    quiet: true
+
+- name: Create the Pages project
+  ansible.builtin.uri:
+    url: "{{ website_project_url | dirname }}"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ website_pages_token }}"
+    body_format: json
+    body:
+      name: "{{ website_pages_project }}"
+      production_branch: main
+  register: website_project_created
+  no_log: true
+  changed_when: true
+  when: website_project.status == 404 and website_project_create | default(true)
+
+# Cloudflare allonge le nom d'un suffixe s'il est déjà pris sur un autre compte : lu, jamais déduit.
+- name: Keep the pages.dev name of the project
+  ansible.builtin.set_fact:
+    website_pages_target: >-
+      {{ (website_project_created.json | default({}, true) if website_project.status == 404 else website_project.json).result.subdomain
+         | default(website_pages_project ~ '.pages.dev') }}

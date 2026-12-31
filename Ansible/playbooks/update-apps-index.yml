@@ -4,13 +4,13 @@
 # Copyright © 2025 Stéphane VAXELAIRE
 # SPDX-License-Identifier: MIT — see LICENSE
 #
-# Répertoire des applications du parc : régénère la page statique servie sous `www.<domaine>/apps/`.
+# Répertoire des applications du parc : régénère la page statique, et la publie sous le nom de l'entrée `wwwapps` (privée).
+# Un parc sans cette entrée n'a que la page : ni nom, ni vhost.
 #
 #   ./play.sh <parc> update-apps-index.yml
 #
 # Joué aussi par `deploy-webapp.yml`, `remove-webapp.yml` et `purge-webapp.yml` (tag `apps-index`) : la page suit
-# l'inventaire au même passage. Le fichier est déposé sur TOUS les proxies (le vhost y est partout), même si le nom
-# `www` ne pointe aujourd'hui que sur l'un d'eux.
+# l'inventaire au même passage. Le fichier est déposé sur TOUS les proxies, le vhost y est partout.
 - name: Applications index
   hosts: proxies
   remote_user: "{{ remote_username }}"
@@ -19,3 +19,29 @@
   tags: [apps-index]
   roles:
     - apps-index
+
+- name: Applications index, public name
+  hosts: wwwapps
+  remote_user: "{{ remote_username }}"
+  gather_facts: false
+  tasks:
+    - name: Ensure the CNAME to the proxy front
+      ansible.builtin.include_role:
+        name: cloudflare-dns-update
+        tasks_from: cnames
+      vars:
+        cfdns_cname_scope: ["{{ inventory_hostname }}"]
+
+- name: Applications index, vhost
+  hosts: proxies
+  remote_user: "{{ remote_username }}"
+  become: true
+  tags: [proxy-conf]
+  tasks:
+    - name: Deploy just the wwwapps vhost
+      ansible.builtin.include_role:
+        name: proxy-update
+        tasks_from: deploy-one-site
+      vars:
+        site: wwwapps.conf
+      when: "'wwwapps' in groups['all']"

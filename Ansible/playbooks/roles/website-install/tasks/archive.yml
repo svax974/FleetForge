@@ -1,0 +1,26 @@
+---
+- name: Create the local backup directory
+  ansible.builtin.file:
+    path: "{{ website_backup_dir }}"
+    state: directory
+    mode: "0700"
+
+- name: Look for this release among the archives
+  ansible.builtin.find:
+    paths: "{{ website_backup_dir }}"
+    patterns: "website_*.tar.gz"
+  register: website_archives
+
+- name: Archive the release
+  ansible.builtin.copy:
+    src: "{{ website_pack_dir.path }}/site.tar.gz"
+    # `now()` et non `ansible_date_time`, mis en cache : deux publications proches porteraient le même nom.
+    dest: "{{ website_backup_dir }}/website_{{ now(fmt='%Y%m%dT%H%M%S') }}_{{ website_release_id }}.tar.gz"
+    mode: "0600"
+  when: website_archives.files | selectattr('path', 'search', '_' ~ website_release_id ~ '[.]tar[.]gz') | list | length == 0
+
+- name: Remove the oldest archives
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ (website_archives.files | map(attribute='path') | sort(reverse=true))[(website_backup_keep | int):] }}"

@@ -1,0 +1,116 @@
+---
+# Attache le nom public au projet, puis fait pointer le DNS dessus. Si Cloudflare n'active pas le nom ou ne sert pas ce qui a été
+# construit, l'ancien enregistrement est remis : le nom retourne là où il était. Déjà en place : rien ne bouge.
+- name: Look up the public name on the project
+  ansible.builtin.uri:
+    url: "{{ website_project_url }}/domains/{{ website_hostname }}"
+    headers:
+      Authorization: "Bearer {{ website_pages_token }}"
+    status_code: [200, 404]
+  register: website_domain
+  no_log: true
+  changed_when: false
+  check_mode: false
+
+- name: Read the DNS records of the public name
+  ansible.builtin.uri:
+    url: "{{ website_cloudflare_api }}/zones/{{ website_zone_id }}/dns_records?name={{ website_hostname }}"
+    headers:
+      Authorization: "Bearer {{ website_dns_token }}"
+  register: website_dns
+  no_log: true
+  changed_when: false
+  check_mode: false
+
+- name: Keep the record that is in place
+  ansible.builtin.set_fact:
+    website_dns_previous: "{{ website_dns.json.result | selectattr('type', 'in', ['A', 'AAAA', 'CNAME']) | list }}"
+
+- name: Refuse a name that is not a plain alias
+  ansible.builtin.assert:
+    that:
+      - website_dns_previous | length <= 1
+      - website_dns_previous | rejectattr('type', 'equalto', 'CNAME') | list | length == 0
+    fail_msg: "{{ website_hostname }} porte autre chose qu'un seul CNAME : à corriger à la main, ce rôle ne saurait pas le remettre en cas d'échec."
+    quiet: true
+
+- name: Say what will change
+  ansible.builtin.debug:
+    msg: >-
+      {{ website_hostname }} : {{ website_dns_previous[0].content if website_dns_previous else 'aucun enregistrement' }} → {{ website_pages_target }}
+      {{ '(déjà en place)' if website_dns_previous and website_dns_previous[0].content == website_pages_target else '' }}
+
+- name: Attach the public name to the project
+  ansible.builtin.uri:
+    url: "{{ website_project_url }}/domains"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ website_pages_token }}"
+    body_format: json
+    body:
+      name: "{{ website_hostname }}"
+  no_log: true
+  changed_when: true
+  when: website_domain.status == 404
+
+- name: Move the public name
+  when: not ansible_check_mode
+  block:
+    - name: Point the DNS at the project
+      ansible.builtin.include_tasks: dns-record.yml
+      vars:
+        website_dns_content: "{{ website_pages_target }}"
+        website_dns_proxied: true
+        website_dns_state: present
+
+    # PATCH relance la validation, que Cloudflare espace de plus en plus tant que le DNS ne pointait pas sur le projet.
+    - name: Ask Cloudflare to validate the name now
+      ansible.builtin.uri:
+        url: "{{ website_project_url }}/domains/{{ website_hostname }}"
+        method: PATCH
+        headers:
+          Authorization: "Bearer {{ website_pages_token }}"
+        body_format: json
+        body: {}
+      no_log: true
+      changed_when: false
+      when: website_domain.status == 404 or website_domain.json.result.status != 'active'
+
+    - name: Wait for Cloudflare to activate the name
+      ansible.builtin.uri:
+        url: "{{ website_project_url }}/domains/{{ website_hostname }}"
+        headers:
+          Authorization: "Bearer {{ website_pages_token }}"
+      register: website_domain_state
+      no_log: true
+      retries: "{{ website_domain_retries }}"
+      delay: 5
+      until: website_domain_state.json.result.status | default('') == 'active'
+
+    # Par une adresse de Cloudflare demandée à son propre résolveur : le DNS du poste peut garder l'ancienne réponse cinq minutes.
+    - name: Compare what the public name serves with what was built
+      ansible.builtin.command:
+        argv: >-
+          {{ [ansible_playbook_python, '-I', website_checker, '--all', website_pack_dir.path ~ '/manifest.sha256', website_hostname, '--fresh-dns'] }}
+      vars:
+        website_checker: "{{ role_path }}/../website-monitoring/files/website-metrics.py"
+      register: website_public
+      retries: 12
+      delay: 5
+      until: website_public.rc == 0
+      changed_when: false
+  rescue:
+    - name: Put the previous record back
+      ansible.builtin.include_tasks: dns-record.yml
+      vars:
+        website_dns_content: "{{ website_dns_previous[0].content if website_dns_previous else website_pages_target }}"
+        website_dns_proxied: "{{ website_dns_previous[0].proxied if website_dns_previous else true }}"
+        website_dns_state: "{{ 'present' if website_dns_previous else 'absent' }}"
+
+    - name: Say why the name did not move
+      ansible.builtin.fail:
+        msg: >-
+          {{ website_hostname }} n'a pas pu passer sur Cloudflare Pages, l'enregistrement d'avant est remis
+          ({{ website_dns_previous[0].content if website_dns_previous else 'aucun' }}).
+          État du nom chez Cloudflare : {{ website_domain_state.json.result.status | default('inconnu') }}.
+          {{ (website_public.stdout_lines | default([]))[:10] | join(' ; ') }}

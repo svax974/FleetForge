@@ -1,16 +1,16 @@
 ---
 website_entry: www
-website_root: /var/www/website
-# Métriques de la veille d'intrusion, dont `website_altered` (écart entre les fichiers servis et la version déployée).
-webmon_intrusion_metrics: "{{ node_exporter_textfile_dir | default('/var/lib/node_exporter/textfile_collector') }}/intrusion_watch.prom"
-webmon_hostname: "{{ hostvars[website_entry].proxy_hostname }}"
-# Pages sondées, chacune comme un visiteur : l'adresse de boucle locale n'est dans aucune liste blanche, un filtre posé
-# par erreur sur le site public se voit donc (403) — ce que ne montre ni la whitelist ni la vue d'un opérateur.
-webmon_paths: "{{ ['/en/', '/mentions-legales/'] + (hostvars[website_entry].website_extra_paths | default([])) }}"
-# Domaine nu (redirigé vers le nom public) : son certificat et son vhost sont à part, il peut tomber seul.
+# Nom public, et empreintes de ce qui a été publié (posées par le même déploiement, voir website-install/tasks/publish.yml).
+webmon_hostname: "{{ hostvars[website_entry].website_hostname }}"
+webmon_manifest: /var/lib/website/pages.sha256
+# Pages lues comme un visiteur, par le DNS, et comparées à ce qui a été construit. Une adresse en `.html` est redirigée par Pages vers la
+# même sans extension : les deux sont sondées, la première parce qu'elle est donnée aux stores, la seconde pour son contenu.
+webmon_paths: >-
+  {%- set extra = hostvars[website_entry].website_extra_paths | default([]) -%}
+  {{ (['/', '/en/', '/mentions-legales/'] + extra + (extra | map('regex_replace', '[.]html$', '') | list)) | unique }}
+# Domaine nu, redirigé vers le nom public par les proxies : son certificat et son vhost sont à part, il peut tomber seul. Chaque
+# proxy se lit lui-même par la boucle locale, puis lit les autres par leur adresse publique : un port 443 fermé chez l'hébergeur se voit.
 webmon_apex: "{{ hostvars[website_entry].website_apex | default('') }}"
-# Vue de l'EXTÉRIEUR : les sondes ci-dessus passent par la boucle locale et ne voient ni un port 443 fermé chez l'hébergeur, ni un
-# nom qui ne se résout plus. Chaque proxy interroge donc les autres par leur adresse publique, et le nom public par le DNS.
 webmon_peers: >-
   {%- set out = [] -%}
   {%- for p in groups['proxies'] if hostvars[p].ansible_host != ansible_host and not (hostvars[p].disabled | default(false) | bool) -%}

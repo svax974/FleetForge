@@ -309,16 +309,11 @@ fn get_role_metadata(name: &str) -> (String, String) {
         "docker-repo-purge" => ("Purge registre Docker".into(), "Supprime le conteneur du registre et toutes les images stockées.".into()),
 
         // WordPress
-        "site-pages-install" => ("Pages statiques du site".into(), "Publie des fichiers statiques (docs légaux d'une application) sur chaque proxy, dans un sous-dossier servi par le vhost du site public.".into()),
-        "site-pages-remove" => ("Suppression pages statiques".into(), "Supprime le sous-dossier publié par site-pages-install.".into()),
-        "site-pages-purge" => ("Purge pages statiques".into(), "Identique à la suppression (aucune donnée hors du dossier).".into()),
-        "website-install" => ("Installation site public".into(), "Construit et contrôle le site statique sur le poste, le publie sur chaque proxy (versions datées par empreinte, bascule par lien) et émet le certificat du domaine nu.".into()),
-        "website-pages-setup" => ("Aperçu site public (Cloudflare Pages)".into(), "Assemble le site et les pages des applications, crée le projet Pages s'il manque, publie un aperçu et compare ce qu'il sert à ce qui a été construit.".into()),
-        "website-monitoring" => ("Supervision site public".into(), "Sonde le site comme un visiteur sur chaque proxy, et de l'extérieur (autres proxies, DNS, domaine nu), publie la version servie et vérifie que la veille d'intrusion couvre ses fichiers.".into()),
-        "website-remove" => ("Suppression site public".into(), "Retire le vhost et la sonde ; versions publiées conservées.".into()),
-        "website-purge" => ("Purge site public".into(), "Retire tout : vhost, sonde, versions, empreintes et certificat du domaine nu.".into()),
-        "website-backup" => ("Sauvegarde site public".into(), "Archive la version servie et les pages des applications sur le poste de contrôle.".into()),
-        "website-restore" => ("Restauration site public".into(), "Remet en service une version présente sur les proxies ou une archive.".into()),
+        "website-install" => ("Publication site public".into(), "Construit et contrôle le site statique sur le poste, le publie sur Cloudflare Pages (projet créé s'il manque), compare ce qui est servi, déplace le nom public avec retour automatique, archive la version.".into()),
+        "website-monitoring" => ("Supervision site public".into(), "Depuis chaque proxy, lit le site comme un visiteur, compare son contenu à ce qui a été construit et sonde la redirection du domaine nu.".into()),
+        "website-remove" => ("Suppression site public".into(), "Détache le nom public de Cloudflare Pages, retire son DNS, la sonde et le vhost ; projet conservé.".into()),
+        "website-purge" => ("Purge site public".into(), "Retire tout : projet Cloudflare Pages, sonde, vhost, empreintes, ancienne copie des proxies et certificat du domaine nu.".into()),
+        "website-restore" => ("Restauration site public".into(), "Republie une version archivée sur le poste, après avoir vérifié que son contenu correspond à son identifiant.".into()),
         "wordpress-install" => ("Installation WordPress".into(), "Déploie Apache2, MySQL et WordPress avec configuration complète.".into()),
         "wordpress-security" => ("Sécurité WordPress".into(), "Filtre le port d'Apache (ufw) : proxies, vpns, Prometheus et whitelist.".into()),
         "wordpress-remove" => ("Suppression WordPress".into(), "Arrête et désinstalle Apache2/MySQL (fichiers et BDD préservés).".into()),
@@ -597,7 +592,7 @@ fn categorize(name: &str) -> String {
         "Blockchain".to_string()
     } else if name.starts_with("docker-") {
         "Docker".to_string()
-    } else if name.starts_with("website-") || name.starts_with("site-pages-") {
+    } else if name.starts_with("website-") {
         "Site web".to_string()
     } else if name.starts_with("wordpress-") {
         "WordPress".to_string()

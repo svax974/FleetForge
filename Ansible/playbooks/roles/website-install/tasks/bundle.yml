@@ -17,7 +17,7 @@
         src: "{{ item.src }}/"
         dest: "{{ _bundle }}/{{ item.dest }}/"
         mode: preserve
-      loop: "{{ website_pages_apps }}"
+      loop: "{{ website_apps }}"
       loop_control:
         label: "{{ item.dest }}"
       changed_when: false
@@ -27,7 +27,7 @@
         src: "{{ item.src }}"
         dest: "{{ _bundle }}/{{ item.dest }}"
         mode: preserve
-      loop: "{{ website_pages_app_files }}"
+      loop: "{{ website_app_files }}"
       loop_control:
         label: "{{ item.dest }}"
       changed_when: false
@@ -36,17 +36,17 @@
       ansible.builtin.find:
         paths: "{{ _bundle }}/{{ item.dest }}"
         patterns: "*.html"
-      loop: "{{ website_pages_apps | selectattr('replace', 'defined') | list }}"
+      loop: "{{ website_apps | selectattr('replace', 'defined') | list }}"
       loop_control:
         label: "{{ item.dest }}"
-      register: website_pages_rewritten
+      register: website_rewritten
 
     - name: Rewrite their links
       ansible.builtin.replace:
         path: "{{ item.1.path }}"
         regexp: "{{ item.0.item.replace.regexp }}"
         replace: "{{ item.0.item.replace.replace }}"
-      loop: "{{ website_pages_rewritten.results | subelements('files') }}"
+      loop: "{{ website_rewritten.results | subelements('files') }}"
       loop_control:
         label: "{{ item.1.path | basename }}"
       changed_when: false
@@ -55,6 +55,6 @@
 - name: Look for every page the inventory says must exist
   ansible.builtin.stat:
     path: "{{ website_pack_dir.path }}/bundle{{ item if item.endswith('.html') else item ~ '.html' }}"
-  loop: "{{ hostvars[website_entry].website_extra_paths | default([]) }}"
-  register: website_pages_required
-  failed_when: not website_pages_required.stat.exists
+  loop: "{{ website_extra_paths | default([]) }}"
+  register: website_required
+  failed_when: not website_required.stat.exists

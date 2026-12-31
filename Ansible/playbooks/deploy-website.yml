@@ -1,18 +1,20 @@
 ---
-# Site public de l'entreprise (www.<domaine>) : pages STATIQUES, construites sur le poste, servies par le nginx de chaque
-# proxy. Ni PHP, ni base, ni port ouvert, ni machine unique. Un seul passage : contrôle préalable, construction et
-# vérification, certificat du domaine nu, version publiée, DNS, vhost, sonde, règles d'alerte.
+# Site public de l'entreprise (www.<domaine>) : pages STATIQUES, construites et contrôlées sur le poste, servies par Cloudflare Pages.
+# Un seul passage : contrôle préalable, construction, publication, comparaison de chaque fichier servi, nom public, redirection du
+# domaine nu, sonde depuis les proxies, règles d'alerte.
 #
 #   ./play.sh web3c deploy-website.yml --check --diff
 #   ./play.sh web3c deploy-website.yml
-#   ./play.sh web3c deploy-website.yml --tags proxy-conf    # rejouer seulement le vhost
+#   ./play.sh web3c deploy-website.yml --tags proxy-conf    # rejouer seulement le vhost du domaine nu
 #   ./play.sh web3c deploy-website.yml --tags monitoring    # réarmer la supervision
+#   ./play.sh web3c publish-website-preview.yml             # aperçu, sans toucher au nom public
 #
-# Sources : $WEBSITE_WORKSPACE (défaut ~/Dev/Apps/web3c-site). Entrée d'inventaire `www`, famille `website`.
-# Exige la veille d'intrusion à jour sur les proxies (deploy-intrusion-watch.yml --limit proxies) : elle surveille les fichiers servis.
+# Sources : $WEBSITE_WORKSPACE (défaut ~/Dev/Apps/web3c-site) et les pages légales des applications (website_apps), qui partent avec
+# le site : après les avoir modifiées, rejouer ce playbook. Entrée d'inventaire `www`, famille `website`.
 # Refusé si une mention légale obligatoire manque (dérogation : -e website_allow_incomplete_legal=true).
-# Retour arrière : ./play.sh web3c restore-website.yml -e website_release=<empreinte affichée au déploiement>
-# Pages légales des applications, même nom : deploy-vxiptv-pages.yml, deploy-sosimplebank-pages.yml.
+# Le nom public ne bouge que si Cloudflare sert déjà ce qui a été construit ; en cas d'échec, l'ancien enregistrement DNS est remis.
+# Retour arrière : ./play.sh web3c restore-website.yml -e website_release=<identifiant affiché au déploiement>
+# Répétition sur un nom d'essai, sans toucher à www : --limit www -e website_hostname=<essai>.<domaine>, puis remove-website.yml de même.
 
 # ── Contrôle préalable (OBLIGATOIRE, voir CLAUDE.md) ───────────────────────
 - name: Contrôle préalable
@@ -23,40 +25,33 @@
       preflight_require_docker: false
 
 - name: Construction et publication du site
-  hosts: proxies
-  remote_user: "{{ remote_username }}"
-  become: true
-  pre_tasks:
-    # Tentatives contre le site et altération des fichiers servis : c'est la veille d'intrusion du proxy qui les relève, et elle,
-    # avec les alertes, que lit l'Infrastructure Manager d'AgentHub. VÉRIFIÉE, jamais posée ici : un compte d'automatisation
-    # à qui `*-intrusion-watch.yml` est refusé pourrait sinon la régler ou effacer ses constats par ce playbook.
-    - name: Check the intrusion watch can cover the site
-      ansible.builtin.include_role:
-        name: website-monitoring
-        tasks_from: watch
+  hosts: www
+  connection: local
+  gather_facts: false
+  become: false
+  vars:
+    ansible_become: false
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
   roles:
     - website-install
 
-# CNAME du nom public vers le front des proxies (idempotent).
-- name: Enregistrement DNS du site
-  hosts: www
-  remote_user: "{{ remote_username }}"
-  gather_facts: false
-  tasks:
-    - name: Ensure the site CNAME to the proxy front
-      ansible.builtin.include_role:
-        name: cloudflare-dns-update
-        tasks_from: cnames
-      vars:
-        cfdns_cname_scope: ["{{ inventory_hostname }}"]
-
-# Pousse SEULEMENT sites-enabled/www.conf (reload), APRÈS les fichiers et le certificat qu'il référence.
-- name: Vhost du site sur les proxies
+# Le domaine nu reste servi par les proxies, qui le redirigent vers le nom public.
+- name: Redirection du domaine nu
   hosts: proxies
   remote_user: "{{ remote_username }}"
   become: true
   tags: [proxy-conf]
   tasks:
+    - name: Request the certificate of the bare domain
+      ansible.builtin.include_role:
+        name: website-install
+        tasks_from: apex
+        apply:
+          tags: [proxy-conf]
+      vars:
+        website_apex_domain: "{{ hostvars['www'].website_apex | default('') }}"
+      when: website_apex_domain | length > 0
+
     - name: Deploy just the www vhost
       ansible.builtin.include_role:
         name: proxy-update
@@ -80,7 +75,7 @@
     - name: Check the website alert group is declared for this parc
       ansible.builtin.assert:
         that: "'website' in prom_alert_groups"
-        fail_msg: "Ajouter `website` à `prom_alert_groups` (group_vars/{{ parc_name }}.yml) : sans lui, l'altération du site ne sonnerait nulle part."
+        fail_msg: "Ajouter `website` à `prom_alert_groups` (group_vars/{{ parc_name }}.yml)."
         quiet: true
   roles:
     - prometheus-alerts-update

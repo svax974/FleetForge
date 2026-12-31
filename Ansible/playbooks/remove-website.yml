@@ -1,11 +1,25 @@
 ---
-# Met le site public hors ligne (vhost et sonde) ; les versions publiées restent sur les proxies.
-# REFUSÉ tant que des pages légales d'applications sont servies sous le même nom (-e website_drop_app_pages=true).
+# Met le site public hors ligne : nom détaché de Cloudflare Pages, DNS, sonde et redirection du domaine nu. Projet et versions conservés.
+# REFUSÉ sans -e website_drop_app_pages=true : le site porte aussi les pages légales des applications, exigées par les stores.
 #
 #   ./play.sh web3c remove-website.yml
 - name: Remove the website
+  hosts: www
+  connection: local
+  gather_facts: false
+  become: false
+  vars:
+    ansible_become: false
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+  roles:
+    - website-remove
+
+- name: Remove what the site leaves on the proxies
   hosts: proxies
   remote_user: "{{ remote_username }}"
   become: true
-  roles:
-    - website-remove
+  tasks:
+    - name: Remove the probe and the vhost
+      ansible.builtin.include_role:
+        name: website-remove
+        tasks_from: proxies

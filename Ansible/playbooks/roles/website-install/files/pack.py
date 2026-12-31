@@ -9,10 +9,9 @@
 
 Écrit `site.tar.gz` et `manifest.sha256` (format `sha256sum`), et imprime l'identifiant : le même contenu donne le même
 identifiant sur tout poste, donc un déploiement sans changement ne crée pas de version. Refuse tout ce qui n'est pas un
-fichier ordinaire (un lien symbolique livrerait un fichier du serveur) et tout nom hors d'un alphabet simple.
+fichier ordinaire (un lien symbolique livrerait un fichier du poste) et tout nom hors d'un alphabet simple.
 
-Tous les fichiers portent l'heure de l'empaquetage : nginx compose l'ETag de la date et de la taille, une date figée ferait
-garder au navigateur une page modifiée à taille égale. La même sur tous les proxies : l'ETag l'est donc aussi.
+L'archive est la copie de secours gardée sur le poste (restore-website.yml), les empreintes servent à vérifier ce que l'hébergeur sert.
 """
 
 import gzip

@@ -1,0 +1,86 @@
+---
+# Publie `<website_pack_dir>/bundle`. Partagé avec website-restore, qui y déplie une archive.
+- name: Pack the bundle
+  ansible.builtin.command:
+    argv: [python3, -I, "{{ role_path }}/files/pack.py", "{{ website_pack_dir.path }}/bundle", "{{ website_pack_dir.path }}"]
+  register: website_pack
+  check_mode: false
+  changed_when: false
+
+- name: Keep the release and its fingerprints
+  ansible.builtin.set_fact:
+    website_release_id: "{{ website_pack.stdout | trim }}"
+    # Lu aussi par website-monitoring, qui pose les empreintes attendues sur les proxies.
+    website_manifest: "{{ lookup('ansible.builtin.file', website_pack_dir.path ~ '/manifest.sha256') }}\n"
+
+- name: Refuse an unexpected release
+  ansible.builtin.assert:
+    that:
+      - website_release_id is match('^[0-9a-f]{16}(?!(?s:.))')
+      - website_expected_release | default(website_release_id, true) == website_release_id
+    fail_msg: "Version {{ website_release_id }} inattendue (attendue : {{ website_expected_release | default('16 caractères hexadécimaux', true) }})."
+    quiet: true
+
+- name: Find or create the Pages project
+  ansible.builtin.include_tasks: project.yml
+
+- name: Keep the address of the publication
+  ansible.builtin.set_fact:
+    website_pages_address: "{{ (website_pages_branch ~ '.') if website_preview | bool else '' }}{{ website_pages_target }}"
+
+- name: Upload the bundle
+  ansible.builtin.command:
+    argv: >-
+      {{ website_wrangler + ['pages', 'deploy', website_pack_dir.path ~ '/bundle', '--project-name', website_pages_project,
+         '--branch', website_pages_branch, '--commit-message', 'release ' ~ website_release_id, '--commit-dirty=true'] }}
+    chdir: "{{ website_pack_dir.path }}"
+  environment:
+    CLOUDFLARE_API_TOKEN: "{{ website_pages_token }}"
+    CLOUDFLARE_ACCOUNT_ID: "{{ website_account }}"
+    WRANGLER_SEND_METRICS: "false"
+  register: website_upload
+  changed_when: true
+
+# Chaque fichier servi, comparé à ce qui a été construit : AVANT de toucher au nom public. Le premier certificat d'un projet neuf
+# peut prendre deux minutes.
+- name: Compare what Cloudflare serves with what was built
+  ansible.builtin.command:
+    argv: >-
+      {{ [ansible_playbook_python, '-I', website_checker, '--all', website_pack_dir.path ~ '/manifest.sha256', website_pages_address] }}
+  vars:
+    website_checker: "{{ role_path }}/../website-monitoring/files/website-metrics.py"
+  register: website_served
+  retries: 15
+  delay: 10
+  until: website_served.rc == 0
+  changed_when: false
+
+- name: Read the headers of the publication
+  ansible.builtin.uri:
+    url: "{{ website_pages_url | default('https://' ~ website_pages_address) }}/"
+  register: website_headers
+  when: not ansible_check_mode
+
+- name: Check the headers
+  ansible.builtin.assert:
+    that:
+      - "website_headers.content_security_policy | default('') is search(\"script-src 'self';\")"
+      - website_headers.x_robots_tag | default('') is search('noindex')
+    fail_msg: "{{ website_pages_address }} : politique de contenu absente, ou adresse technique indexable (doublon du site pour les moteurs)."
+    quiet: true
+  when: not ansible_check_mode
+
+- name: Serve the public name from Cloudflare
+  ansible.builtin.include_tasks: domain.yml
+  when: not website_preview | bool
+
+- name: Keep a local copy of the release
+  ansible.builtin.include_tasks: archive.yml
+  when: not website_preview | bool
+
+- name: Give the address
+  ansible.builtin.debug:
+    msg: >-
+      {{ 'Simulation, rien n’a été envoyé.' if ansible_check_mode
+         else 'Aperçu : https://' ~ website_pages_address ~ '/ — le nom public n’a pas bougé.' if website_preview | bool
+         else 'En ligne : https://' ~ website_hostname ~ '/' }} Version {{ website_release_id }}.

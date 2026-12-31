@@ -1,5 +1,5 @@
 ---
-# Répertoire des applications du parc : une page statique, servie par les proxies sous `www.<domaine>/apps/`.
+# Répertoire des applications du parc : une page statique, servie par les proxies sous le nom de l'entrée `wwwapps`.
 #
 # Le contenu est DÉRIVÉ de l'inventaire à chaque déploiement (nom public `proxy_hostname` de chaque entrée, mode
 # d'accès) : la page se met à jour au déploiement, au retrait et à la purge d'une application, sans liste à tenir

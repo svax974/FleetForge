@@ -317,7 +317,7 @@ pub fn get_service_label(service_name: &str) -> (String, String) {
         "bitcoin-node"     => ("Nœud Bitcoin".into(),        "Nœud Bitcoin Core (RPC).".into()),
         "astar-node"       => ("Nœud Astar".into(),         "Nœud blockchain Astar.".into()),
         "ssl-certs"        => ("Certificats SSL".into(),     "Certificats Let's Encrypt.".into()),
-        "website"          => ("Site public".into(),         "Site statique servi par les proxies.".into()),
+        "website"          => ("Site public".into(),         "Site statique servi par Cloudflare Pages.".into()),
         "wordpress"        => ("WordPress".into(),           "CMS WordPress.".into()),
         "ssh"              => ("Sécurité SSH".into(),        "Durcissement de la configuration SSH.".into()),
         "firewall"         => ("Pare-feu".into(),            "Règles de pare-feu (UFW/iptables).".into()),

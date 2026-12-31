@@ -1,68 +1,76 @@
 ---
+# Republie une version archivée par deploy-website.yml, sans reconstruire : même contenu, donc même identifiant.
 - name: Check what to restore
   ansible.builtin.assert:
     that:
       - (website_release | string | length > 0) != (website_restore_file | length > 0)
       - website_release | string | length == 0 or website_release | string is match('^[0-9a-f]{16}(?!(?s:.))')
-      - website_restore_file | length == 0 or website_restore_file | basename is match('^website_[0-9]{8}T[0-9]{6}_[0-9a-f]{16}[.]tar[.]gz(?!(?s:.))')
-    fail_msg: >-
-      Donner SOIT -e website_release=<empreinte de 16 caractères>, SOIT -e website_restore_file=<chemin>/website_<date>_<empreinte>.tar.gz
-      (archive de backup-website.yml, non renommée).
+    fail_msg: "Donner SOIT -e website_release=<identifiant de 16 caractères>, SOIT -e website_restore_file=<archive>."
     quiet: true
 
-- name: Work out the release
+- name: List the archives
+  ansible.builtin.find:
+    paths: "{{ website_backup_dir }}"
+    patterns: "website_*.tar.gz"
+  register: website_restore_found
+
+- name: Choose the archive
   ansible.builtin.set_fact:
-    website_release_id: >-
-      {{ website_release | string if website_release | string | length > 0
-         else (website_restore_file | basename | regex_replace('^website_[0-9T]+_([0-9a-f]+)[.]tar[.]gz$', '\1')) }}
+    website_restore_archive: >-
+      {{ website_restore_file if website_restore_file | length > 0
+         else (website_restore_found.files | map(attribute='path') | select('search', '_' ~ website_release ~ '[.]tar[.]gz') | sort | last | default('')) }}
 
-- name: Put the release of the archive back on this proxy
-  when: website_restore_file | length > 0
-  block:
-    - name: Create the directories
-      ansible.builtin.file:
-        path: "{{ item }}"
-        state: directory
-        owner: root
-        group: root
-        mode: "0755"
-      loop:
-        - "{{ website_root }}/releases"
-        - "{{ website_state_dir }}/manifests"
-
-    - name: Remove an altered copy of this release
-      ansible.builtin.include_role:
-        name: website-install
-        tasks_from: reset-altered
-
-    # Seuls les chemins attendus sont extraits, quoi que contienne l'archive.
-    - name: Unpack the release and its fingerprints
-      ansible.builtin.unarchive:
-        src: "{{ website_restore_file }}"
-        dest: /
-        owner: root
-        group: root
-        include: >-
-          {{ [website_root ~ '/releases/' ~ website_release_id, website_state_dir ~ '/manifests/' ~ website_release_id ~ '.sha256']
-             | map('regex_replace', '^/', '') | list
-             + ([website_pages_root | regex_replace('^/', '')] if website_restore_app_pages | bool else []) }}
-
-- name: Look for the release on this proxy
-  ansible.builtin.stat:
-    path: "{{ website_state_dir }}/manifests/{{ website_release_id }}.sha256"
-  register: website_restore_manifest
-
-- name: Fail when this proxy does not hold the release
+- name: Check the archive
   ansible.builtin.assert:
-    that: website_restore_manifest.stat.exists or ansible_check_mode
-    fail_msg: "La version {{ website_release_id }} n'est pas sur {{ inventory_hostname }} : restaurer depuis une archive (website_restore_file)."
+    that: website_restore_archive | basename is match('^website_[0-9]{8}T[0-9]{6}_[0-9a-f]{16}[.]tar[.]gz(?!(?s:.))')
+    fail_msg: >-
+      Archive introuvable dans {{ website_backup_dir }}, ou renommée. Versions disponibles :
+      {{ website_restore_found.files | map(attribute='path') | map('basename') | sort | join(', ') | default('aucune', true) }}
     quiet: true
 
-- name: Serve the release
+- name: Check the site settings
   ansible.builtin.include_role:
     name: website-install
-    tasks_from: switch
+    tasks_from: settings
+    public: true
 
-- name: Report
-  ansible.builtin.debug:
-    msg: "{{ inventory_hostname }} sert la version {{ website_release_id }}."
+- name: Publish the archive
+  block:
+    - name: Create a local packing directory
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: website-
+      register: website_pack_dir
+      check_mode: false
+      changed_when: false
+
+    - name: Create the bundle directory
+      ansible.builtin.file:
+        path: "{{ website_pack_dir.path }}/bundle"
+        state: directory
+        mode: "0755"
+      check_mode: false
+      changed_when: false
+
+    - name: Unpack the archive
+      ansible.builtin.command:
+        argv: [tar, --extract, --gzip, "--file={{ website_restore_archive }}", "--directory={{ website_pack_dir.path }}/bundle"]
+      check_mode: false
+      changed_when: false
+
+    # Refuse une archive dont le contenu ne correspond plus à son nom.
+    - name: Publish it
+      ansible.builtin.include_role:
+        name: website-install
+        tasks_from: publish
+        public: true
+      vars:
+        website_expected_release: "{{ website_restore_archive | basename | regex_replace('^website_[0-9T]+_([0-9a-f]+)[.]tar[.]gz$', '\\1') }}"
+  always:
+    - name: Remove the local packing directory
+      ansible.builtin.file:
+        path: "{{ website_pack_dir.path }}"
+        state: absent
+      when: website_pack_dir.path is defined
+      check_mode: false
+      changed_when: false

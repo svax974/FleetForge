@@ -1,20 +1,45 @@
 ---
-# Met le site hors ligne : vhost et sonde. Versions publiées et empreintes conservées (voir website-purge).
-- name: Check nothing else goes offline by surprise
-  ansible.builtin.include_tasks: guard.yml
+# Met le site hors ligne : nom public détaché du projet, enregistrement DNS retiré. Projet et versions publiées conservés (website-purge).
+- name: Refuse to take application pages offline by surprise
+  ansible.builtin.assert:
+    that: website_drop_app_pages | bool
+    fail_msg: >-
+      {{ website_hostname }} sert aussi les pages légales des applications ({{ website_extra_paths | default([]) | join(', ') }}), exigées
+      par les stores. Confirmer par -e website_drop_app_pages=true.
+    quiet: true
 
-- name: Remove the svcprobe check and its collector
-  ansible.builtin.file:
-    path: "{{ item }}"
-    state: absent
-  loop:
-    - /etc/svcprobe/checks.d/website.json
-    - /usr/local/lib/svcprobe/website-metrics.sh
-  tags: [monitoring]
-
-- name: Remove the site vhost
+- name: Check the site settings
   ansible.builtin.include_role:
-    name: proxy-update
-    tasks_from: remove-one-site
+    name: website-install
+    tasks_from: settings
+    public: true
+
+- name: Find the Pages project
+  ansible.builtin.include_role:
+    name: website-install
+    tasks_from: project
+    public: true
   vars:
-    site: www.conf
+    website_project_create: false
+
+# Un enregistrement qui pointe ailleurs que sur le projet n'est pas le nôtre : il reste.
+- name: Remove the DNS record that points at the project
+  ansible.builtin.include_role:
+    name: website-install
+    tasks_from: dns-record
+  vars:
+    website_dns_content: "{{ website_pages_target }}"
+    website_dns_proxied: true
+    website_dns_state: absent
+
+- name: Detach the public name from the project
+  ansible.builtin.uri:
+    url: "{{ website_project_url }}/domains/{{ website_hostname }}"
+    method: DELETE
+    headers:
+      Authorization: "Bearer {{ website_pages_token }}"
+    status_code: [200, 404]
+  register: website_detached
+  no_log: true
+  changed_when: website_detached.status == 200
+  when: website_project.status == 200

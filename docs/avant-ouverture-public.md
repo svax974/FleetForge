@@ -410,20 +410,21 @@ Détail : `docs/deploiement-webapp.md`.
 
 ## Site public www.web3c.cc (en ligne depuis le 31/12/2026)
 
-Site statique (famille `website`, `Ansible/README.md`), servi par les proxies ; WordPress arrêté le même jour (`remove-wordpress.yml`,
+Site statique (famille `website`, `Ansible/README.md`), encore servi par les proxies ; WordPress arrêté le même jour (`remove-wordpress.yml`,
 fichiers et base conservés sur la machine, sauvegarde du 30/12 dans `Ansible/backups/wordpress/`). Historique : dépôt privé du parc.
 
 - **Téléphone de l'éditeur** : mention obligatoire ABSENTE (mise en ligne par dérogation du propriétaire,
   `website_allow_incomplete_legal=true`). Le renseigner dans `src/company.ts` puis `deploy-website.yml` sans dérogation.
 - **Relecture** des textes et des coordonnées des hébergeurs. La refonte y prend des engagements à tenir : contrat de sous-traitance
   (RGPD, art. 28) si la tâche touche à des données personnelles, journal transmis au client, suppression en fin de mission.
-- **Bascule sur Cloudflare Pages** : le playbook d'aperçu est prêt (`publish-website-preview.yml`, jamais joué contre le vrai Cloudflare :
-  il attend `cloudflare_pages_token`) ; la bascule du nom public reste à écrire et à décider : CNAME et domaine du projet, `cnames.yml` qui ne doit plus republier l'ancien, nom privé pour la page `/apps/` (elle ne
-  peut pas aller sur Pages), sondes et contrôle d'altération lus de l'extérieur, retrait du site des proxies.
+- **Bascule sur Cloudflare Pages** (`deploy-website.yml`, écrite et testée contre un faux Cloudflare le 31/12/2026, PAS ENCORE JOUÉE) : la
+  répéter d'abord sur un nom d'essai (`Ansible/README.md`). La redirection http → https du nom public dépend alors du réglage de zone
+  « Always Use HTTPS », désactivé au 31/12.
+- **Retrait de l'ancien hébergement**, une à deux semaines après la bascule : `server` du nom public et `/apps/` dans `www.conf`,
+  `/var/www/website`, `/var/www/website-pages`, `/var/lib/website/manifests`, constat `website_altered` et son alerte.
 - **`purge-wordpress.yml`** (fichiers, base, paquets) quand la conservation n'a plus d'intérêt ; `--check` d'abord (`autoremove`).
 - **À observer** : premier renouvellement du certificat du domaine nu (`apex.<domaine>`) sur les deux proxies, vers fin février 2027
-  (`https://web3c.cc` sans erreur) ; `service_up{service="website"}` et `intrusion_findings{kind="website_altered"}` sur les deux.
-  Sondes de l'extérieur posées le 31/12 (`service_check_up`, « adresse publique de … », « nom public (DNS) », « … (domaine nu) ») :
-  une vraie coupure d'un proxy doit donner `ServiceCheckFailing` depuis l'autre, dont le relevé doit rester sous 10 s (pas de `TargetDown` de sa sonde).
-- **Sources du site** (`~/Dev/Apps/web3c-site`) : aucun dépôt distant, donc aucune copie hors du poste.
+  (`https://web3c.cc` sans erreur) ; `service_up{service="website"}` et les sondes « contenu de … » à 1 depuis les deux.
+  Une vraie coupure d'un proxy doit donner `ServiceCheckFailing` depuis l'autre (« … (domaine nu) par … »), dont le relevé doit rester
+  sous 10 s (pas de `TargetDown` de sa sonde).
 - Suivi propre au parc : `parcs/web3c/suivi-site-public.md` (dépôt privé).

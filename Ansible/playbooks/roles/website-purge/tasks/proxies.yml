@@ -1,0 +1,29 @@
+---
+- name: Check the paths before deleting anything
+  ansible.builtin.assert:
+    that:
+      - website_root is match('^/var/www/[a-z0-9-]+(?!(?s:.))')
+      - website_state_dir is match('^/var/lib/[a-z0-9-]+(?!(?s:.))')
+      - website_pages_root is match('^/var/www/[a-z0-9-]+(?!(?s:.))')
+    fail_msg: "Chemins de purge refusés : {{ website_root }}, {{ website_state_dir }}, {{ website_pages_root }}"
+    quiet: true
+
+- name: Remove the probe and the vhost
+  ansible.builtin.include_role:
+    name: website-remove
+    tasks_from: proxies
+
+- name: Delete the fingerprints and the copy kept from the former hosting
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ website_root }}"
+    - "{{ website_pages_root }}"
+    - "{{ website_state_dir }}"
+
+- name: Delete the certificate of the bare domain
+  ansible.builtin.command:
+    cmd: certbot delete --non-interactive --cert-name apex.{{ website_apex_domain | quote }}
+    removes: "/etc/letsencrypt/live/apex.{{ website_apex_domain }}"
+  when: website_apex_domain | length > 0

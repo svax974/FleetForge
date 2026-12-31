@@ -1,29 +1,19 @@
 ---
-# Tout ce que fait website-remove, plus les versions publiées, les empreintes et le certificat du domaine nu.
-# Conservés : les pages des applications (/var/www/website-pages, retirées par leurs propres playbooks), le wildcard du parc,
-# l'enregistrement DNS et les sources du site (poste de contrôle).
-- name: Check the paths before deleting anything
-  ansible.builtin.assert:
-    that:
-      - website_root is match('^/var/www/[a-z0-9-]+(?!(?s:.))')
-      - website_state_dir is match('^/var/lib/[a-z0-9-]+(?!(?s:.))')
-    fail_msg: "Chemins de purge refusés : {{ website_root }}, {{ website_state_dir }}"
-    quiet: true
-
-- name: Remove the site
+# Tout ce que fait website-remove, plus le projet Cloudflare Pages et ses versions publiées.
+# Conservés : les sources, les archives locales (backups/website) et les pages d'origine des applications.
+- name: Take the site offline
   ansible.builtin.include_role:
     name: website-remove
+    public: true
 
-- name: Delete the releases and their fingerprints
-  ansible.builtin.file:
-    path: "{{ item }}"
-    state: absent
-  loop:
-    - "{{ website_root }}"
-    - "{{ website_state_dir }}"
-
-- name: Delete the certificate of the bare domain
-  ansible.builtin.command:
-    cmd: certbot delete --non-interactive --cert-name apex.{{ website_apex_domain | quote }}
-    removes: "/etc/letsencrypt/live/apex.{{ website_apex_domain }}"
-  when: website_apex_domain | length > 0
+- name: Delete the Pages project
+  ansible.builtin.uri:
+    url: "{{ website_project_url }}"
+    method: DELETE
+    headers:
+      Authorization: "Bearer {{ website_pages_token }}"
+    status_code: [200, 404]
+  register: website_project_deleted
+  no_log: true
+  changed_when: website_project_deleted.status == 200
+  when: website_project.status == 200
