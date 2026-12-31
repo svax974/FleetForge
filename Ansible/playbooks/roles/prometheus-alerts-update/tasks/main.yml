@@ -45,6 +45,11 @@
       {%- endfor -%}
       {{ ns.m }}
 
+# Seuil d'espace libre propre à un disque (`alert_disk_free_pct: { "/mnt": 2 }` sur l'entrée
+# d'inventaire) : lu par les règles DiskSpaceLow et DiskWillFillSoon d'alerts.yml.j2.
+- name: Collect the per-disk free space thresholds
+  ansible.builtin.include_tasks: disk-overrides.yml
+
 - name: Collect the services switched off on purpose
   ansible.builtin.include_tasks: off-services.yml
 

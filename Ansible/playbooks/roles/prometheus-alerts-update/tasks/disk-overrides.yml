@@ -1,0 +1,27 @@
+---
+- name: Gather the per-disk free space thresholds
+  ansible.builtin.set_fact:
+    prom_alert_disk_overrides: >-
+      {%- set ns = namespace(l=[]) -%}
+      {%- for h in groups[parc_name] | default([]) | sort -%}
+      {%- for m, pct in (hostvars[h].alert_disk_free_pct | default({})) | dictsort -%}
+      {%- set _ = ns.l.append({'host': h, 'mountpoint': m, 'pct': pct}) -%}
+      {%- endfor -%}
+      {%- endfor -%}
+      {{ ns.l }}
+
+# Ces trois valeurs entrent dans une expression PromQL : une saisie hors forme la casserait
+# (ou viserait d'autres disques).
+- name: Check the per-disk free space thresholds
+  ansible.builtin.assert:
+    that:
+      - item.host is match('^[A-Za-z0-9_-]+(?!(?s:.))')
+      - item.mountpoint is match('^/[A-Za-z0-9_/.-]*(?!(?s:.))')
+      - item.pct is number
+      - item.pct > 0
+      - item.pct < 100
+    fail_msg: >-
+      `alert_disk_free_pct` invalide sur {{ item.host }} : attendu un dictionnaire
+      point de montage → pourcentage d'espace libre entre 0 et 100, reçu {{ item.mountpoint }} → {{ item.pct }}.
+    quiet: true
+  loop: "{{ prom_alert_disk_overrides }}"

@@ -142,23 +142,36 @@ groups:
    et y recolle `- alert:`, qui se retrouve commenté. Ansible rend avec
    trim_blocks=True, donc la ligne de tag disparaît déjà d'elle-même. #}
 {% set fs = 'fstype!~"' ~ prom_alert_disk_fstype_exclude ~ '"' %}
+# Seuil propre à un disque (`alert_disk_free_pct` de l'inventaire) : la règle générale écarte ce couple
+# (instance, point de montage) et une règle de même nom le reprend à son seuil. Le volume
+# (`prom_alert_disk_free_gb`) reste exigé aussi.
+{% set disk_over = prom_alert_disk_overrides | default([]) %}
+{% set disk_scopes = [{'only': '', 'pct': prom_alert_disk_free_pct, 'skip': disk_over}] %}
+{% for o in disk_over %}
+{% set _ = disk_scopes.append({'only': ',instance=~"' ~ o.host ~ '(-[0-9]+)?",mountpoint="' ~ o.mountpoint ~ '"', 'pct': o.pct, 'skip': []}) %}
+{% endfor %}
+{% for scope in disk_scopes %}
       - alert: DiskSpaceLow
         expr: |
-          (node_filesystem_free_bytes{ {{- fs -}} }
+          (node_filesystem_free_bytes{ {{- fs -}} {{ scope.only }}}
            / node_filesystem_size_bytes{ {{- fs -}} }) * 100
-          < {{ prom_alert_disk_free_pct }}
+          < {{ scope.pct }}
           and
           node_filesystem_free_bytes{ {{- fs -}} }
           < {{ prom_alert_disk_free_gb }} * 1024 * 1024 * 1024
           and
           node_filesystem_readonly{ {{- fs -}} } == 0
+{% for o in scope.skip %}
+          unless on (instance, mountpoint) node_filesystem_size_bytes{instance=~"{{ o.host }}(-[0-9]+)?", mountpoint="{{ o.mountpoint }}"}
+{% endfor %}
         for: 15m
         labels:
           severity: warning
         annotations:
           summary: "Disque bas : {{ '{{' }} $labels.mountpoint {{ '}}' }} sur {{ '{{' }} $labels.instance {{ '}}' }}"
-          description: "Moins de {{ prom_alert_disk_free_pct }} % ET moins de {{ prom_alert_disk_free_gb }} Go d'espace libre."
+          description: "Moins de {{ scope.pct }} % ET moins de {{ prom_alert_disk_free_gb }} Go d'espace libre."
 
+{% endfor %}
       # Préavis de DiskSpaceLow : ses seuils (`prom_alert_disk_free_pct` ET
       # `prom_alert_disk_free_gb`) prévus à `prom_alert_disk_predict_days` jours,
       # d'après la tendance des
@@ -168,25 +181,30 @@ groups:
       # Même conjonction pourcentage ET volume que DiskSpaceLow, appliquée à la
       # valeur PRÉVUE : le volume seul sonnerait en permanence sur un disque de
       # 100 Go (50 % du disque) ou sur /boot/efi, qui n'a jamais 50 Go libres.
+{% for scope in disk_scopes %}
       - alert: DiskWillFillSoon
         expr: |
-          predict_linear(node_filesystem_free_bytes{ {{- fs -}} }[{{ prom_alert_disk_predict_window }}],
+          predict_linear(node_filesystem_free_bytes{ {{- fs -}} {{ scope.only }}}[{{ prom_alert_disk_predict_window }}],
                          {{ prom_alert_disk_predict_days }} * 86400)
           / node_filesystem_size_bytes{ {{- fs -}} } * 100
-          < {{ prom_alert_disk_free_pct }}
+          < {{ scope.pct }}
           and
           predict_linear(node_filesystem_free_bytes{ {{- fs -}} }[{{ prom_alert_disk_predict_window }}],
                          {{ prom_alert_disk_predict_days }} * 86400)
           < {{ prom_alert_disk_free_gb }} * 1024 * 1024 * 1024
           and
           node_filesystem_readonly{ {{- fs -}} } == 0
+{% for o in scope.skip %}
+          unless on (instance, mountpoint) node_filesystem_size_bytes{instance=~"{{ o.host }}(-[0-9]+)?", mountpoint="{{ o.mountpoint }}"}
+{% endfor %}
         for: 6h
         labels:
           severity: warning
         annotations:
           summary: "Disque en voie de saturation : {{ '{{' }} $labels.mountpoint {{ '}}' }} sur {{ '{{' }} $labels.instance {{ '}}' }}"
-          description: "À la tendance des {{ prom_alert_disk_predict_window }}, moins de {{ prom_alert_disk_free_pct }} % ET moins de {{ prom_alert_disk_free_gb }} Go libres d'ici {{ prom_alert_disk_predict_days }} jours."
+          description: "À la tendance des {{ prom_alert_disk_predict_window }}, moins de {{ scope.pct }} % ET moins de {{ prom_alert_disk_free_gb }} Go libres d'ici {{ prom_alert_disk_predict_days }} jours."
 
+{% endfor %}
       # `avg by (instance)` : la moyenne des cœurs, pas un cœur en particulier —
       # un seul cœur saturé (process mono-thread) est normal et ne doit pas
       # sonner comme une machine chargée. `for: 15m` filtre le pic ponctuel
