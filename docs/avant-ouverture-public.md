@@ -410,17 +410,14 @@ Détail : `docs/deploiement-webapp.md`.
 
 ## Site public www.web3c.cc (en ligne depuis le 31/12/2026)
 
-Site statique (famille `website`, `Ansible/README.md`), encore servi par les proxies ; WordPress arrêté le même jour (`remove-wordpress.yml`,
+Site statique (famille `website`, `Ansible/README.md`), servi par Cloudflare Pages depuis le 31/12/2026 au soir ; WordPress arrêté le même jour (`remove-wordpress.yml`,
 fichiers et base conservés sur la machine, sauvegarde du 30/12 dans `Ansible/backups/wordpress/`). Historique : dépôt privé du parc.
 
 - **Téléphone de l'éditeur** : mention obligatoire ABSENTE (mise en ligne par dérogation du propriétaire,
   `website_allow_incomplete_legal=true`). Le renseigner dans `src/company.ts` puis `deploy-website.yml` sans dérogation.
 - **Relecture** des textes et des coordonnées des hébergeurs. La refonte y prend des engagements à tenir : contrat de sous-traitance
   (RGPD, art. 28) si la tâche touche à des données personnelles, journal transmis au client, suppression en fin de mission.
-- **Bascule sur Cloudflare Pages** (`deploy-website.yml`, écrite et testée contre un faux Cloudflare le 31/12/2026, PAS ENCORE JOUÉE) : la
-  répéter d'abord sur un nom d'essai (`Ansible/README.md`). La redirection http → https du nom public dépend alors du réglage de zone
-  « Always Use HTTPS », désactivé au 31/12.
-- **Retrait de l'ancien hébergement**, une à deux semaines après la bascule : `server` du nom public et `/apps/` dans `www.conf`,
+- **Retrait de l'ancien hébergement** (solution de secours sur les proxies), à partir de mi-janvier 2027 si aucune sonde du site n'a sonné : `server` du nom public et `/apps/` dans `www.conf`,
   `/var/www/website`, `/var/www/website-pages`, `/var/lib/website/manifests`, constat `website_altered` et son alerte.
 - **`purge-wordpress.yml`** (fichiers, base, paquets) quand la conservation n'a plus d'intérêt ; `--check` d'abord (`autoremove`).
 - **À observer** : premier renouvellement du certificat du domaine nu (`apex.<domaine>`) sur les deux proxies, vers fin février 2027

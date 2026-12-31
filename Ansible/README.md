@@ -183,7 +183,7 @@ archives ; retirer EN MÊME TEMPS l'entrée d'inventaire ou son `proxy_hostname`
   ramènerait le nom sur les proxies), `website_apex` (domaine nu), `website_extra_paths` (pages exigées, vérifiées avant publication et sondées).
 - **Jeton** `cloudflare_pages_token` (coffre du parc) : droit unique « Compte > Cloudflare Pages > Modifier ». Le DNS passe par `cloudflare_token`.
 - **Nom public** : déplacé seulement si Cloudflare sert déjà, fichier par fichier, ce qui a été construit. S'il ne s'active pas ou sert autre
-  chose, l'ancien enregistrement DNS est remis. Répétition sans toucher à `www` : `deploy-website.yml --limit www -e website_hostname=<essai>.<domaine>`,
+  chose, l'ancien enregistrement DNS est remis. Au premier passage d'un nom, compter une à deux minutes de coupure. Répétition sans toucher à `www` : `deploy-website.yml --limit www -e website_hostname=<essai>.<domaine>`,
   puis `remove-website.yml --limit www` avec le même nom et `-e website_drop_app_pages=true`.
 - **Pages légales des applications** (`website_apps`) : elles partent avec le site, une publication Pages remplaçant tout. Après les avoir
   modifiées dans leur projet, rejouer `deploy-website.yml`.

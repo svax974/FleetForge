@@ -33,8 +33,9 @@ website_app_files:
 website_backup_dir: "{{ playbook_dir }}/../backups/website"
 website_backup_keep: 20
 
-# Attente de l'activation du nom chez Cloudflare (tours de 5 s). Au-delà, l'ancien enregistrement DNS est remis.
-website_domain_retries: 36
+# Attente de l'activation du nom chez Cloudflare (tours de 5 s ; une à trois minutes mesurées le 31/12/2026). Au-delà, l'ancien
+# enregistrement DNS est remis.
+website_domain_retries: 72
 
 # Surchargée seulement pour tester contre un serveur factice.
 website_cloudflare_api: "https://api.cloudflare.com/client/v4"
