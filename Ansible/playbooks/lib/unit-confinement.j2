@@ -1,0 +1,43 @@
+{#-
+  Confinement d'un service qui tourne sous le compte d'administration (DATA-6, 31/12/2026). Ce compte est dans le groupe
+  `docker` et sudo sans mot de passe : un service compromis qui garde ces accès est root sur la machine. À inclure dans la
+  section [Service] de l'unité :
+
+    {{ lookup('ansible.builtin.template', playbook_dir ~ '/lib/unit-confinement.j2',
+              template_vars={'confined_read': [...], 'confined_write': [...]}) }}
+
+  `confined_read` / `confined_write` : ce que le service doit voir dans /home, et rien d'autre (chemins qui existent au
+  démarrage : une liaison vers un chemin absent empêche l'unité de démarrer).
+  Un compte par service reste la vraie séparation : deux services confinés du même compte peuvent encore s'arrêter l'un
+  l'autre. Contrôlé par scripts/test_unit_confinement.py.
+  Retour arrière sans toucher au code : `./play.sh <parc> update-service-units.yml -e unit_confinement=false`.
+-#}
+{% if unit_confinement | default(true) | bool %}
+# Confinement (playbooks/lib/unit-confinement.j2)
+# Ni sudo, ni capacité, ni binaire setuid.
+NoNewPrivileges=true
+CapabilityBoundingSet=
+RestrictSUIDSGID=true
+# Ni Docker, ni gestionnaire systemd du compte (/run/user), ni bus système : trois façons de lancer un processus libre.
+InaccessiblePaths=-/run/docker.sock -/run/containerd -/run/dbus -/run/systemd/private
+# Sans lui, /proc/<pid>/root d'un processus libre du même compte rendrait tout ce que les autres lignes cachent.
+PrivateUsers=true
+# /home, /root et /run/user vides, puis les seuls chemins du service.
+ProtectHome=tmpfs
+{% if confined_read | default([]) %}
+BindReadOnlyPaths={{ confined_read | join(' ') }}
+{% endif %}
+{% if confined_write | default([]) %}
+BindPaths={{ confined_write | join(' ') }}
+{% endif %}
+ProtectSystem=strict
+{% if confined_system_write | default([]) %}
+ReadWritePaths={{ confined_system_write | join(' ') }}
+{% endif %}
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+{% endif %}

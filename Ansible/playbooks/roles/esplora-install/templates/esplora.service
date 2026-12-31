@@ -32,6 +32,8 @@ Nice=5
 
 StandardOutput=journal
 StandardError=journal
+{{ lookup('ansible.builtin.template', playbook_dir ~ '/lib/unit-confinement.j2',
+          template_vars={'confined_read': [esplora_daemon_dir], 'confined_write': [esplora_dir]}) }}
 
 [Install]
 WantedBy=multi-user.target

@@ -19,6 +19,8 @@ Restart=always
 RestartSec=15
 RestartSteps=5
 RestartMaxDelaySec={{ pm_restart_max_delay }}
+{{ lookup('ansible.builtin.template', playbook_dir ~ '/lib/unit-confinement.j2',
+          template_vars={'confined_read': [pm_dir]}) }}
 
 [Install]
 WantedBy=multi-user.target

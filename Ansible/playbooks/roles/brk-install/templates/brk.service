@@ -33,6 +33,8 @@ Nice=5
 # dans les fichiers de BRK, qui restent la source de référence.
 StandardOutput={{ brk_journal_output }}
 StandardError={{ brk_journal_error }}
+{{ lookup('ansible.builtin.template', playbook_dir ~ '/lib/unit-confinement.j2',
+          template_vars={'confined_read': [brk_home ~ '/.cargo/bin', brk_bitcoindir], 'confined_write': [brk_dir]}) }}
 
 [Install]
 WantedBy=multi-user.target

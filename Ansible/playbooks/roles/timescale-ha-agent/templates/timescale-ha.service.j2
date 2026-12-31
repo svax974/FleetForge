@@ -12,6 +12,8 @@ ExecStart=/usr/bin/python3 {{ tsha_dir }}/tsha.py --config {{ tsha_dir }}/config
 # Le routage en dépend : jamais arrêté plus de quelques secondes.
 Restart=always
 RestartSec=3
+{{ lookup('ansible.builtin.template', playbook_dir ~ '/lib/unit-confinement.j2',
+          template_vars={'confined_write': [tsha_dir], 'confined_system_write': [node_exporter_textfile_dir]}) }}
 
 [Install]
 WantedBy=multi-user.target
