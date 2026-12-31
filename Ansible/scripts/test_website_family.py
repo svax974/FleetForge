@@ -68,6 +68,11 @@ class Packing(unittest.TestCase):
             tar.extractall(self.tmp / "again", filter="data")
         self.assertEqual(first, self.pack("b", self.tmp / "again").stdout)
 
+    def test_the_markers_cloudflare_removes_do_not_count(self) -> None:
+        plain = self.pack("a").stdout
+        (self.dist / "index.html").write_text("<!--email_off--><h1>Accueil</h1><!--/email_off-->")
+        self.assertEqual(plain, self.pack("b").stdout)
+
     def test_refusals(self) -> None:
         link = self.dist / "lien"
         link.symlink_to("/etc/passwd")
@@ -145,6 +150,8 @@ class Collector(unittest.TestCase):
     def test_all_names_every_difference(self) -> None:
         code, out = self.run_with({"/": (200, "index.html"), "/en/": (200, "en/index.html")}, "--all", str(self.manifest), NAME)
         self.assertEqual((code, out.strip()), (0, f"2 fichiers identiques sur {NAME}"))
+        code, _out = self.run_with({"/": (200, "<!--email_off-->index.html"), "/en/": (200, "en/index.html")}, "--all", str(self.manifest), NAME)
+        self.assertEqual(code, 0)
         code, out = self.run_with({"/": (200, "autre"), "/en/": (522, "")}, "--all", str(self.manifest), NAME)
         self.assertEqual((code, out.splitlines()), (1, ["/ : différent de ce qui a été construit", "/en/ : code 522"]))
         self.assertEqual(self.run_with({}, "--all", str(self.tmp / "absent"), NAME)[0], 1)

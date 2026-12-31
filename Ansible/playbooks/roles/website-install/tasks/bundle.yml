@@ -32,24 +32,40 @@
         label: "{{ item.dest }}"
       changed_when: false
 
-    - name: List the application pages whose links are rewritten
+    - name: List the application pages
       ansible.builtin.find:
         paths: "{{ _bundle }}/{{ item.dest }}"
         patterns: "*.html"
-      loop: "{{ website_apps | selectattr('replace', 'defined') | list }}"
+      loop: "{{ website_apps }}"
       loop_control:
         label: "{{ item.dest }}"
-      register: website_rewritten
+      register: website_app_pages
 
     - name: Rewrite their links
       ansible.builtin.replace:
         path: "{{ item.1.path }}"
         regexp: "{{ item.0.item.replace.regexp }}"
         replace: "{{ item.0.item.replace.replace }}"
-      loop: "{{ website_rewritten.results | subelements('files') }}"
+      loop: "{{ website_app_pages.results | selectattr('item.replace', 'defined') | subelements('files') }}"
       loop_control:
         label: "{{ item.1.path | basename }}"
       changed_when: false
+
+    # Sinon Cloudflare remplace chaque adresse e-mail par « [email protected] » et un script : illisible pour les stores et sans JavaScript.
+    # Les pages du site portent déjà ces marqueurs (layouts/Base.astro).
+    - name: Keep Cloudflare from rewriting their e-mail addresses
+      ansible.builtin.replace:
+        path: "{{ item.0.1.path }}"
+        regexp: "{{ item.1.regexp }}"
+        replace: "{{ item.1.replace }}"
+      loop: "{{ website_app_pages.results | subelements('files') | product(_markers) }}"
+      loop_control:
+        label: "{{ item.0.1.path | basename }}"
+      changed_when: false
+      vars:
+        _markers:
+          - { regexp: '(?i)(<body[^>]*>)', replace: '\1<!--email_off-->' }
+          - { regexp: '(?i)(</body>)', replace: '<!--/email_off-->\1' }
 
 # Une page exigée par un store qui manquerait ici disparaîtrait du site à la bascule.
 - name: Look for every page the inventory says must exist

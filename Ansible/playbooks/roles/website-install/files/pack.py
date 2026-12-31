@@ -7,7 +7,7 @@
 
     pack.py <dossier dist> <dossier de sortie>
 
-Écrit `site.tar.gz` et `manifest.sha256` (format `sha256sum`), et imprime l'identifiant : le même contenu donne le même
+Écrit `site.tar.gz` et `manifest.sha256` (une ligne « empreinte  chemin » par fichier), et imprime l'identifiant : le même contenu donne le même
 identifiant sur tout poste, donc un déploiement sans changement ne crée pas de version. Refuse tout ce qui n'est pas un
 fichier ordinaire (un lien symbolique livrerait un fichier du poste) et tout nom hors d'un alphabet simple.
 
@@ -24,6 +24,14 @@ import time
 
 SAFE_NAME = re.compile(r"[A-Za-z0-9._/@-]+")
 IGNORED = {".DS_Store"}
+# Cloudflare retire ces marqueurs en servant la page : l'empreinte est celle de la page sans eux (de même dans website-metrics.py).
+MARKERS = (b"<!--email_off-->", b"<!--/email_off-->")
+
+
+def digest(content: bytes) -> str:
+    for marker in MARKERS:
+        content = content.replace(marker, b"")
+    return hashlib.sha256(content).hexdigest()
 
 
 def main() -> int:
@@ -38,7 +46,7 @@ def main() -> int:
             return 1
         entries.append((name, path))
 
-    lines = [f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {name}" for name, path in entries if path.is_file()]
+    lines = [f"{digest(path.read_bytes())}  {name}" for name, path in entries if path.is_file()]
     if "index.html" not in {name for name, _path in entries}:
         print("refusé : pas d'index.html", file=sys.stderr)
         return 1

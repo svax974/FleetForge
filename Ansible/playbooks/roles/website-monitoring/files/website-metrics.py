@@ -6,18 +6,18 @@
 """Le site public répond-il, et sert-il ce qui a été construit ?
 
     website-metrics.py <empreintes> [<nom> <adresse | -> <hôte> <chemin>]…     métriques pour svcprobe (website-monitoring)
-    website-metrics.py --all <empreintes> <hôte> [--fresh-dns]                 chaque fichier publié ; code 1 au moindre écart
+    website-metrics.py --all <empreintes> <hôte> [<autre hôte>]                chaque fichier publié ; code 1 au moindre écart
 
 `-` : l'adresse que donne le DNS. Une page lue par ce biais est aussi comparée aux empreintes déposées à la publication : le site
 est hébergé hors du parc, c'est de l'extérieur que se voit une altération. Les lectures partent ENSEMBLE et sont bornées en tout :
 leur somme dépasserait le délai du relevé (10 s) quand l'hébergeur ou un proxy ne répond plus.
-`--fresh-dns` demande l'adresse au résolveur de Cloudflare, qui voit un changement de DNS sans attendre l'expiration locale.
+`<autre hôte>` : lire <hôte> à l'adresse de cet autre nom. Toute adresse de Cloudflare sert tous ses noms : un nom que l'on vient de
+déplacer se vérifie donc aussitôt, sans dépendre des résolveurs, qui gardent l'ancienne réponse plusieurs minutes.
 """
 
 import concurrent.futures
 import hashlib
 import http.client
-import json
 import os
 import socket
 import ssl
@@ -29,6 +29,8 @@ DEADLINE = 5
 NOT_SERVED = {"_headers", "_redirects", "404.html"}
 # Certains filtres de Cloudflare refusent une requête sans agent déclaré.
 HEADERS = {"User-Agent": "fleetforge-website-check"}
+# Cloudflare les retire en servant la page : l'empreinte est celle de la page sans eux (de même dans pack.py).
+MARKERS = (b"<!--email_off-->", b"<!--/email_off-->")
 
 
 class Pinned(http.client.HTTPSConnection):
@@ -50,7 +52,10 @@ def fetch(host: str, address: str, path: str) -> tuple[int, str]:
     try:
         link.request("GET", path, headers=HEADERS)
         answer = link.getresponse()
-        return answer.status, hashlib.sha256(answer.read()).hexdigest()
+        body = answer.read()
+        for marker in MARKERS:
+            body = body.replace(marker, b"")
+        return answer.status, hashlib.sha256(body).hexdigest()
     except (OSError, http.client.HTTPException):
         return 0, ""
     finally:
@@ -79,23 +84,8 @@ def read_manifest(path: str) -> tuple[str, dict[str, str]]:
     return hashlib.sha256(raw).hexdigest()[:16], served
 
 
-def cloudflare_address(host: str) -> str:
-    link = http.client.HTTPSConnection("cloudflare-dns.com", timeout=TIMEOUT)
-    try:
-        link.request("GET", f"/dns-query?name={host}&type=A", headers={**HEADERS, "Accept": "application/dns-json"})
-        answers = json.load(link.getresponse()).get("Answer", [])
-    finally:
-        link.close()
-    return next(item["data"] for item in answers if item["type"] == 1)
-
-
-def check_all(manifest: str, host: str, fresh_dns: bool) -> int:
+def check_all(manifest: str, host: str, address: str) -> int:
     _release, served = read_manifest(manifest)
-    try:
-        address = cloudflare_address(host) if fresh_dns else "-"
-    except (OSError, ValueError, StopIteration, http.client.HTTPException):
-        print(f"{host} : aucune adresse")
-        return 1
     with concurrent.futures.ThreadPoolExecutor(12) as pool:
         answers = list(pool.map(lambda path: fetch(host, address, path), served))
     wrong = [f"{path} : " + ("différent de ce qui a été construit" if status == 200 else f"code {status}")
@@ -127,5 +117,5 @@ def metrics(manifest: str, args: list[str]) -> None:
 
 if __name__ == "__main__":
     if sys.argv[1] == "--all":
-        sys.exit(check_all(sys.argv[2], sys.argv[3], "--fresh-dns" in sys.argv[4:]))
+        sys.exit(check_all(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else "-"))
     metrics(sys.argv[1], sys.argv[2:])

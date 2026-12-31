@@ -87,15 +87,16 @@
       delay: 5
       until: website_domain_state.json.result.status | default('') == 'active'
 
-    # Par une adresse de Cloudflare demandée à son propre résolveur : le DNS du poste peut garder l'ancienne réponse cinq minutes.
+    # Lu à l'adresse du projet : les résolveurs, même celui de Cloudflare, gardent l'ancienne réponse plusieurs minutes.
     - name: Compare what the public name serves with what was built
       ansible.builtin.command:
         argv: >-
-          {{ [ansible_playbook_python, '-I', website_checker, '--all', website_pack_dir.path ~ '/manifest.sha256', website_hostname, '--fresh-dns'] }}
+          {{ [ansible_playbook_python, '-I', website_checker, '--all', website_pack_dir.path ~ '/manifest.sha256', website_hostname, website_pages_target] }}
       vars:
         website_checker: "{{ role_path }}/../website-monitoring/files/website-metrics.py"
       register: website_public
-      retries: 12
+      # Un nom tout juste actif répond encore par à-coups pendant une quarantaine de secondes (mesuré le 31/12/2026).
+      retries: 24
       delay: 5
       until: website_public.rc == 0
       changed_when: false
