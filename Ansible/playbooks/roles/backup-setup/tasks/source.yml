@@ -44,6 +44,16 @@
     fail_msg: "backup_floor_gb de {{ bk_dest_host }} : entier de Go attendu ({{ bk_floor_gb }})."
     quiet: true
 
+# La veille d'intrusion de la DESTINATION : le compte et la clé posés ci-dessous sont voulus, pas un constat.
+- name: Record foreign changes on the destination before this role makes its own
+  ansible.builtin.include_role:
+    name: intrusion-watch-install
+    tasks_from: before
+    apply:
+      delegate_to: "{{ bk_dest_host }}"
+      throttle: 1
+      tags: [retarget]
+
 - name: Prepare the dedicated account on the destination
   ansible.builtin.import_tasks: account.yml
   vars:
@@ -71,6 +81,7 @@
     comment: "{{ bk_comment }}"
     key_options: >-
       restrict,from="{{ bk_source_addr }}",command="{{ backup_gate_path }} {{ backup_account_root }} {{ bk_name }} {{ bk_keep | int }} {{ bk_floor_gb | int }}"
+  register: bk_key
   delegate_to: "{{ bk_dest_host }}"
   become: true
   throttle: 1
@@ -82,6 +93,21 @@
   vars:
     bk_legacy_keys: "/home/{{ bk_legacy_user }}/.ssh/authorized_keys"
 
+- name: Let the intrusion watch of the destination adopt the account and keys of this role
+  ansible.builtin.include_role:
+    name: intrusion-watch-install
+    tasks_from: accept
+    apply:
+      delegate_to: "{{ bk_dest_host }}"
+      throttle: 1
+      tags: [retarget]
+  vars:
+    intrusion_accept_kinds: [new_account, authorized_keys_changed]
+  # Seulement si ce rôle a changé quelque chose : adopter à chaque rejeu couvrirait un ajout étranger.
+  when: >-
+    bk_account is changed or bk_key is changed
+    or (bk_legacy_key | default({})) is changed or (bk_legacy_line | default({})) is changed
+
 - name: Open SSH on the destination for this source
   community.general.ufw:
     rule: allow
@@ -89,6 +115,21 @@
     from_ip: "{{ bk_source_addr }}"
     port: "{{ bk_dest_port | string }}"
     comment: "backup source {{ inventory_hostname }} - ssh push"
+  delegate_to: "{{ bk_dest_host }}"
+  become: true
+  throttle: 1
+
+# Seconde couche, indépendante d'ufw (même tâche que brk-backup-install) : là où `hosts.deny` porte `sshd: ALL`, une
+# source absente de `hosts.allow` est refusée AVANT l'authentification (« Connection reset » côté source). Ligne
+# distincte du bloc de `security-ssh-update`, qu'un rejeu de ce rôle n'efface pas. IPv6 entre crochets (tcpwrappers).
+- name: Allow this source through tcpwrappers on the destination
+  ansible.builtin.lineinfile:
+    path: /etc/hosts.allow
+    line: "sshd: {{ '[' ~ bk_source_addr ~ ']' if ':' in bk_source_addr else bk_source_addr }}"
+    create: true
+    owner: root
+    group: root
+    mode: '0644'
   delegate_to: "{{ bk_dest_host }}"
   become: true
   throttle: 1

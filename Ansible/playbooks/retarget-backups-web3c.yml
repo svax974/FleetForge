@@ -65,7 +65,7 @@
   connection: local
   vars:
     retarget_sources: >-
-      {{ (['tradekong', 'ctdapi'] + (groups['fleetforge_gateways_backup'] | default([])))
+      {{ (['tradekong', 'ctdapi', 'llm-proxy'] + (groups['fleetforge_gateways_backup'] | default([])))
          | select('in', hostvars) | list }}
   tasks:
     - name: Afficher les destinations telles que l'inventaire les définit
@@ -123,7 +123,7 @@
         retarget_legacy_root: "{{ _parc.backup_root | default('/home/' ~ (_parc.remote_username | default('')) ~ '/backups') }}"
 
 - name: Repointage de la sauvegarde PostgreSQL — tradekong, ctdapi et passerelle MCP
-  hosts: tradekong:ctdapi:fleetforge_gateways_backup
+  hosts: tradekong:ctdapi:llm-proxy:fleetforge_gateways_backup
   remote_user: "{{ remote_username }}"
   roles:
     - postgres-backup-install
@@ -137,7 +137,7 @@
 
 # ── Vérification ───────────────────────────────────────────────────────────
 - name: Vérification — chaque destination répond par la passerelle
-  hosts: tradekong:ctdapi:fleetforge_gateways_backup
+  hosts: tradekong:ctdapi:llm-proxy:fleetforge_gateways_backup
   remote_user: "{{ remote_username }}"
   vars:
     # `-e` l'emporte : `pgbak_dir` désigne le script lancé ; défaut du rôle sinon.
@@ -160,7 +160,7 @@
 
 # ── Première sauvegarde immédiate (optionnelle) ────────────────────────────
 - name: Lancement immédiat des sauvegardes
-  hosts: tradekong:ctdapi:fleetforge_gateways_backup
+  hosts: tradekong:ctdapi:llm-proxy:fleetforge_gateways_backup
   remote_user: "{{ remote_username }}"
   vars:
     retarget_pgbak_dir: "{{ pgbak_dir | default(ansible_env.HOME ~ '/postgres-backup') }}"

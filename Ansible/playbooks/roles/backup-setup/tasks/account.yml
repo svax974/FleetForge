@@ -46,6 +46,7 @@
     groups: []
     append: false
     system: false
+  register: bk_account
   delegate_to: "{{ bk_target if bk_target in groups['all'] else undef(hint='bk_target: not an inventory host') }}"
   become: true
   throttle: 1

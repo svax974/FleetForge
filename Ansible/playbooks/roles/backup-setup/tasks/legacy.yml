@@ -17,6 +17,7 @@
     manage_dir: false
     state: absent
     key: "{{ bk_pubkey }}"
+  register: bk_legacy_key
   delegate_to: "{{ bk_dest_host }}"
   become: true
   throttle: 1
@@ -26,6 +27,7 @@
     path: "{{ bk_legacy_keys }}"
     regexp: " {{ bk_comment | regex_escape }}$"
     state: absent
+  register: bk_legacy_line
   delegate_to: "{{ bk_dest_host }}"
   become: true
   throttle: 1

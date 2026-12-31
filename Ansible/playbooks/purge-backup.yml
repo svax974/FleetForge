@@ -39,7 +39,7 @@
       tags: [always]
 
 - name: Purge de la sauvegarde PostgreSQL — tradekong, ctdapi et passerelle MCP
-  hosts: tradekong:ctdapi:fleetforge_gateways_backup
+  hosts: tradekong:ctdapi:llm-proxy:fleetforge_gateways_backup
   remote_user: "{{ remote_username }}"
   roles:
     - postgres-backup-purge

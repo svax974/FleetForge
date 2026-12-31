@@ -7,6 +7,8 @@
   ansible.builtin.cron:
     name: "{{ pgbak_name }} postgres backup"
     state: absent
+  # Deux sources d'une même machine réécrivent la même crontab : une à la fois.
+  throttle: 1
 
 - name: Remove the backup script
   ansible.builtin.file:

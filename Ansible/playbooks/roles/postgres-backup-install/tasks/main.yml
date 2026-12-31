@@ -143,6 +143,8 @@
     hour: "{{ pgbak_cron_hour }}"
     minute: "{{ pgbak_cron_minute | default('0') }}"
     job: "{{ pgbak_dir | quote }}/postgres-backup.sh >> {{ pgbak_dir | quote }}/backup.log 2>&1"
+  # Deux sources d'une même machine réécrivent la même crontab : une à la fois.
+  throttle: 1
 
 - name: Rotate the backup log
   ansible.builtin.copy:

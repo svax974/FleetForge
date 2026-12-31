@@ -63,7 +63,7 @@
 # La passerelle MCP (`fleetforge_gateways_backup`) a son propre contrôle préalable, juste avant son installation
 # (lib/gateway-backup-install.yml, plus bas).
 - name: Contrôle préalable (sources Docker)
-  hosts: tradekong:ctdapi:sync_servers:btcpay_servers
+  hosts: tradekong:ctdapi:llm-proxy:sync_servers:btcpay_servers
   remote_user: "{{ remote_username }}"
   roles:
     - role: host-preflight
@@ -84,8 +84,8 @@
 
 # ── web3c ──────────────────────────────────────────────────────────────────
 #
-- name: Sauvegarde PostgreSQL — tradekong et ctdapi
-  hosts: tradekong:ctdapi
+- name: Sauvegarde PostgreSQL — tradekong, ctdapi et llm-proxy
+  hosts: tradekong:ctdapi:llm-proxy
   remote_user: "{{ remote_username }}"
   roles:
     - postgres-backup-install
