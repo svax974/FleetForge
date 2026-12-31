@@ -416,8 +416,6 @@ fichiers et base conservés sur la machine, sauvegarde du 30/12 dans `Ansible/ba
 - **Téléphone de l'éditeur** : mention obligatoire ABSENTE (mise en ligne par dérogation du propriétaire,
   `website_allow_incomplete_legal=true`). Le renseigner dans `src/company.ts` puis `deploy-website.yml` sans dérogation.
 - **Relecture** des textes et des coordonnées des hébergeurs.
-- **AgentHub** : `website_altered` ajouté aux constats du point du matin, à livrer avec le prochain déploiement du hub. Sans lui,
-  l'alerte `IntrusionWebsiteAltered` parvient déjà à l'Infrastructure Manager.
 - **`purge-wordpress.yml`** (fichiers, base, paquets) quand la conservation n'a plus d'intérêt ; `--check` d'abord (`autoremove`).
 - **À observer** : premier renouvellement du certificat du domaine nu (`apex.<domaine>`) sur les deux proxies, vers fin février 2027
   (`https://web3c.cc` sans erreur) ; `service_up{service="website"}` et `intrusion_findings{kind="website_altered"}` sur les deux.
