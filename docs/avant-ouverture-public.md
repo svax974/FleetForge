@@ -416,8 +416,6 @@ fichiers et base conservés sur la machine, sauvegarde du 30/12 dans `Ansible/ba
 - **Téléphone de l'éditeur** : mention obligatoire ABSENTE (mise en ligne par dérogation du propriétaire,
   `website_allow_incomplete_legal=true`). Le renseigner dans `src/company.ts` puis `deploy-website.yml` sans dérogation.
 - **Relecture** des textes et des coordonnées des hébergeurs.
-- **FleetForge déployé garde l'ancien inventaire et l'ancien vhost** (livrés le 25/12) : `update-proxy.yml` ou `deploy-wordpress.yml`
-  lancé depuis l'application remettrait l'ancien vhost et couperait le site. Relivrer (`deploy-fleetforge.yml`) après publication sur `main`.
 - **AgentHub** : `website_altered` ajouté aux constats du point du matin, à livrer avec le prochain déploiement du hub. Sans lui,
   l'alerte `IntrusionWebsiteAltered` parvient déjà à l'Infrastructure Manager.
 - **`purge-wordpress.yml`** (fichiers, base, paquets) quand la conservation n'a plus d'intérêt ; `--check` d'abord (`autoremove`).
