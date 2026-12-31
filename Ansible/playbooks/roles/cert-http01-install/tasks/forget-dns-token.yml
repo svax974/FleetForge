@@ -1,0 +1,47 @@
+---
+# Retire de cette machine le jeton Cloudflare et les certificats qu'il renouvelait. À inclure une fois le service rechargé sur le
+# certificat HTTP-01. Rien n'est retiré tant qu'une configuration de `chttp_forget_paths` cite encore un de ces certificats.
+- name: List the certificates still renewed with the token
+  ansible.builtin.shell: >-
+    grep -lsE '^authenticator *= *dns-cloudflare' /etc/letsencrypt/renewal/*.conf | sed 's#.*/##; s#[.]conf$##'
+  register: chttp_dns_lineages
+  changed_when: false
+  check_mode: false
+
+- name: Look for a configuration that still uses one of them
+  ansible.builtin.command:
+    argv: "{{ ['grep', '-rlsF', '/etc/letsencrypt/live/' ~ item ~ '/'] + chttp_forget_paths }}"
+  loop: "{{ chttp_dns_lineages.stdout_lines }}"
+  register: chttp_users
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Refuse to delete a certificate in use
+  ansible.builtin.assert:
+    that: item.stdout | length == 0
+    fail_msg: "{{ item.item }} : certificat encore cité par {{ item.stdout_lines | join(', ') }}. Jeton et certificat laissés en place."
+    quiet: true
+  loop: "{{ chttp_users.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Delete those certificates
+  ansible.builtin.command:
+    argv: [certbot, delete, --non-interactive, --cert-name, "{{ item }}"]
+  loop: "{{ chttp_dns_lineages.stdout_lines }}"
+  changed_when: true
+
+- name: Find the token files
+  ansible.builtin.find:
+    paths: /etc/letsencrypt
+    patterns: "cloudflare*.ini"
+  register: chttp_token_files
+
+- name: Delete the token files
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ chttp_token_files.files }}"
+  loop_control:
+    label: "{{ item.path }}"

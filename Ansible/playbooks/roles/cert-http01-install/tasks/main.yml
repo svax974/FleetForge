@@ -1,0 +1,64 @@
+---
+- name: Check the certificate name
+  ansible.builtin.assert:
+    that: chttp_name is match('^[a-z0-9]([a-z0-9-]*[.])+[a-z]{2,}(?!(?s:.))')
+    fail_msg: "cert-http01-install : « {{ chttp_name }} » n'est pas un nom complet (un certificat générique exige le défi DNS-01)."
+    quiet: true
+
+- name: Install certbot
+  ansible.builtin.apt:
+    name: certbot
+    state: present
+    update_cache: true
+
+- name: Deploy the port switch
+  ansible.builtin.template:
+    src: certbot-http01-port.sh.j2
+    dest: /usr/local/sbin/certbot-http01-port
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Read how this certificate is renewed today
+  ansible.builtin.command:
+    argv: [sed, -n, 's/^authenticator *= *//p', "/etc/letsencrypt/renewal/{{ chttp_name }}.conf"]
+  register: chttp_current
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# Absent : émission. Présent par un autre défi : renouvellement forcé avec les nouvelles options, que certbot enregistre
+# (documentation certbot, « Modifying the Renewal Configuration »). L'ancien certificat sert jusqu'au succès.
+- name: Obtain the certificate through HTTP-01
+  ansible.builtin.command:
+    argv: "{{ chttp_action + chttp_options + (chttp_test_options | default([])) }}"
+  vars:
+    chttp_action: >-
+      {{ ['certbot', 'renew', '--force-renewal', '--no-random-sleep-on-renew', '--cert-name', chttp_name]
+         if chttp_current.stdout | default('') | trim | length > 0
+         else ['certbot', 'certonly', '--agree-tos', '-m', email, '--cert-name', chttp_name, '-d', chttp_name] }}
+    chttp_options:
+      - --non-interactive
+      - --standalone
+      - --preferred-challenges
+      - http
+      - --pre-hook
+      - /usr/local/sbin/certbot-http01-port open
+      - --post-hook
+      - /usr/local/sbin/certbot-http01-port close
+  when: chttp_current.stdout | default('') | trim != 'standalone'
+  changed_when: true
+
+- name: Read how it will be renewed
+  ansible.builtin.command:
+    argv: [sed, -n, 's/^authenticator *= *//p', "/etc/letsencrypt/renewal/{{ chttp_name }}.conf"]
+  register: chttp_after
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Stop when the next renewal would still need the token
+  ansible.builtin.assert:
+    that: chttp_after.stdout | trim == 'standalone'
+    fail_msg: "{{ chttp_name }} : certificat obtenu, mais son renouvellement reste sur « {{ chttp_after.stdout | default('?') }} ». Le jeton n'est pas retiré."
+    quiet: true
+  when: not ansible_check_mode

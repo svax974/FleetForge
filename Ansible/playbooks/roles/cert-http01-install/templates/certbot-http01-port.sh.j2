@@ -1,0 +1,20 @@
+#!/bin/bash
+# Ouvre le port 80 le temps d'une validation HTTP-01 — géré par Ansible (cert-http01-install), ne pas éditer.
+# Appelé par certbot (pre-hook, post-hook), à l'émission comme à chaque renouvellement.
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+# Pas dans /run : la règle ufw survit à un redémarrage, sa marque doit y survivre aussi, sinon le port resterait ouvert.
+MARK=/var/lib/certbot-http01-port
+case "${1:-}" in
+  open)
+    # Une règle déjà là (posée par un autre rôle) n'est ni doublée ni retirée ensuite.
+    if ufw show added | grep -qE '^ufw (allow|limit) (80|80/tcp|http)( |$)'; then exit 0; fi
+    touch "${MARK}"
+    ufw allow 80/tcp comment 'certbot HTTP-01' ;;
+  close)
+    [ -e "${MARK}" ] || exit 0
+    ufw delete allow 80/tcp
+    rm -f "${MARK}" ;;
+  *) echo "usage : $0 open|close" >&2; exit 2 ;;
+esac

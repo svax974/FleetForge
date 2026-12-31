@@ -18,6 +18,11 @@ VPN : after install/dump import, must go on each Pritunl machine web interface t
 Run deploy-cert-update when adding a new proxy
 Run deploy-proxy-update when adding a new proxy or modifying proxies config
 
+## Certificats : jeton Cloudflare ou non
+
+- Machine qui sert de nombreux noms (proxies) : wildcard, défi DNS-01, rôles `cert-install`/`install-cert`. Le jeton posé est `cloudflare_cert_token`, à défaut `cloudflare_token` : lui donner la seule permission DNS, limitée aux adresses des proxies.
+- Machine qui ne sert que son nom (relais d'e-mails, frontal TLS de PapangMetrics) : rôle `cert-http01-install`, défi HTTP-01, aucun jeton. Choisi par `mailrelay_cert_challenge: http` et `papangmetrics_tls_cert_challenge: http` (défaut `dns`). Le port 80 n'est ouvert que le temps d'une validation ; au passage à `http`, le jeton et les certificats qu'il renouvelait sont retirés, sauf s'ils sont encore cités par une configuration.
+
 ## Roles
 For each server type (proxy, rpc, db, back, front, ...), there can be a few roles to fully setup a server :
 - "TYPE-install" role that takes care of installing all needed software

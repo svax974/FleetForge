@@ -1,0 +1,13 @@
+---
+# Certificat au nom de la machine, SANS jeton Cloudflare : défi HTTP-01, certbot répond lui-même sur le port 80.
+#
+# Le défi DNS-01 des autres rôles pose sur la machine un jeton qui peut réécrire toute la zone. Admissible sur un proxy, qui
+# tient déjà tous les noms ; pas sur une machine qui ne sert qu'un nom. (Déléguer `_acme-challenge` par CNAME à une autre zone
+# ne marche pas : certbot-dns-cloudflare ne suit pas les CNAME, vérifié dans son source le 31/12/2026.)
+#
+# Le nom doit avoir un enregistrement A « DNS seul » vers cette machine. Le port 80 n'est ouvert que le temps d'une validation.
+chttp_name: "{{ hostname }}"
+
+# Fichiers d'identifiants et certificats obtenus par DNS-01, à retirer une fois le nouveau certificat servi
+# (tasks/forget-dns-token.yml, inclus par l'appelant APRÈS le rechargement de son service).
+chttp_forget_paths: [/etc/nginx, /etc/postfix, /etc/dovecot]

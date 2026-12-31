@@ -17,6 +17,10 @@ mailrelay_manage_dns: true
 # royaume SASL, donc invalidé le compte relais en service.
 mailrelay_hostname: "{{ hostname | default(inventory_hostname ~ '.' ~ domain_name) }}"
 
+# Certificat des ports 465/587. `dns` : défi DNS-01, le jeton Cloudflare de la zone est posé sur le relais. `http` : cert-http01-install,
+# aucun jeton ; l'enregistrement A de chaque nom est publié avant (à la main si `mailrelay_manage_dns: false`).
+mailrelay_cert_challenge: dns
+
 # Le jeton d'API est pris sur l'entrée du domaine (`cloudflare_token`) si elle
 # en porte un, sinon sur la variable globale `cloudflare_token`.
 #

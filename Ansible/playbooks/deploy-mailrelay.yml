@@ -7,6 +7,7 @@
 #
 #   ./play.sh papanglabs deploy-mailrelay.yml
 #   ./play.sh web3c deploy-mailrelay.yml --tags monitoring
+#   ./play.sh papanglabs deploy-mailrelay.yml --limit umami1 --tags cert   # certificat HTTP-01 seul : le relais n'est PAS arrêté
 #
 # `--limit` est OBLIGATOIRE : `hosts: all`, et seuls les hôtes portant la
 # famille `mailrelay` (ansible_roles) sont traités. Un motif de noms (`mail:mail1`)
@@ -41,6 +42,7 @@
     - name: Skip hosts that do not carry the mailrelay family
       ansible.builtin.meta: end_host
       when: "'mailrelay' not in ansible_roles | default([])"
+      tags: [always]
 
     - name: Validate required variables
       ansible.builtin.fail:
@@ -68,7 +70,7 @@
           {% endfor %}
           Relay user : {{ relay_user }}
           Ports      : 465 (SMTPS) / 587 (Submission)
-          TLS        : Let's Encrypt (Cloudflare DNS)
+          TLS        : Let's Encrypt ({{ 'HTTP-01' if mailrelay_cert_challenge | default('dns') == 'http' else 'Cloudflare DNS' }})
           DKIM       : RSA-2048, selector=mail
           ════════════════════════════════════════════════════════════
 

@@ -16,9 +16,10 @@ pm_tls_hostname: "{{ hostname }}"
 pm_api_port: "{{ papangmetrics_api_port | default(9743) }}"
 pm_etl_metrics_port: "{{ papangmetrics_etl_metrics_port | default(9611) }}"
 
-# Certificat wildcard *.<domaine> émis sur CETTE machine par cert-install
-# (défi DNS-01 Cloudflare : aucun port 80 à ouvrir).
-pm_tls_cert_dir: "/etc/letsencrypt/live/{{ domain_name }}"
+# `dns` : wildcard *.<domaine> émis sur CETTE machine par cert-install (défi DNS-01, jeton Cloudflare de la zone sur la machine).
+# `http` : certificat au seul nom de la machine (cert-http01-install), aucun jeton ; le port 80 s'ouvre le temps d'une validation.
+pm_tls_cert_challenge: "{{ papangmetrics_tls_cert_challenge | default('dns') }}"
+pm_tls_cert_dir: "/etc/letsencrypt/live/{{ pm_tls_hostname if pm_tls_cert_challenge == 'http' else domain_name }}"
 pm_tls_conf: /etc/nginx/conf.d/papangmetrics-tls.conf
 
 # Au-dessus du timeout de lecture du client PapangWorkspace

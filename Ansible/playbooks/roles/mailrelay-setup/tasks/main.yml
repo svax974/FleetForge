@@ -77,6 +77,7 @@
     owner: root
     group: root
     mode: '0600'
+  when: mailrelay_cert_challenge != 'http'
 
 - name: Obtain Let's Encrypt certificate for each relay domain
   ansible.builtin.command:
@@ -90,6 +91,35 @@
       -d {{ item.name | quote }}
     creates: "/etc/letsencrypt/live/{{ item.name }}/fullchain.pem"
   loop: "{{ mail_domains }}"
+  when: mailrelay_cert_challenge != 'http'
+
+- name: Point each relay domain to this machine before the HTTP-01 challenge
+  community.general.cloudflare_dns:
+    api_token: "{{ item.cloudflare_token | default(cloudflare_token) }}"
+    zone: "{{ item.zone | default(item.name.split('.')[-2:] | join('.')) }}"
+    record: "{{ item.name }}"
+    type: A
+    value: "{{ mailrelay_public_ip }}"
+    proxied: false
+    solo: true
+    state: present
+  delegate_to: localhost
+  become: false
+  loop: "{{ mail_domains }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: mailrelay_cert_challenge == 'http' and mailrelay_manage_dns | bool
+
+- name: Obtain the certificate of each relay domain without any token
+  ansible.builtin.include_role:
+    name: cert-http01-install
+    apply:
+      tags: [cert]
+  vars:
+    chttp_name: "{{ item.name }}"
+  loop: "{{ mail_domains }}"
+  when: mailrelay_cert_challenge == 'http'
+  tags: [cert]
 
 - name: Deploy certbot renewal deploy hook
   ansible.builtin.template:
@@ -488,3 +518,16 @@
       loop: "{{ mailrelay_dmarc_org_domains }}"
       loop_control:
         label: "{{ item.name }}"
+
+# ── Retrait du jeton Cloudflare de cette machine (`mailrelay_cert_challenge: http`) ──
+- name: Serve the new certificate before the old one is removed
+  ansible.builtin.meta: flush_handlers
+
+- name: Remove the Cloudflare token and the certificates it renewed
+  ansible.builtin.include_role:
+    name: cert-http01-install
+    tasks_from: forget-dns-token
+    apply:
+      tags: [cert]
+  when: mailrelay_cert_challenge == 'http' and not ansible_check_mode
+  tags: [cert]

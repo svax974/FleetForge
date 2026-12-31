@@ -35,6 +35,11 @@
   become: true
   notify: reload nginx
 
+# Libère le port 80 (site par défaut) avant un défi HTTP-01, et redémarre l'API et l'ETL sur leur nouvelle configuration : si
+# l'émission échouait, la tâche qui les notifie ne serait plus « changed » au passage suivant.
+- name: Apply the pending restarts before the certificate
+  ansible.builtin.meta: flush_handlers
+
 # Wildcard *.<domaine> par défi DNS-01 (jeton `cloudflare_token` du parc) :
 # aucun port 80 à ouvrir, même lignée que sur les proxies.
 - name: Issue the wildcard certificate on this machine
@@ -42,6 +47,16 @@
     name: cert-install
     apply:
       become: true
+  when: pm_tls_cert_challenge != 'http'
+
+- name: Issue the certificate of this machine without any token
+  ansible.builtin.include_role:
+    name: cert-http01-install
+    apply:
+      become: true
+  vars:
+    chttp_name: "{{ pm_tls_hostname }}"
+  when: pm_tls_cert_challenge == 'http'
 
 - name: Ensure the certbot deploy-hook directory exists
   ansible.builtin.file:
@@ -91,3 +106,14 @@
     state: started
     enabled: true
   become: true
+
+- name: Serve the new certificate before the old one is removed
+  ansible.builtin.meta: flush_handlers
+
+- name: Remove the Cloudflare token and the wildcard certificate
+  ansible.builtin.include_role:
+    name: cert-http01-install
+    tasks_from: forget-dns-token
+    apply:
+      become: true
+  when: pm_tls_cert_challenge == 'http' and not ansible_check_mode
