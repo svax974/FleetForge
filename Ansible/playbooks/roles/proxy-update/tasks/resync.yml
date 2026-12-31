@@ -269,32 +269,30 @@
       loop: "{{ groups['rpcsbtc'] | default([]) }}"
       when: rpcbtc_conf_path is defined
 
-    # ── Jeton d'écriture Prometheus (remote-write, papanglabs) ─────────────────
-    # Tiré UNE FOIS sur le proxy et jamais régénéré : le changer à chaque rejeu
-    # couperait les émetteurs sans que rien ne l'explique.
-    - name: Check if prometheus-write-token.conf exists
-      ansible.builtin.stat:
-        path: "{{ proxy_update_nginx_dir }}/prometheus-write-token.conf"
-      register: prometheus_write_token_file
+    # ── Identité d'écriture Prometheus (remote-write, papanglabs) ──────────────
+    # UNE valeur pour tous les proxies, tirée une fois et mise au coffre du parc : jusqu'au 31/12/2026 chaque proxy tirait
+    # la sienne, qu'aucun vhost ne vérifiait. Fichier inclus par sites-enabled/prometheus1.conf, posé AVANT `nginx -t`.
+    - name: Settle the Prometheus write identity
+      ansible.builtin.include_role:
+        name: prometheus-install
+        tasks_from: write_identity
       when: proxy_write_token_enabled | bool
 
-    - name: Generate prometheus write token
-      ansible.builtin.shell: >
-        echo 'set $prometheus_write_token "'"$(openssl rand -hex 32)"'";'
-        > {{ proxy_update_nginx_dir | quote }}/prometheus-write-token.conf
-      when:
-        - proxy_write_token_enabled | bool
-        - not prometheus_write_token_file.stat.exists
+    - name: Deploy the Prometheus write identity
+      ansible.builtin.template:
+        src: prometheus-write-auth.conf.j2
+        dest: "{{ proxy_update_nginx_dir }}/prometheus-write-auth.conf"
+        owner: root
+        group: root
+        mode: '0600'
+      when: proxy_write_token_enabled | bool and not ansible_check_mode
+      no_log: true
 
-    - name: Set prometheus write token file permissions
+    - name: Remove the former write token, which no vhost read
       ansible.builtin.file:
         path: "{{ proxy_update_nginx_dir }}/prometheus-write-token.conf"
-        owner: www-data
-        group: www-data
-        mode: '0600'
-      when:
-        - proxy_write_token_enabled | bool
-        - not prometheus_write_token_file.stat.exists
+        state: absent
+      when: proxy_write_token_enabled | bool
 
     # Écouteurs dédiés : aucun autre fichier de /etc/nginx n'écoute sur ces ports (configuration effective, vhosts posés,
     # nginx pas encore redémarré). Simulation : les fichiers ne sont pas posés, la lecture porterait sur l'ancienne configuration.

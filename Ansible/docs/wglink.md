@@ -1,6 +1,6 @@
 # Liens WireGuard point à point (famille `wglink`)
 
-Last verified against source: 2026-12-16 (wireguard-tools, `wg-quick(8)` et `wg(8)` des dépôts Debian/Ubuntu).
+Last verified against source: 2026-12-31 (wireguard-tools, `wg-quick(8)` et `wg(8)` des dépôts Debian/Ubuntu).
 
 Chiffre un protocole SANS TLS entre deux machines du parc, au lieu de le laisser circuler en clair sur Internet
 derrière un simple filtre d'adresse. Premier usage : le RPC Bitcoin Core (HTTP basique) et le P2P que NBXplorer
@@ -60,6 +60,28 @@ conteneurs de BTCPay sortent par l'interface du tunnel avec l'adresse 10.77.0.1 
 1. `./play.sh papanglabs setup-server.yml --limit btcpay1` (machine neuve), Docker ;
 2. `./play.sh papanglabs deploy-wglink.yml` — le lien doit répondre (ping) ;
 3. `./play.sh papanglabs deploy-btcpay.yml` (Ansible/docs/btcpay.md).
+
+## Proxies → origines (`proxy_upstream`)
+
+Le proxy termine le TLS puis parle HTTP à l'origine : entre deux hébergeurs, sessions et mots de passe y passent en clair.
+Un lien dont une extrémité est un proxy et l'autre une origine porte ce trafic quand il est marqué `proxy_upstream: true` :
+`proxy_origin_addresses` (rôle `proxy-update`) donne alors aux vhosts l'adresse de tunnel au lieu de l'adresse publique.
+Un lien par couple proxy/origine, un port UDP par lien. Un vhost y a droit s'il lit
+`(proxy_origin_addresses | default({}))[h] | default(hostvars[h].ansible_host)` (papanglabs : `back-prod`,
+`backindicators-prod`, `btcpay`, `fleetforge`).
+
+1. Déclarer les liens (`proxy_upstream: false`), les deux machines dans `wglink_hosts`, puis
+   `./play.sh papanglabs deploy-wglink.yml --limit proxy1:proxy2:back1-prod:back2-prod` : chaque lien doit répondre.
+2. Ouvrir l'adresse de tunnel des proxies sur l'origine (`sources: "{{ proxy_source_addresses }}"` dans ses
+   `docker_ports_rules`), puis `./play.sh papanglabs update-ufw-all.yml --limit back1-prod:back2-prod`. L'application doit
+   approuver ces adresses comme proxies (`TRUST_PROXY` : `uniquelocal` les couvre), sinon toutes les requêtes paraîtront
+   venir du proxy.
+3. Passer `proxy_upstream: true`, un proxy à la fois, puis `./play.sh papanglabs update-proxy.yml --limit proxy1`. Le
+   contrôle `origin-tunnel-check.yml` refuse AVANT de toucher à nginx si l'origine ne répond pas par le tunnel.
+
+Pas de repli automatique sur l'adresse publique : il remettrait le trafic en clair sans que personne ne le voie. Un lien
+tombé fait écarter l'origine par nginx (`max_fails`), l'autre prend le relais, et `ServiceDown` sonne sur le lien. Retour
+arrière : `proxy_upstream: false` et `update-proxy.yml`.
 
 ## Machine reconstruite, rotation de clé
 

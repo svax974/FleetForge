@@ -49,6 +49,9 @@
 
 # Vidage et reconstruction de /etc/nginx, contrôles avant redémarrage : l'arborescence précédente est sauvegardée et remise en
 # place si l'un d'eux échoue (tasks/resync.yml). `import_tasks` : les `tags` des tâches (healthz) restent honorés.
+- name: Check the tunnels towards the origins before touching /etc/nginx
+  ansible.builtin.include_tasks: origin-tunnel-check.yml
+
 - name: Rebuild the nginx tree and check it, restoring the previous one on failure
   ansible.builtin.import_tasks: resync.yml
 

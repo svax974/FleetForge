@@ -1,0 +1,15 @@
+---
+# Un vhost envoyé vers un tunnel qui ne répond pas rend 502 à tout le monde : le chemin est éprouvé d'abord, depuis le
+# proxy, sur l'adresse ET le port que nginx utilisera. Sans lien marqué `proxy_upstream`, la boucle est vide.
+- name: Check each origin answers through its tunnel before nginx is sent there
+  ansible.builtin.wait_for:
+    host: "{{ item.value }}"
+    port: "{{ hostvars[item.key].app_port }}"
+    timeout: 10
+    msg: >-
+      {{ item.key }} ne répond pas par le tunnel ({{ item.value }}:{{ hostvars[item.key].app_port }}) : nginx n'est pas modifié.
+      Jouer deploy-wglink.yml sur les deux machines, puis ouvrir l'adresse de tunnel du proxy sur l'origine
+      (docker_ports_rules, update-ufw-all.yml). Repli : `proxy_upstream: false` sur ce lien.
+  loop: "{{ proxy_origin_addresses | dict2items }}"
+  loop_control:
+    label: "{{ item.key }} ({{ item.value }})"

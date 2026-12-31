@@ -1,0 +1,4 @@
+# {{ ansible_managed }}
+# Inclus par sites-enabled/prometheus1.conf (location /api/v1/write). Contient deux mots de passe : 0600 root.
+set $prometheus_write_expected "Basic {{ (prometheus_write_user_effective ~ ':' ~ prometheus_write_pass_effective) | b64encode }}";
+set $prometheus_upstream_auth "Basic {{ (prometheus_user ~ ':' ~ prometheus_pass) | b64encode }}";

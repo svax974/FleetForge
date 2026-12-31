@@ -32,6 +32,10 @@
   ansible.builtin.set_fact:
     nginx_version: "{{ ((nginx_version_raw.stderr | default('')) ~ (nginx_version_raw.stdout | default(''))) | regex_search('nginx/([0-9.]+)', '\\1') | first }}"
 
+- name: Check the tunnels towards the origins before touching /etc/nginx
+  ansible.builtin.include_tasks: origin-tunnel-check.yml
+  when: lookup('ansible.builtin.file', proxy_update_dir ~ '/sites-enabled/' ~ site) is search('proxy_origin_addresses')
+
 # Les vhosts web3c-sync écrivent dans un répertoire de journaux dédié, rotation
 # 7 jours : il doit exister avant `nginx -t` (voir tasks/sync-logs.yml).
 - name: Prepare the dedicated sync access-log directory and rotation
