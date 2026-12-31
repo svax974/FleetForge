@@ -408,25 +408,22 @@ Détail : `docs/deploiement-webapp.md`.
 - Données personnelles envoyées au fournisseur du modèle par `ro-gate security` : adresses IP sources, noms de comptes existants visés ou connectés. À dire dans les textes légaux avant ouverture ; l'état local (`/var/lib/fleet-intrusion`, root) garde 2 jours d'agrégats.
 - Premier déploiement à observer (aucun hôte réel pour les tests) : `count(intrusion_watch_since_timestamp_seconds)` = nombre de machines, aucune source à 0, aucun constat au premier relevé ; puis après le premier `setup-server.yml` rejoué, aucune alerte due à nos propres clés. Source connue manquante (conteneur, client VPN routé) : elle sortirait en `IntrusionSshUnknownSource`.
 
-## Site public www.web3c.cc (30/12/2026)
+## Site public www.web3c.cc (en ligne depuis le 31/12/2026)
 
-Site statique (famille `website`, `Ansible/README.md`) qui remplace un WordPress, PAS ENCORE en ligne. Historique : dépôt privé du parc.
+Site statique (famille `website`, `Ansible/README.md`), servi par les proxies ; WordPress arrêté le même jour (`remove-wordpress.yml`,
+fichiers et base conservés sur la machine, sauvegarde du 30/12 dans `Ansible/backups/wordpress/`). Historique : dépôt privé du parc.
 
-- **Avant la mise en ligne** : téléphone de l'éditeur (`src/company.ts`, mention obligatoire : le déploiement refuse sans elle) ;
-  relecture des textes et des coordonnées des hébergeurs ; accord du propriétaire.
-- **Sonde de proxy3 jamais lue** (constat du 30/12 : `up{job="svcprobe",instance="proxy3"}` à 0 sur 60 jours, `TargetDown` en cours) :
-  ufw laisse passer, le port est fermé chez Oracle. Ouvrir TCP 9110 à la seule machine de supervision dans la liste de sécurité du
-  réseau, comme 9100 l'est déjà. Sans cela `deploy-website.yml` finit en échec sur proxy3 (site servi, non surveillé).
-- **Alerte `ServiceDown` « wordpress » depuis le 30/12, 17 h 31 UTC** : effet du blocage de l'administration (la sonde suit la redirection
-  de `wp-login.php`), pas une panne. Disparaît avec `purge-wordpress.yml`.
-- **Bascule, dans l'ordre** : `backup-wordpress.yml` (preuve) ; entrée `www` en `ansible_roles: [website]` sans `app_port`, avec
-  `website_apex` et `website_extra_paths` ; `website` dans `prom_alert_groups` ; `parcs/web3c/nginx/unused/www.conf` déplacé dans
-  `sites-enabled/` ; pages des applications (`deploy-vxiptv-pages.yml`, `deploy-sosimplebank-pages.yml`), qui vont désormais sur les
-  proxies et n'apparaissent donc qu'une fois le nouveau vhost posé ; `deploy-intrusion-watch.yml --limit proxies` (constat
-  `website_altered`, exigé par la suite) ; `deploy-website.yml` ; contrôle depuis une machine hors liste blanche.
-- **AgentHub** : `website_altered` ajouté aux constats du point du matin (dépôt AgentHub, à livrer avec le prochain déploiement du hub).
-  Sans lui, l'alerte `IntrusionWebsiteAltered` parvient déjà à l'Infrastructure Manager. À observer après la bascule : `website` sur
-  `monitor` (serveur de proxy1) et `proxy3`, `intrusion_findings{kind="website_altered"}` à 0 sur les deux.
-- **Après** : `purge-wordpress.yml` (Apache, PHP, MySQL, port 1080) une fois le nouveau site vérifié.
-- **Après la bascule** : points de suivi propres au parc dans `parcs/web3c/suivi-site-public.md` (dépôt privé).
+- **Téléphone de l'éditeur** : mention obligatoire ABSENTE (mise en ligne par dérogation du propriétaire,
+  `website_allow_incomplete_legal=true`). Le renseigner dans `src/company.ts` puis `deploy-website.yml` sans dérogation.
+- **Relecture** des textes et des coordonnées des hébergeurs.
+- **FleetForge déployé garde l'ancien inventaire et l'ancien vhost** (livrés le 25/12) : `update-proxy.yml` ou `deploy-wordpress.yml`
+  lancé depuis l'application remettrait l'ancien vhost et couperait le site. Relivrer (`deploy-fleetforge.yml`) après publication sur `main`.
+- **Nom de proxy3 dans Prometheus** : son node_exporter y est encore scrapé sous son ancien nom d'inventaire ; une altération du site sur
+  proxy3 arriverait à AgentHub sous un nom inconnu. Renommer la cible rompt l'historique des séries : décision d'exploitation.
+- **AgentHub** : `website_altered` ajouté aux constats du point du matin, à livrer avec le prochain déploiement du hub. Sans lui,
+  l'alerte `IntrusionWebsiteAltered` parvient déjà à l'Infrastructure Manager.
+- **`purge-wordpress.yml`** (fichiers, base, paquets) quand la conservation n'a plus d'intérêt ; `--check` d'abord (`autoremove`).
+- **À observer** : premier renouvellement du certificat du domaine nu (`apex.<domaine>`) sur les deux proxies, vers fin février 2027
+  (`https://web3c.cc` sans erreur) ; `service_up{service="website"}` et `intrusion_findings{kind="website_altered"}` sur les deux.
 - **Sources du site** (`~/Dev/Apps/web3c-site`) : aucun dépôt distant, donc aucune copie hors du poste.
+- Suivi propre au parc : `parcs/web3c/suivi-site-public.md` (dépôt privé).
