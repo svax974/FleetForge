@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -100,6 +101,32 @@ class WebsiteFamily(unittest.TestCase):
     def test_collector_names_the_release(self) -> None:
         self.assertIn('website_release_info{release="inconnue"} 1', self.metrics())
         self.assertIn(f'website_release_info{{release="{self.publish().name}"}} 1', self.metrics())
+
+    def test_collector_probes_every_path_at_once(self) -> None:
+        fake = self.tmp / "bin"
+        fake.mkdir()
+        # Faux curl : note ses arguments ; un proxy éteint fait attendre, une page fermée échoue.
+        (fake / "curl").write_text(
+            '#!/bin/bash\necho "$*" >> "$CURL_LOG"\ncase "$*" in *192.0.2.*) sleep 1; exit 28 ;; */ferme/*) exit 22 ;; esac\n')
+        (fake / "curl").chmod(0o755)
+        log = self.tmp / "curl.log"
+        probes = ["/en/", "127.0.0.1", "www.example.org", "/en/",
+                  "/ferme/", "127.0.0.1", "www.example.org", "/ferme/",
+                  "adresse publique de proxyA", "192.0.2.1", "www.example.org", "/",
+                  "adresse publique de proxyB", "192.0.2.2", "www.example.org", "/",
+                  'nom "public" (DNS)', "-", "www.example.org", "/"]
+        env = {**os.environ, "PATH": f"{fake}:{os.environ['PATH']}", "CURL_LOG": str(log)}
+        started = time.monotonic()
+        out = subprocess.run(["bash", COLLECTOR, self.tmp / "www", *probes], capture_output=True, text=True, check=True, env=env).stdout
+        self.assertLess(time.monotonic() - started, 1.9, "sondes lancées l'une après l'autre")
+        self.assertEqual(
+            sorted(line for line in out.splitlines() if line.startswith("service_check_up")),
+            sorted(f'service_check_up{{service="website",check="{name}"}} {up}' for name, up in (
+                ("/en/", 1), ("/ferme/", 0), ("adresse publique de proxyA", 0), ("adresse publique de proxyB", 0), ("nom public (DNS)", 1))))
+        calls = log.read_text()
+        self.assertIn("--resolve www.example.org:443:127.0.0.1 https://www.example.org/en/", calls)
+        # Le nom public passe par le DNS : aucune adresse imposée.
+        self.assertIn("-o /dev/null https://www.example.org/\n", calls)
 
 
 if __name__ == "__main__":

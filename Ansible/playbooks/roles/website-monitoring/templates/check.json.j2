@@ -1,12 +1,18 @@
-{% set curl = ['curl', '-fsS', '-m', '4', '-o', '/dev/null', '--resolve', webmon_hostname ~ ':443:127.0.0.1'] %}
+{# Une sonde = <nom> <adresse> <hôte> <chemin>, voir website-metrics.sh. #}
+{% set probes = [] %}
+{% for path in webmon_paths %}
+{% set _ = probes.extend([path, '127.0.0.1', webmon_hostname, path]) %}
+{% endfor %}
+{% if webmon_apex %}
+{% set _ = probes.extend([webmon_apex ~ ' (domaine nu)', '127.0.0.1', webmon_apex, '/']) %}
+{% endif %}
+{% for peer in webmon_peers %}
+{% set _ = probes.extend(['adresse publique de ' ~ peer, hostvars[peer].ansible_host, webmon_hostname, '/']) %}
+{% endfor %}
+{% set _ = probes.extend(['nom public (DNS)', '-', webmon_hostname, '/']) %}
 {
   "service": "website",
-  "up": {"kind": "command", "argv": {{ (curl + ['https://' ~ webmon_hostname ~ '/']) | to_json }}, "timeout": 5},
-  "extra_checks": [
-{% for path in webmon_paths %}
-    {"name": {{ path | to_json }}, "kind": "command", "argv": {{ (curl + ['https://' ~ webmon_hostname ~ path]) | to_json }}, "timeout": 5}{{ ',' if not loop.last }}
-{% endfor %}
-  ],
-  "metrics_command": ["{{ svcprobe_lib_dir }}/website-metrics.sh", "{{ website_root }}"],
-  "metrics_timeout": 5
+  "up": {"kind": "command", "argv": {{ ['curl', '-fsS', '-m', '4', '-o', '/dev/null', '--resolve', webmon_hostname ~ ':443:127.0.0.1', 'https://' ~ webmon_hostname ~ '/'] | to_json }}, "timeout": 5},
+  "metrics_command": {{ ([svcprobe_lib_dir ~ '/website-metrics.sh', website_root] + probes) | to_json(ensure_ascii=False) }},
+  "metrics_timeout": 6
 }

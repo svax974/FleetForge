@@ -418,12 +418,12 @@ fichiers et base conservés sur la machine, sauvegarde du 30/12 dans `Ansible/ba
 - **Relecture** des textes et des coordonnées des hébergeurs.
 - **FleetForge déployé garde l'ancien inventaire et l'ancien vhost** (livrés le 25/12) : `update-proxy.yml` ou `deploy-wordpress.yml`
   lancé depuis l'application remettrait l'ancien vhost et couperait le site. Relivrer (`deploy-fleetforge.yml`) après publication sur `main`.
-- **Nom de proxy3 dans Prometheus** : son node_exporter y est encore scrapé sous son ancien nom d'inventaire ; une altération du site sur
-  proxy3 arriverait à AgentHub sous un nom inconnu. Renommer la cible rompt l'historique des séries : décision d'exploitation.
 - **AgentHub** : `website_altered` ajouté aux constats du point du matin, à livrer avec le prochain déploiement du hub. Sans lui,
   l'alerte `IntrusionWebsiteAltered` parvient déjà à l'Infrastructure Manager.
 - **`purge-wordpress.yml`** (fichiers, base, paquets) quand la conservation n'a plus d'intérêt ; `--check` d'abord (`autoremove`).
 - **À observer** : premier renouvellement du certificat du domaine nu (`apex.<domaine>`) sur les deux proxies, vers fin février 2027
   (`https://web3c.cc` sans erreur) ; `service_up{service="website"}` et `intrusion_findings{kind="website_altered"}` sur les deux.
+  Sondes de l'extérieur posées le 31/12 (`service_check_up`, « adresse publique de … », « nom public (DNS) », « … (domaine nu) ») :
+  une vraie coupure d'un proxy doit donner `ServiceCheckFailing` depuis l'autre, dont le relevé doit rester sous 10 s (pas de `TargetDown` de sa sonde).
 - **Sources du site** (`~/Dev/Apps/web3c-site`) : aucun dépôt distant, donc aucune copie hors du poste.
 - Suivi propre au parc : `parcs/web3c/suivi-site-public.md` (dépôt privé).

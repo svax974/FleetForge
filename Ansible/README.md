@@ -179,8 +179,9 @@ de compte ni de port ouvert. Sources : `$WEBSITE_WORKSPACE` (défaut `~/Dev/Apps
   `/var/lib/website/manifests` ; tout à root.
 - **Pages légales des applications** (`deploy-vxiptv-pages.yml`, `deploy-sosimplebank-pages.yml`) : même vhost, dossier distinct
   `/var/www/website-pages`. `remove-website.yml` refuse de les couper par surprise.
-- **Supervision** : la sonde se présente comme un visiteur (boucle locale, hors liste blanche) — un filtre posé par erreur se voit
-  (`ServiceDown` / `ServiceCheckFailing`, `service="website"`).
+- **Supervision** (`ServiceDown` / `ServiceCheckFailing`, `service="website"`) : sur chaque proxy, la sonde se présente comme un
+  visiteur (boucle locale, hors liste blanche) — un filtre posé par erreur se voit —, page par page et sur le domaine nu. Elle
+  regarde aussi de l'EXTÉRIEUR : l'adresse publique de chaque autre proxy (port fermé chez l'hébergeur) et le nom public par le DNS.
 - **AgentHub** : aucune configuration à faire. L'Infrastructure Manager reçoit ces alertes sous le nom que Prometheus donne à la
   machine : `monitor` pour proxy1 (même serveur), `proxy3`. Le déploiement échoue si Prometheus ne lit pas la sonde d'un proxy ;
   la veille d'intrusion des mêmes machines couvre le site (`deploy-intrusion-watch.yml` AVANT : le déploiement du site la vérifie et

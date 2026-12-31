@@ -7,3 +7,13 @@ webmon_hostname: "{{ hostvars[website_entry].proxy_hostname }}"
 # Pages sondées, chacune comme un visiteur : l'adresse de boucle locale n'est dans aucune liste blanche, un filtre posé
 # par erreur sur le site public se voit donc (403) — ce que ne montre ni la whitelist ni la vue d'un opérateur.
 webmon_paths: "{{ ['/en/', '/mentions-legales/'] + (hostvars[website_entry].website_extra_paths | default([])) }}"
+# Domaine nu (redirigé vers le nom public) : son certificat et son vhost sont à part, il peut tomber seul.
+webmon_apex: "{{ hostvars[website_entry].website_apex | default('') }}"
+# Vue de l'EXTÉRIEUR : les sondes ci-dessus passent par la boucle locale et ne voient ni un port 443 fermé chez l'hébergeur, ni un
+# nom qui ne se résout plus. Chaque proxy interroge donc les autres par leur adresse publique, et le nom public par le DNS.
+webmon_peers: >-
+  {%- set out = [] -%}
+  {%- for p in groups['proxies'] if hostvars[p].ansible_host != ansible_host and not (hostvars[p].disabled | default(false) | bool) -%}
+  {%- set _ = out.append(p) -%}
+  {%- endfor -%}
+  {{ out }}
