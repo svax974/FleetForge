@@ -313,6 +313,7 @@ fn get_role_metadata(name: &str) -> (String, String) {
         "site-pages-remove" => ("Suppression pages statiques".into(), "Supprime le sous-dossier publié par site-pages-install.".into()),
         "site-pages-purge" => ("Purge pages statiques".into(), "Identique à la suppression (aucune donnée hors du dossier).".into()),
         "website-install" => ("Installation site public".into(), "Construit et contrôle le site statique sur le poste, le publie sur chaque proxy (versions datées par empreinte, bascule par lien) et émet le certificat du domaine nu.".into()),
+        "website-pages-setup" => ("Aperçu site public (Cloudflare Pages)".into(), "Assemble le site et les pages des applications, crée le projet Pages s'il manque, publie un aperçu et compare ce qu'il sert à ce qui a été construit.".into()),
         "website-monitoring" => ("Supervision site public".into(), "Sonde le site comme un visiteur sur chaque proxy, et de l'extérieur (autres proxies, DNS, domaine nu), publie la version servie et vérifie que la veille d'intrusion couvre ses fichiers.".into()),
         "website-remove" => ("Suppression site public".into(), "Retire le vhost et la sonde ; versions publiées conservées.".into()),
         "website-purge" => ("Purge site public".into(), "Retire tout : vhost, sonde, versions, empreintes et certificat du domaine nu.".into()),

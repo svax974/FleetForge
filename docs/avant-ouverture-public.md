@@ -415,7 +415,11 @@ fichiers et base conservés sur la machine, sauvegarde du 30/12 dans `Ansible/ba
 
 - **Téléphone de l'éditeur** : mention obligatoire ABSENTE (mise en ligne par dérogation du propriétaire,
   `website_allow_incomplete_legal=true`). Le renseigner dans `src/company.ts` puis `deploy-website.yml` sans dérogation.
-- **Relecture** des textes et des coordonnées des hébergeurs.
+- **Relecture** des textes et des coordonnées des hébergeurs. La refonte y prend des engagements à tenir : contrat de sous-traitance
+  (RGPD, art. 28) si la tâche touche à des données personnelles, journal transmis au client, suppression en fin de mission.
+- **Bascule sur Cloudflare Pages** : le playbook d'aperçu est prêt (`publish-website-preview.yml`, jamais joué contre le vrai Cloudflare :
+  il attend `cloudflare_pages_token`) ; la bascule du nom public reste à écrire et à décider : CNAME et domaine du projet, `cnames.yml` qui ne doit plus republier l'ancien, nom privé pour la page `/apps/` (elle ne
+  peut pas aller sur Pages), sondes et contrôle d'altération lus de l'extérieur, retrait du site des proxies.
 - **`purge-wordpress.yml`** (fichiers, base, paquets) quand la conservation n'a plus d'intérêt ; `--check` d'abord (`autoremove`).
 - **À observer** : premier renouvellement du certificat du domaine nu (`apex.<domaine>`) sur les deux proxies, vers fin février 2027
   (`https://web3c.cc` sans erreur) ; `service_up{service="website"}` et `intrusion_findings{kind="website_altered"}` sur les deux.

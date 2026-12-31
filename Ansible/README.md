@@ -180,6 +180,12 @@ de compte ni de port ouvert. Sources : `$WEBSITE_WORKSPACE` (défaut `~/Dev/Apps
     ./play.sh web3c backup-website.yml                                        # → backups/website/ (poste, hors de git)
     ./play.sh web3c restore-website.yml -e website_restore_file=<archive>
     ./play.sh web3c remove-website.yml | purge-website.yml
+    ./play.sh web3c publish-website-preview.yml                               # aperçu sur Cloudflare Pages, le nom public ne bouge pas
+
+- **Cloudflare Pages** (`website-pages-setup`, aperçu seulement au 31/12/2026) : projet `web3c-site` créé s'il manque, branche `apercu`
+  jamais indexée, pages légales des applications comprises (une publication Pages remplace tout le site). En-têtes et redirections :
+  `public/_headers` et `public/_redirects` du projet. Exige `cloudflare_pages_token` dans le coffre du parc, droit unique
+  « Compte > Cloudflare Pages > Modifier » ; le contenu relu sur l'aperçu est comparé à ce qui a été construit.
 
 - **Entrée d'inventaire** `www` : `ansible_roles: [website]`, `proxy_hostname`, `access_mode: public`, sans `app_port` ;
   `website_apex` (domaine nu redirigé, certificat `apex.<domaine>` dédié), `website_extra_paths` (pages sondées en plus).

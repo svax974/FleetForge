@@ -1,0 +1,42 @@
+---
+- name: Upload the bundle
+  ansible.builtin.command:
+    argv: >-
+      {{ website_pages_wrangler + ['pages', 'deploy', website_pack_dir.path ~ '/bundle', '--project-name', website_pages_project,
+         '--branch', website_pages_branch, '--commit-dirty=true'] }}
+    chdir: "{{ website_pack_dir.path }}"
+  environment:
+    CLOUDFLARE_API_TOKEN: "{{ website_pages_token }}"
+    CLOUDFLARE_ACCOUNT_ID: "{{ website_pages_account }}"
+    WRANGLER_SEND_METRICS: "false"
+  register: website_pages_upload
+  changed_when: true
+
+# Contenu exact, en-têtes et refus d'indexation : lus sur l'aperçu, pas supposés.
+- name: Read the preview
+  ansible.builtin.uri:
+    url: "{{ website_pages_url }}{{ item }}"
+    return_content: true
+  loop: "{{ ['/', '/en/', '/mentions-legales/'] + (hostvars[website_entry].website_extra_paths | default([])) }}"
+  register: website_pages_preview
+  # Le premier certificat d'un projet neuf peut prendre une à deux minutes.
+  retries: 15
+  delay: 10
+  until: website_pages_preview.status | default(0) == 200
+  when: not ansible_check_mode
+
+- name: Check what the preview serves
+  ansible.builtin.assert:
+    that:
+      - _home.content | hash('sha256') == lookup('ansible.builtin.file', website_workspace ~ '/dist/index.html', rstrip=false) | hash('sha256')
+      - "_home.content_security_policy | default('') is search(\"script-src 'self';\")"
+      - "website_pages_preview.results | map(attribute='x_robots_tag', default='') | reject('search', 'noindex') | list | length == 0"
+    fail_msg: "L'aperçu diffère de ce qui a été construit : page d'accueil modifiée en route, politique de contenu absente, ou aperçu indexable."
+    quiet: true
+  vars:
+    _home: "{{ website_pages_preview.results | first }}"
+  when: not ansible_check_mode
+
+- name: Give the address of the preview
+  ansible.builtin.debug:
+    msg: "Aperçu : {{ website_pages_url }}/ (version {{ website_release_id }}). Le nom public n'a pas bougé."

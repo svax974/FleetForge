@@ -270,6 +270,7 @@ fn get_playbook_metadata(name: &str) -> (String, String) {
         "remove-sosimplebank-pages" => ("Suppression pages SoSimpleBank".into(), "Supprime le dossier https://www.web3c.cc/sosimplebank/legal/ de chaque proxy.".into()),
         "purge-sosimplebank-pages" => ("Purge pages SoSimpleBank".into(), "Identique à la suppression : ces pages n'ont aucune donnée hors de leur dossier.".into()),
         "deploy-website" => ("Déploiement site public".into(), "Construit le site statique sur le poste, le contrôle (liens, mentions légales), le publie sur chaque proxy, puis pose le certificat du domaine nu, le CNAME, le vhost (tag proxy-conf), la sonde et les alertes. Exige la veille d'intrusion des proxies à jour.".into()),
+        "publish-website-preview" => ("Aperçu site public (Cloudflare Pages)".into(), "Crée le projet Cloudflare Pages s'il manque et y publie un aperçu non indexé du site, pages légales des applications comprises. Ne touche ni au nom public, ni aux proxies.".into()),
         "remove-website" => ("Suppression site public".into(), "Met le site hors ligne (vhost, sonde) ; versions publiées conservées. Refusé tant que des pages légales d'applications sont servies sous le même nom.".into()),
         "purge-website" => ("Purge site public".into(), "Supprime le site : vhost, sonde, versions publiées, empreintes et certificat du domaine nu.".into()),
         "backup-website" => ("Sauvegarde site public".into(), "Archive la version servie et les pages des applications, et la rapatrie dans backups/website/.".into()),

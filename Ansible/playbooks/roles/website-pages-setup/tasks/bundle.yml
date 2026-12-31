@@ -1,0 +1,60 @@
+---
+# Écrit seulement dans le dossier temporaire local : joué aussi en `--check`.
+- name: Assemble the bundle
+  check_mode: false
+  vars:
+    _bundle: "{{ website_pack_dir.path }}/bundle"
+  block:
+    - name: Copy the site
+      ansible.builtin.copy:
+        src: "{{ website_workspace }}/dist/"
+        dest: "{{ _bundle }}/"
+        mode: preserve
+      changed_when: false
+
+    - name: Copy the application pages
+      ansible.builtin.copy:
+        src: "{{ item.src }}/"
+        dest: "{{ _bundle }}/{{ item.dest }}/"
+        mode: preserve
+      loop: "{{ website_pages_apps }}"
+      loop_control:
+        label: "{{ item.dest }}"
+      changed_when: false
+
+    - name: Copy the single files of the applications
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "{{ _bundle }}/{{ item.dest }}"
+        mode: preserve
+      loop: "{{ website_pages_app_files }}"
+      loop_control:
+        label: "{{ item.dest }}"
+      changed_when: false
+
+    - name: List the application pages whose links are rewritten
+      ansible.builtin.find:
+        paths: "{{ _bundle }}/{{ item.dest }}"
+        patterns: "*.html"
+      loop: "{{ website_pages_apps | selectattr('replace', 'defined') | list }}"
+      loop_control:
+        label: "{{ item.dest }}"
+      register: website_pages_rewritten
+
+    - name: Rewrite their links
+      ansible.builtin.replace:
+        path: "{{ item.1.path }}"
+        regexp: "{{ item.0.item.replace.regexp }}"
+        replace: "{{ item.0.item.replace.replace }}"
+      loop: "{{ website_pages_rewritten.results | subelements('files') }}"
+      loop_control:
+        label: "{{ item.1.path | basename }}"
+      changed_when: false
+
+# Une page exigée par un store qui manquerait ici disparaîtrait du site à la bascule.
+- name: Look for every page the inventory says must exist
+  ansible.builtin.stat:
+    path: "{{ website_pack_dir.path }}/bundle{{ item if item.endswith('.html') else item ~ '.html' }}"
+  loop: "{{ hostvars[website_entry].website_extra_paths | default([]) }}"
+  register: website_pages_required
+  failed_when: not website_pages_required.stat.exists

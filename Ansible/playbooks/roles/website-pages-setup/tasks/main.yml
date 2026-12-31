@@ -1,0 +1,36 @@
+---
+- name: Check the Pages settings
+  ansible.builtin.assert:
+    that:
+      - website_pages_token | length > 0
+      - website_pages_project is match('^[a-z0-9][a-z0-9-]{0,56}(?!(?s:.))')
+      - website_pages_branch is match('^[a-z0-9][a-z0-9-]{0,27}(?!(?s:.))')
+      - website_pages_branch != 'main'
+    fail_msg: >-
+      Il manque `cloudflare_pages_token` dans group_vars/{{ parc_name }}.yml (jeton Cloudflare, droit « Cloudflare Pages : Modifier », chiffré
+      dans le coffre), ou `website_pages_project` / `website_pages_branch` est invalide (`main`, la production, est refusée ici).
+    quiet: true
+
+- name: Build and check the site
+  ansible.builtin.include_role:
+    name: website-install
+    tasks_from: build
+    public: true
+
+- name: Publish the preview
+  block:
+    - name: Assemble the site and the application pages
+      ansible.builtin.include_tasks: bundle.yml
+
+    - name: Find or create the Pages project
+      ansible.builtin.include_tasks: project.yml
+
+    - name: Send the preview to Cloudflare
+      ansible.builtin.include_tasks: publish.yml
+  always:
+    - name: Remove the local packing directory
+      ansible.builtin.file:
+        path: "{{ website_pack_dir.path }}"
+        state: absent
+      check_mode: false
+      changed_when: false
