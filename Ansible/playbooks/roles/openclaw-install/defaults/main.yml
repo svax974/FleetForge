@@ -416,7 +416,7 @@ openclaw_fix_enabled: false
 # Les journaux que l'agent lit par ailleurs relèvent d'`openclaw_mask_journal_identities`.
 openclaw_intrusions_command_enabled: false
 
-# Journaux lus par l'agent (`fleet-ssh … logs`, donc aussi `fleet-journal`) : adresses publiques (`[IP]`, ou le nom de la
+# Journaux et pare-feu lus par l'agent (`fleet-ssh … logs|firewall`, donc aussi `fleet-journal`) : adresses publiques (`[IP]`, ou le nom de la
 # machine du parc) et noms de comptes (`[compte]`) masqués sur le serveur d'OpenClaw avant que le modèle ne les lise.
 # FleetForge n'est pas concerné. Exige `openclaw_restrict_main_agent`.
 openclaw_mask_journal_identities: false

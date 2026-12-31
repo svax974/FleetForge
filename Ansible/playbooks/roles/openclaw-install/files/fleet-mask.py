@@ -5,7 +5,7 @@
 # Copyright © 2025 Stéphane VAXELAIRE
 # SPDX-License-Identifier: MIT — see LICENSE
 #
-"""Masque les adresses publiques et les noms de comptes des journaux avant que le modèle ne les lise.
+"""Masque les adresses publiques et les noms de comptes (journaux, pare-feu) avant le modèle.
 
     ssh … | fleet-mask.py CONFIG          (appelé par fleet-ssh, voir templates/fleet-ssh.j2)
 

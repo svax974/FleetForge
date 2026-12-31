@@ -48,7 +48,9 @@ class Filter(unittest.TestCase):
                 ("cut at 2a01:4f8:c0c:12:aabb", "cut at [IP]"),
                 ("flow 2a01:4f8::1.443 > 8.8.4.4.53413", "flow [IP].443 > [IP].53413"),
                 ("lease 008.008.004.004 ok", "lease [IP] ok"),
-                ("blocked 8.8.4.4.", "blocked [IP].")):
+                ("blocked 8.8.4.4.", "blocked [IP]."),
+                ("22/tcp    ALLOW IN    8.8.4.0/24    # ssh", "22/tcp    ALLOW IN    [IP]/24    # ssh"),
+                ("-A DOCKER-USER -s 51.83.1.2/32 -p tcp --dport 6379 -j RETURN", "-A DOCKER-USER -s [proxy1]/32 -p tcp --dport 6379 -j RETURN")):
             self.assertEqual(self.mask(line), expected)
 
     def test_private_addresses_and_what_only_looks_like_one_stay(self):
@@ -180,9 +182,9 @@ exit ${FAKE_STATUS:-0}
             self.assertEqual(result.stderr, "boom\n")
 
     def test_only_the_verbs_without_journal_pass_untouched(self):
-        for verb in ("status", "firewall", "containers", "alerts"):
+        for verb in ("status", "ports", "containers", "alerts"):
             self.assertIn("jsmith", self.fleet_ssh("web", verb).stdout, verb)
-        for args in ([], ["Logs"], ["anything"], ["\nstatus"], ["status\rlogs"]):
+        for args in ([], ["firewall"], ["Logs"], ["anything"], ["\nstatus"], ["status\rlogs"]):
             self.assertNotIn("jsmith", self.fleet_ssh("web", *args).stdout, args)
 
     def test_a_failed_read_still_fails_and_a_broken_filter_shows_nothing(self):

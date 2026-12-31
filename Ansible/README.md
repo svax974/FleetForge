@@ -52,7 +52,7 @@ bloque rien. Posé par `setup-server.yml` et par :
   parc, `/intrusions <machine>` pour une machine (tentatives, adresses, comptes visés). Le texte part directement par
   l'API Telegram : OpenClaw ne garde qu'un accusé, `fleet-ssh … security` est refusé à l'agent et `fleet-watch` annonce
   les alertes `Intrusion*` sans modèle. Ne pas « Répondre » à ces messages : le texte cité irait au modèle.
-- **Journaux lus par l'agent** (`openclaw_mask_journal_identities`, papanglabs) : `fleet-ssh … logs` passe par
+- **Journaux et pare-feu lus par l'agent** (`openclaw_mask_journal_identities`, papanglabs) : `fleet-ssh … logs|firewall` passe par
   `fleet-mask.py` sur le serveur OpenClaw. Adresses publiques en `[IP]` (une machine du parc garde son nom), noms de
   comptes en `[compte]` dans les tournures de connexion, de session, de `sudo` et de gestion des comptes ; les comptes
   de service (`root`, `srvc`…) restent lisibles. Un nom écrit en texte libre par une application n'est pas reconnu.
