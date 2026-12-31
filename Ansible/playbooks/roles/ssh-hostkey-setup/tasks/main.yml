@@ -1,0 +1,42 @@
+---
+# Retient la clé d'hôte d'une machine du parc dans le known_hosts d'une autre.
+#
+# La clé est LUE SUR LA MACHINE, par la connexion d'Ansible déjà authentifiée — jamais par `ssh-keyscan`, qui croit sur
+# parole ce qui répond à l'adresse : rejoué à chaque passage, il enregistrait la clé d'un intermédiaire et la connexion
+# suivante (sauvegarde, migration, arbitre de bascule) partait chez lui.
+#
+#   - ansible.builtin.include_role: { name: ssh-hostkey-setup }
+#     vars: { shk_target: backup-brk, shk_path: "{{ brk_home }}/.ssh/known_hosts" }
+
+- name: Check the target is an inventory host
+  ansible.builtin.assert:
+    that: shk_target in groups['all']
+    fail_msg: "ssh-hostkey-setup : « {{ shk_target }} » n'est pas une entrée de l'inventaire."
+    quiet: true
+
+- name: Read the host key on the target
+  ansible.builtin.slurp:
+    src: /etc/ssh/ssh_host_ed25519_key.pub
+  register: shk_file
+  delegate_to: "{{ shk_target if shk_target in groups['all'] else undef(hint='shk_target: not an inventory host') }}"
+  check_mode: false
+
+- name: Keep the type and the key
+  ansible.builtin.set_fact:
+    shk_key: "{{ (shk_file.content | b64decode).split()[:2] | join(' ') }}"
+    shk_name: "{{ shk_addr if (shk_port | int) == 22 else '[' ~ shk_addr ~ ']:' ~ shk_port }}"
+
+- name: Check the host key
+  ansible.builtin.assert:
+    that: shk_key is match('^ssh-ed25519 [A-Za-z0-9+/=]{40,}(?!(?s:.))')
+    fail_msg: "{{ shk_target }} : clé d'hôte ed25519 illisible (/etc/ssh/ssh_host_ed25519_key.pub)."
+    quiet: true
+
+- name: Record the host key
+  ansible.builtin.known_hosts:
+    path: "{{ shk_path }}"
+    name: "{{ shk_name }}"
+    key: "{{ shk_name }} {{ shk_key }}"
+    state: present
+  become: true
+  become_user: "{{ shk_owner }}"

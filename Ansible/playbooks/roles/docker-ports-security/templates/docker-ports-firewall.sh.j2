@@ -133,3 +133,12 @@ apply_port() {
 CTORIG={{ 1 if r.published_remap | default(false) else 0 }}
 apply_port {{ r.port }} "{{ r.comment | default('docker port ' ~ r.port) }}" {{ (v6s + v4s) | join(' ') }}
 {% endfor %}
+
+# Toutes les règles sont posées : lever le verrou d'avant-démarrage (docker-ports-firewall-early.sh). `set -e` plus haut
+# garantit qu'on n'arrive ici qu'après la dernière. Tous les ports du verrou, même sortis de la liste depuis.
+for tool in iptables ip6tables; do
+  "${tool}" -w -t raw -S PREROUTING >/dev/null 2>&1 || continue
+  while n=$("${tool}" -w -t raw -L PREROUTING --line-numbers -n | awk '/docker-ports-early/ && !done {print $1; done=1}') && [ -n "${n}" ]; do
+    "${tool}" -w -t raw -D PREROUTING "${n}"
+  done
+done

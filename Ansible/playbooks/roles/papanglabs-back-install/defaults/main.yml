@@ -50,4 +50,8 @@ pgb_rsync_excludes:
   - "--exclude=.git"
   - "--exclude=node_modules"
   - "--exclude=dist"
+  # `.env` aussi : c'est le fichier de PRODUCTION du dépôt, envoyé tel quel (0644) à la préprod avant d'être remplacé par
+  # le bon, et laissé en place si le passage s'arrêtait entre les deux. rsync ne supprime pas un fichier exclu de la
+  # destination : le `.env` déployé reste.
+  - "--exclude=.env"
   - "--exclude=.env.*"

@@ -1,0 +1,38 @@
+---
+# Retire de cette machine les règles ufw dont la SOURCE est une adresse sortie de `whitelist`.
+#
+# Les rôles `-security` posent une règle par adresse de `whitelist` et ne retirent pas celles d'une adresse partie : elle
+# gardait SSH et les ports de service. Les listes réécrites en entier (nginx, DOCKER-USER, `hosts.allow` de
+# security-ssh-update) se corrigent au rejeu de leur rôle ; ici, ufw seul.
+#
+# Une règle dont la source est cette adresse mais qui vient d'un FLUX déclaré (serveur lié) partirait aussi : une adresse
+# encore portée par une entrée active de ce parc est donc refusée.
+
+- name: Check the revoked addresses
+  ansible.builtin.assert:
+    that:
+      - item is match('^[0-9A-Fa-f:.]+(/[0-9]{1,3})?(?!(?s:.))')
+      - item not in whitelist
+      - item not in (groups['all'] | map('extract', hostvars, 'ansible_host') | select('defined') | list)
+    fail_msg: "whitelist_revoked : « {{ item }} » n'est pas une adresse, est encore dans `whitelist`, ou appartient à une machine de ce parc."
+    quiet: true
+  loop: "{{ whitelist_revoked }}"
+
+- name: Read the ufw rules
+  ansible.builtin.command: ufw show added
+  register: wrr_rules
+  become: true
+  changed_when: false
+  check_mode: false
+  when: whitelist_revoked | length > 0
+
+# `ufw show added` rend chaque règle sous la forme exacte que `ufw delete` accepte. Découpée en arguments (`shlex`),
+# jamais passée à un shell : un commentaire de règle est du texte libre.
+- name: Delete the rules of the revoked addresses
+  ansible.builtin.command:
+    argv: "{{ ['ufw', '--force', 'delete'] + (item | regex_replace('^ufw ', '') | regex_replace(\" comment '.*'$\", '') | split) }}"
+  loop: >-
+    {{ wrr_rules.stdout_lines | default([])
+       | select('match', '^ufw (allow|limit) .*from (' ~ (whitelist_revoked | map('regex_escape') | join('|')) ~ ')( |$)') | list }}
+  become: true
+  when: whitelist_revoked | length > 0

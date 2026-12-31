@@ -59,10 +59,13 @@ pgb_prometheus_family: prometheus
 pgb_remote_write_scheme: http
 pgb_remote_write_path: /api/v1/write
 
-# Identifiants du remote_write. Ce sont ceux de Prometheus lui-même (web.yml,
-# même authentification basique que l'UI), déjà au vault pour le parc.
-pgb_remote_write_user: "{{ prometheus_user | default('') }}"
-pgb_remote_write_pass: "{{ prometheus_pass | default('') }}"
+# Identifiants du remote_write : l'identité d'ÉCRITURE, valable sur /api/v1/write
+# du vhost des proxies et nulle part ailleurs (tasks/main.yml la résout). Celle de
+# Prometheus lui-même (`prometheus_user`) lit toutes les métriques du parc et peut
+# l'arrêter : elle n'a rien à faire dans le `.env` d'une application publique. Une
+# poussée DIRECTE sur le port 9090 est donc refusée (401) : passer par le vhost.
+pgb_remote_write_user: "{{ prometheus_write_user_effective | default('') }}"
+pgb_remote_write_pass: "{{ prometheus_write_pass_effective | default('') }}"
 
 # Sonde svcprobe.
 # Faux quand l'hôte déploie le back SANS conteneur worker (BACK_WORKER=off dans le .env de l'application :

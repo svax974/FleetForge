@@ -18,9 +18,19 @@ ExecStart={{ llamacpp_current_dir }}/llama-server \
   {{ llamacpp_extra_args }}
 Restart=on-failure
 RestartSec=5
+# Aucune écriture hors de son /tmp privé, et rien de ce que les autres comptes gardent dans /home ou /root.
 NoNewPrivileges=true
 PrivateTmp=true
-ProtectSystem=full
+ProtectSystem=strict
+ProtectHome=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+InaccessiblePaths=-/run/docker.sock
 
 [Install]
 WantedBy=multi-user.target

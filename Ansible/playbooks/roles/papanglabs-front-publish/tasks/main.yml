@@ -16,14 +16,16 @@
       `wrangler login`, ce qui peut être n'importe lequel.
   when: not pgf_env.stat.exists
 
-- name: Check the npm dependencies
+# wrangler reçoit le jeton Cloudflare : c'est la version verrouillée par `front/package-lock.json`, jamais celle que le
+# registre npm sert le jour de la publication (`npx --yes wrangler`).
+- name: Check the npm dependencies (wrangler included)
   ansible.builtin.stat:
-    path: "{{ pgf_src }}/front/node_modules"
+    path: "{{ pgf_src }}/front/node_modules/.bin/wrangler"
   register: pgf_modules
 
 - name: Install the npm dependencies
   ansible.builtin.command:
-    cmd: npm install
+    cmd: npm ci
     chdir: "{{ pgf_src }}/front"
   when: pgf_force_install | bool or not pgf_modules.stat.exists
 
@@ -76,7 +78,11 @@
       [ -n "${BRANCH}" ] || BRANCH="${CLOUDFLARE_PAGES_BRANCH:-main}"
       : "${CLOUDFLARE_PAGES_PROJECT:?CLOUDFLARE_PAGES_PROJECT absent de {{ pgf_env_file }}}"
       echo "projet=${CLOUDFLARE_PAGES_PROJECT} branche=${BRANCH}"
-      npx --yes wrangler pages deploy dist \
+      # Environnement réduit : wrangler et ses dépendances ne voient que le compte Cloudflare, pas le reste du fichier.
+      env -i PATH="${PATH}" HOME="${HOME}" CI=1 WRANGLER_SEND_METRICS=false \
+        ${CLOUDFLARE_API_TOKEN:+CLOUDFLARE_API_TOKEN="${CLOUDFLARE_API_TOKEN}"} \
+        ${CLOUDFLARE_ACCOUNT_ID:+CLOUDFLARE_ACCOUNT_ID="${CLOUDFLARE_ACCOUNT_ID}"} \
+        ./node_modules/.bin/wrangler pages deploy dist \
         --project-name="${CLOUDFLARE_PAGES_PROJECT}" \
         --branch="${BRANCH}"
     chdir: "{{ pgf_src }}/front"

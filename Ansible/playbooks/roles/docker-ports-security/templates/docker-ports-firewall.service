@@ -12,4 +12,6 @@ RemainAfterExit=yes
 ExecStart=/usr/local/sbin/docker-ports-firewall.sh
 
 [Install]
-WantedBy=multi-user.target
+# `docker.service` aussi : après un `stop` puis un `start` de Docker, cette unité restait arrêtée (Requires) et les ports
+# sans filtre ; avec le verrou d'avant-démarrage, ils resteraient fermés.
+WantedBy=multi-user.target docker.service

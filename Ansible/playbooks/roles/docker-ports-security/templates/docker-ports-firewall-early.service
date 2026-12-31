@@ -1,0 +1,15 @@
+[Unit]
+Description=Close the Docker-published ports until their filter rules are set
+# Avant docker.service : c'est tout l'intérêt. `PartOf` : un redémarrage de Docker seul (mise à jour du paquet) vide lui
+# aussi DOCKER-USER, le verrou se repose donc avec lui.
+Before=docker.service
+After=local-fs.target
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/docker-ports-firewall-early.sh
+
+[Install]
+WantedBy=docker.service

@@ -43,6 +43,9 @@
         state: present
         key: "{{ btc_migrate_key.public_key }}"
         comment: "{{ inventory_hostname }}-btc-migrate"
+        # Le compte de la source est administrateur : ni terminal ni redirection, et depuis la cible seulement.
+        # Temporaire : `migrate-btc-brk.yml --tags cleanup` retire la clé et les ouvertures.
+        key_options: 'restrict,from="{{ ansible_host }}"'
       delegate_to: "{{ btc_migrate_src_host if btc_migrate_src_host in groups['all'] else undef(hint='btc_migrate_src_host: not an inventory host') }}"
       become: true
 
@@ -69,13 +72,14 @@
       become: true
 
     - name: Refresh the source host key in known_hosts
-      ansible.builtin.known_hosts:
-        path: "/home/{{ remote_username }}/.ssh/known_hosts"
-        name: "[{{ btc_migrate_src_addr }}]:{{ btc_migrate_src_port }}"
-        key: "{{ lookup('pipe', 'ssh-keyscan -p ' ~ (btc_migrate_src_port | quote) ~ ' -t ed25519 ' ~ (btc_migrate_src_addr | quote) ~ ' 2>/dev/null | grep -v \"^#\"') }}"
-        state: present
-      become: true
-      become_user: "{{ remote_username }}"
+      ansible.builtin.include_role:
+        name: ssh-hostkey-setup
+      vars:
+        shk_target: "{{ btc_migrate_src_host }}"
+        shk_addr: "{{ btc_migrate_src_addr }}"
+        shk_port: "{{ btc_migrate_src_port }}"
+        shk_path: "/home/{{ remote_username }}/.ssh/known_hosts"
+        shk_owner: "{{ remote_username }}"
 
     # ── Script de migration ────────────────────────────────────────────────
     - name: Deploy the bitcoind migration script

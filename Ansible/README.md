@@ -56,8 +56,9 @@ bloque rien. Posé par `setup-server.yml` et par :
   `fleet-mask.py` sur le serveur OpenClaw. Adresses publiques en `[IP]` (une machine du parc garde son nom), noms de
   comptes en `[compte]` dans les tournures de connexion, de session, de `sudo` et de gestion des comptes ; les comptes
   de service (`root`, `srvc`…) restent lisibles. Un nom écrit en texte libre par une application n'est pas reconnu.
-- **Sources connues** : `whitelist`, `sshd_extra_allow`, `access_local_cidrs`, tous les `ansible_host` du parc,
-  boucle locale, `intrusion_known_sources_extra` (adresses ou CIDR ; un nom d'hôte fait échouer le déploiement).
+- **Sources connues** : `whitelist`, `sshd_extra_allow`, `access_local_cidrs`, tous les `ansible_host` du parc
+  (`intrusion_trust_fleet_logins: false`, papanglabs : le nœud de contrôle seulement ; une session d'une machine à l'autre
+  se relit alors une fois), boucle locale, `intrusion_known_sources_extra` (adresses ou CIDR ; un nom d'hôte fait échouer le déploiement).
   Une connexion depuis un conteneur ou un client VPN routé se déclare dans cette dernière.
 - **Constats attendus** : les autres rôles qui posent une clé ou un compte (`backup-setup`, `*-backup-install`,
   `timescale-ha-agent`, migrations, `agenthub-install` tag flutter) et les comptes Linux que crée AgentHub pour ses
@@ -66,6 +67,27 @@ bloque rien. Posé par `setup-server.yml` et par :
   « critique masque avertissement » (`alertmanager-install` : rejouer `deploy-alertmanager.yml` après modification).
 - **Limites** : un root peut effacer ses traces ; ufw plafonne sa journalisation (minimum) ; les nginx en
   conteneur ne sont pas lus. Tests : `python3 scripts/test_intrusion_watch.py`.
+
+## Clés d'hôte SSH, accès retirés
+
+- **Clés d'hôte** : `StrictHostKeyChecking=accept-new` (papanglabs, modèle de parc) : la première clé vue est retenue, une clé
+  qui change est refusée. Machine réinstallée : `ssh-keygen -R '[<adresse>]:<port>'` sur le poste, après avoir comparé la
+  nouvelle clé à celle affichée par la console de l'hébergeur. Entre machines du parc, `ssh-hostkey-setup` pose la clé
+  LUE sur la destination par la connexion d'Ansible, sans rien accepter à l'aveugle.
+- **Accès temporaires des migrations** : clé `restrict,from=`, à retirer une fois la copie finie :
+  `migrate-btc-brk.yml --tags cleanup` (`migration-access-remove` : clé, règle ufw et tcpwrappers sur la source, clé privée sur la cible).
+- **Adresse sortie de la whitelist** : la déplacer dans `whitelist_revoked` (group_vars) puis `update-ufw-all.yml` sur TOUTES les
+  machines : les rôles `-security` ne font qu'ajouter, `whitelist-revoked-remove` retire. La laisser là jusqu'à la dernière.
+- **Écriture Prometheus** : les back écrivent avec leur propre identité, valable sur `/api/v1/write` seulement
+  (`prometheus-install/tasks/write_identity.yml`, vhost `prometheus1.conf`) ; le compte de lecture n'y sert plus.
+
+## Services sous le compte d'administration
+
+`srvc` est dans le groupe `docker` et sudo sans mot de passe : un service compromis sous ce compte est root. Les unités du
+pipeline PapangLabs (BRK, esplora, API et ETL PapangMetrics, arbitre TimescaleDB) incluent `playbooks/lib/unit-confinement.j2` : ni
+Docker, ni sudo, ni gestionnaire systemd du compte, et de `/home` seulement leurs propres dossiers. Un service du compte qui a
+besoin d'un nouveau dossier le déclare dans son unité (`confined_read` / `confined_write`). Retour arrière :
+`update-service-units.yml -e unit_confinement=false`. bitcoind (unité utilisateur) n'est pas couvert.
 
 # Docker Repo
 docker login {registry_url} -u {username}
@@ -224,7 +246,8 @@ Détail : [docs/wglink.md](docs/wglink.md).
 `deploy-backup.yml` (retrait `remove-backup.yml`, purge `purge-backup.yml -e confirm=yes`, repointage
 `retarget-backups(-web3c).yml`). Destinations = entrées du groupe `backups` ; les sources poussent en SSH, rien ne
 transite par leur disque. Ce qui suit vaut pour PostgreSQL (`postgres-backup-install` : tradekong, ctdapi, passerelle MCP)
-et SQLite (`sync-backup-install`) ; BRK et TimescaleDB (papanglabs) écrivent encore par `remote_username`.
+et SQLite (`sync-backup-install`), et, pour le compte et la passerelle, pour TimescaleDB (`timescaledb-backup-install`,
+papanglabs : voir « TimescaleDB » plus bas) ; BRK écrit encore par `remote_username`.
 
 ## Compte dédié et passerelle sur la destination
 
@@ -320,6 +343,19 @@ mutualisée) y enverrait aussi de quoi déchiffrer l'audit et les approbations d
 - Serveurs de synchro : en-tête de `/usr/local/sbin/sync-backup-<instance>.sh` (`set -o pipefail`, extraction vérifiée
   avant de toucher aux données).
 
+## TimescaleDB (papanglabs)
+
+Même compte et même passerelle ; `timescale1` et `timescale2` partagent le nom `papangmetrics` et seul le primaire écrit.
+Pas de chiffrement age : le contenu est fait d'indicateurs et de clés d'API hachées. Ce qui compte est l'ORIGINE du
+fichier, puisque la restauration le joue en superutilisateur : le sha256, calculé pendant l'écriture, est gardé dans la
+table `backup_digest` de la base `postgres` — donc sur les deux serveurs — et au journal, jamais sur la destination.
+
+`timescaledb-restore.sh --check | --digest | --verify | --yes [--file <nom>] [--sha256 <empreinte> | --unverified]` : sans
+empreinte connue, refus. Chargement dans `<base>_restore` avec `ON_ERROR_STOP=1`, puis échange ; l'ancienne base reste, fermée
+aux connexions, sous `<base>_before_<horodatage>` (`DROP DATABASE` à la main après validation). Les deux serveurs perdus :
+l'empreinte est au journal de la sauvegarde (`dump_sha256=` de `restore-timescale.yml`), ou `dump_unverified=yes` en
+connaissance de cause. Sur une machine neuve, jouer d'abord `deploy-timescaledb.yml` : le dump nomme le compte de l'application.
+
 ## Migration depuis l'ancien schéma (`remote_username` sur la destination)
 
 Avant le compte dédié, une source posait sa clé SANS restriction sur `srvc` (sudo sans mot de passe) de la
@@ -357,15 +393,15 @@ pour éteindre la règle, retirer le nom de `prom_alert_backup_max_age_hours`.
 
 ## Limites dites
 
-- Rétention par nombre de générations : une base VIDÉE (ou une source compromise qui pousse des générations valides mais
-  vides de sens) évince les bonnes copies en `<générations>` passages (3 jours pour PostgreSQL). La destination ne peut
-  pas juger le contenu chiffré ; seuls la taille (`backup_last_size_bytes`, à surveiller dans la durée) et une
+- Rétention par nombre de générations, espacées d'au moins 20 h (`GENERATION_GAP` de `backup-gate.py`) : une rafale de
+  dépôts n'évince plus les bonnes copies, mais une base VIDÉE (ou une source compromise qui pousse chaque jour une
+  génération vide de sens) le fait en `<générations>` JOURS. La destination ne peut pas juger le contenu chiffré ; seuls la taille (`backup_last_size_bytes`, à surveiller dans la durée) et une
   vérification supervisée le révèlent.
 - Une destination compromise peut effacer les sauvegardes, jamais les lire (sans la clé privée).
 
 ## Hors périmètre
 
-BRK et TimescaleDB (papanglabs) : toujours `remote_username` sur la destination, sans chiffrement. Une seule destination par
+BRK (papanglabs) : toujours `remote_username` sur la destination, sans chiffrement. Une seule destination par
 sauvegarde, pas de copie hors ligne. Le compte dédié n'est jamais supprimé par `purge-backup.yml` (il peut porter d'autres
 sources) : `userdel -r <compte>` à la main une fois la destination vide. Ouvertures ufw des destinations purement
 additives (pas de retrait d'une source sortie de l'inventaire).

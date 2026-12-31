@@ -59,12 +59,15 @@
 #    proto: tcp
 #    from_ip: any
 #    port: "{{ vpn_tcp_port }}"
+# `proxy_vpn_streams: false` : le parc n'a pas de serveur VPN derrière ses proxies. Les ouvertures posées par un passage
+# précédent sont RETIRÉES (`delete`), pas seulement plus posées.
 - name: Allow TCP VPN connections from localhost only since proxified
   community.general.ufw:
     rule: allow
     proto: tcp
     from_ip: 127.0.0.1
     port: "{{ vpn_tcp_port }}"
+    delete: "{{ not (proxy_vpn_streams | bool) }}"
   when: vpn_tcp_port is defined
 
 - name: Allow UDP VPN connections from everywhere
@@ -73,6 +76,7 @@
     proto: tcp
     from_ip: any
     port: "{{ vpn_data_port }}"
+    delete: "{{ not (proxy_vpn_streams | bool) }}"
   when: vpn_tcp_port is defined
 
 - name: Allow UDP VPN connections from everywhere
@@ -81,6 +85,7 @@
     proto: tcp
     from_ip: any
     port: "{{ vpn_data_port2 }}"
+    delete: "{{ not (proxy_vpn_streams | bool) }}"
   when: vpn_tcp_port is defined
 
 ############################# DB PROXIES #############################

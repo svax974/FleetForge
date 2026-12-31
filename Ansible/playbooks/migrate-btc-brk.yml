@@ -52,7 +52,11 @@
 #   un nœud non synchronisé : jouer d'abord `--tags node`, ATTENDRE la synchro
 #   (bitcoin-cli getblockchaininfo), puis `--tags brk`.
 #
+#   --tags cleanup : retire l'accès SSH de la cible vers la source (jamais joué sans ce tag).
+#
 # ── Après la migration ─────────────────────────────────────────────────────
+#   • DÈS que les deux copies sont finies, retirer l'accès de la cible à la source (clés, ufw, tcpwrappers) :
+#       ./play.sh papanglabs migrate-btc-brk.yml -e "src_host=rpcbtc1 dst_host=rpcbtc2" --tags cleanup
 #   • repointer l'ETL PapangMetrics vers la nouvelle API BRK (group_vars puis
 #     `deploy-papangmetrics.yml`) ;
 #   • basculer l'inventaire (rpcbtc1/brk1 → nouvelle IP) et retirer l'ancien
@@ -281,3 +285,15 @@
   tags: [monitoring]
   roles:
     - prometheus-alerts-update
+
+# ── 5. Fin de migration : retrait de l'accès à la source ────────────────────
+# `never` : jamais dans un passage ordinaire, la copie en dépend. Sans ce retrait, la cible garde une clé du compte
+# administrateur de la source.
+- name: Retrait de l'accès de la cible vers la source
+  hosts: "{{ dst_host }}"
+  remote_user: "{{ remote_username }}"
+  tags: [never, cleanup]
+  roles:
+    - role: migration-access-remove
+      vars:
+        mar_src_host: "{{ src_host }}"

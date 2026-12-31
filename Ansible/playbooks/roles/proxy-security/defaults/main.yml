@@ -1,0 +1,5 @@
+---
+# `false` : aucun serveur VPN derrière les proxies de ce parc. Les ouvertures ufw du VPN (vpn_tcp_port en local,
+# vpn_data_port, vpn_data_port2) sont alors RETIRÉES au lieu d'être posées ; ne pas publier vpn-data.conf ni
+# vpn-ssl.conf dans parcs/<parc>/nginx/.
+proxy_vpn_streams: true

@@ -1,0 +1,8 @@
+---
+# Machine qui a été copiée (elle porte l'autorisation) ; la cible est l'hôte du play.
+mar_src_host: ""
+mar_src_user: "{{ remote_username }}"
+# Les deux migrations du dépôt. Une même machine porte plusieurs noms d'inventaire (rpcbtc2/brk2) et le commentaire de la
+# clé porte celui de la phase jouée : tous les noms de la cible sont couverts en un passage.
+mar_kinds: [btc, brk]
+mar_target_names: "{{ groups['all'] | map('extract', hostvars) | selectattr('ansible_host', 'defined') | selectattr('ansible_host', 'eq', ansible_host) | map(attribute='inventory_hostname') | list }}"

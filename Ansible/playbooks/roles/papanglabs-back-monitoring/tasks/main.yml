@@ -38,6 +38,13 @@
     success_msg: "Destinations : {{ pgb_prometheus_hosts | default([]) | join(', ') }}"
   tags: [monitoring]
 
+- name: Settle the Prometheus write identity
+  ansible.builtin.include_role:
+    name: prometheus-install
+    tasks_from: write_identity
+    apply: { tags: [monitoring] }
+  tags: [monitoring]
+
 # Une URL par destination, et les identifiants RÉPLIQUÉS autant de fois :
 # vmagent apparie ses flags d'authentification aux URL par position, une seule
 # valeur pour deux URL n'authentifierait que la première.

@@ -21,6 +21,12 @@
     path: "{{ llamacpp_home }}"
     state: absent
 
+- name: Remove the dedicated account
+  ansible.builtin.user:
+    name: "{{ llamacpp_user | default('llamacpp') }}"
+    state: absent
+  when: llamacpp_user | default('llamacpp') != remote_username
+
 - name: Close the Prometheus scrape rule of each discovered instance
   community.general.ufw:
     rule: allow

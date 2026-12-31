@@ -19,9 +19,12 @@
   become: true
   ignore_errors: true
 
+# La version vient du rôle d'installation, seul à la connaître.
 - name: Remove Alertmanager image
+  vars:
+    installed: "{{ lookup('ansible.builtin.file', role_path ~ '/../alertmanager-install/defaults/main.yml') | from_yaml }}"
   community.docker.docker_image_remove:
-    name: "prom/alertmanager:latest"
+    name: "{{ installed.alertmanager_image }}"
   become: true
   ignore_errors: true
 

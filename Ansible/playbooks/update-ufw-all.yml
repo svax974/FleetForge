@@ -12,8 +12,8 @@
 #
 # Les rôles de sécurité sont additifs : ils posent des ALLOW et laissent la
 # politique par défaut (`deny incoming`) refuser le reste. Une IP RETIRÉE de la
-# whitelist ne perd donc pas son accès par ce seul rejeu — voir la note en fin
-# de fichier.
+# whitelist ne perd son accès que si elle est aussi inscrite dans
+# `whitelist_revoked` (group_vars) : le dernier play retire alors ses règles.
 #
 # Les plays ciblant un groupe ou un hôte absent de l'inventaire sont simplement
 # ignorés : le même fichier sert pour papanglabs et web3c.
@@ -313,11 +313,21 @@
         name: webapp-security
         tasks_from: firewall
 
+# ── Adresses sorties de la whitelist ───────────────────────────────────────
+# En dernier : les règles voulues sont déjà posées. Sans `whitelist_revoked`, ne fait rien.
+- name: Remove the rules of the addresses that left the whitelist
+  hosts: all
+  remote_user: "{{ remote_username }}"
+  gather_facts: false
+  tags: [revoked]
+  roles:
+    - whitelist-revoked-remove
+
 # ── Note : retrait d'une autorisation ──────────────────────────────────────
 # Ce playbook AJOUTE les règles correspondant à la configuration courante.
-# Pour qu'une IP sortie de la whitelist perde réellement son accès, il faut
-# purger les règles obsolètes — les rôles ne le font pas tous. Sur une machine
-# donnée :
+# Pour qu'une IP sortie de la whitelist perde réellement son accès, l'inscrire
+# dans `whitelist_revoked` (group_vars du parc) : le play ci-dessus retire ses
+# règles ufw partout. À la main, sur une machine donnée :
 #     sudo ufw status numbered
 #     sudo ufw delete <n>
 # Font exception : `timescaledb-security`, qui révoque explicitement les

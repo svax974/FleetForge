@@ -5,4 +5,7 @@ umami_db: umami
 umami_db_user: umami
 # umami_db_pass and umami_hash_salt are secrets — defined per-value-vault-encrypted in
 # group_vars/papanglabs.yml (never here, and never plaintext). See that file's comments.
-umami_image: "ghcr.io/umami-software/umami:postgresql-latest"
+# Figée par EMPREINTE (3.5.1, relevée le 31/12/2026) : `postgresql-latest` déployait à chaque rejeu ce que l'amont venait
+# de publier, alors qu'Umami détient les mots de passe de sa base et sert le script de mesure. Mise à jour : lire les
+# notes de version, puis remplacer version ET empreinte (`docker buildx imagetools inspect <image>:<version>`).
+umami_image: "ghcr.io/umami-software/umami:3.5.1@sha256:3a7d6bc4a873db874c0674fd38cddb2507d416dc7beccacd19e2d196d02222a0"

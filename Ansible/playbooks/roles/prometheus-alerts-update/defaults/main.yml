@@ -123,6 +123,11 @@ prom_alert_unit_restarts_per_hour: 6
 prom_brk_source_job: papangmetrics-etl
 prom_alert_brk_down_for: "10m"
 prom_alert_brk_stalled_for: "30m"
+# Un balayage normal dure 20 à 70 min : trois heures sans en finir un seul n'est plus une lenteur.
+prom_alert_etl_sweep_max_age_seconds: 10800
+prom_alert_etl_refused_for: "30m"
+prom_alert_etl_failed_for: "3h"
+prom_alert_etl_rewritten_max: 5000
 
 # ── Bases PostgreSQL / TimescaleDB (groupe `database`) ────────────────────────
 # Alimenté par `postgres-metrics.sh`, collecteur svcprobe PARTAGÉ par les rôles

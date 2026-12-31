@@ -2,7 +2,9 @@
 # Alertmanager (Docker) — routage et notification des alertes Prometheus.
 
 alertmanager_port: 9093
-alertmanager_image: "prom/alertmanager:latest"
+# Figée par EMPREINTE (v0.35.1, relevée le 31/12/2026). Mise à jour : version ET empreinte
+# (`docker buildx imagetools inspect prom/alertmanager:<version>`).
+alertmanager_image: "prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36"
 alertmanager_home: "/home/{{ remote_username }}/alertmanager"
 
 # ── Envoi e-mail ───────────────────────────────────────────────────────────

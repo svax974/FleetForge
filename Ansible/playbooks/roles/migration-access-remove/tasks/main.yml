@@ -1,0 +1,63 @@
+---
+# Retire l'accès SSH qu'une migration (`btc-migrate-data`, `brk-migrate-data`) a ouvert de la CIBLE vers la SOURCE : clé
+# autorisée, règle ufw, ligne tcpwrappers, puis la clé privée elle-même. Constat du 31/12/2026 : deux clés de migration
+# sans restriction ouvraient encore, des semaines après la copie, le compte administrateur de brk1 depuis rpcbtc2.
+#
+# La règle ufw et la ligne `hosts.allow` sont repérées par l'ADRESSE de la cible : si un autre service de la cible se
+# connecte en SSH à la source, rejouer son rôle ensuite.
+
+- name: Check what to remove
+  ansible.builtin.assert:
+    that:
+      - mar_src_host in groups['all']
+      - mar_src_host not in mar_target_names
+      - mar_target_names | length > 0
+    fail_msg: "migration-access-remove : « {{ mar_src_host }} » n'est pas une autre machine de l'inventaire (`-e src_host=`)."
+    quiet: true
+
+# Une copie encore en cours perdrait sa source en plein transfert.
+- name: Look for a running migration
+  ansible.builtin.command: systemctl is-active btc-migrate brk-migrate
+  register: mar_running
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Refuse while a migration runs
+  ansible.builtin.assert:
+    that: mar_running.stdout_lines | default([]) | intersect(['active', 'activating']) | length == 0
+    fail_msg: "Une migration tourne encore sur {{ inventory_hostname }} : relancer le nettoyage quand elle est terminée."
+    quiet: true
+
+- name: Withdraw the key from the source
+  ansible.builtin.lineinfile:
+    path: "/home/{{ mar_src_user }}/.ssh/authorized_keys"
+    regexp: "^[^#].* ({{ mar_target_names | map('regex_escape') | join('|') }})-({{ mar_kinds | join('|') }})-migrate$"
+    state: absent
+  delegate_to: "{{ mar_src_host if mar_src_host in groups['all'] else undef(hint='mar_src_host: not an inventory host') }}"
+  become: true
+
+- name: Close SSH on the source for this host
+  community.general.ufw:
+    rule: allow
+    proto: tcp
+    from_ip: "{{ ansible_host }}"
+    port: "{{ ssh_custom_port }}"
+    delete: true
+  delegate_to: "{{ mar_src_host if mar_src_host in groups['all'] else undef(hint='mar_src_host: not an inventory host') }}"
+  become: true
+
+- name: Remove this host from tcpwrappers on the source
+  ansible.builtin.lineinfile:
+    path: /etc/hosts.allow
+    regexp: "^sshd: {{ ansible_host | regex_escape }}$"
+    state: absent
+  delegate_to: "{{ mar_src_host if mar_src_host in groups['all'] else undef(hint='mar_src_host: not an inventory host') }}"
+  become: true
+
+- name: Delete the private keys of the migrations
+  ansible.builtin.file:
+    path: "/home/{{ remote_username }}/.ssh/id_ed25519_{{ item.0 }}migrate{{ item.1 }}"
+    state: absent
+  loop: "{{ mar_kinds | product(['', '.pub']) | list }}"
+  become: true

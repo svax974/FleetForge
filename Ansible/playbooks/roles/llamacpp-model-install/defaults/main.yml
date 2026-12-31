@@ -4,7 +4,8 @@ llamacpp_instance_id: 1
 # Les instances suivantes prennent les ports suivants, non publiés.
 llamacpp_base_port: "{{ app_port | default(8080) }}"
 llamacpp_port: "{{ llamacpp_base_port | int + (llamacpp_instance_id | int - 1) }}"
-llamacpp_user: "{{ remote_username }}"
+# Compte dédié créé par llamacpp-install (voir ses defaults).
+llamacpp_user: llamacpp
 # 127.0.0.1 pour une instance dont les seuls clients tournent sur la machine
 # (embeddings d'OpenClaw) : rien à filtrer, rien à exposer.
 llamacpp_host: 0.0.0.0

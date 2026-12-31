@@ -90,8 +90,11 @@ btcpay_exclude_fragments_external_node: [bitcoin, bitcoincore]
 btcpay_bundled_prune_fragment: "{{ 'opt-save-storage-s' if btcpay_lightning != 'none' else 'opt-save-storage-xxs' }}"
 btcpay_additional_fragments_extra: []
 
-# Image du générateur de compose (build.sh la tire elle-même, `docker pull`).
-btcpay_generator_image: btcpayserver/docker-compose-generator
+# Image du générateur de compose (build.sh la tire elle-même, `docker pull`), figée par EMPREINTE (relevée le
+# 31/12/2026) : elle tourne en root et ÉCRIT le compose ensuite démarré ; l'amont ne publie qu'un `latest`. À mettre à
+# jour avec `btcpay_docker_ref`, les deux allant ensemble
+# (`docker buildx imagetools inspect btcpayserver/docker-compose-generator`).
+btcpay_generator_image: "btcpayserver/docker-compose-generator@sha256:d0d52ef791335bd377ee26a8b64fae8d007b24b60fea4f1c7159986822a503f6"
 
 # ── Nœud externe (btcpay_bitcoin_node non vide) ──────────────────────────────
 # Compte RPC DÉDIÉ à NBXplorer sur le nœud (rpcauth posé par rpcbtc-setup,

@@ -127,16 +127,18 @@
 
 # Sans cette entrée, rsync en mode batch (cron, donc sans terminal) échoue sur
 # la validation de l'empreinte : la sauvegarde ne partirait jamais et rien ne
-# le dirait. `ssh-keyscan` est rejoué à chaque exécution du rôle, ce qui couvre
+# le dirait. Lue sur la destination à chaque exécution du rôle, ce qui couvre
 # aussi le cas d'un serveur de destination réinstallé.
 - name: Refresh the destination host key in known_hosts
-  ansible.builtin.known_hosts:
-    path: "{{ brk_home }}/.ssh/known_hosts"
-    name: "[{{ brk_backup_dest_addr }}]:{{ brk_backup_dest_port }}"
-    key: "{{ lookup('pipe', 'ssh-keyscan -p ' ~ (brk_backup_dest_port | quote) ~ ' -t ed25519 ' ~ (brk_backup_dest_addr | quote) ~ ' 2>/dev/null | grep -v \"^#\"') }}"
-    state: present
-  become: true
-  become_user: "{{ brk_user }}"
+  ansible.builtin.include_role:
+    name: ssh-hostkey-setup
+    apply: { tags: [retarget] }
+  vars:
+    shk_target: "{{ brk_backup_dest_host }}"
+    shk_addr: "{{ brk_backup_dest_addr }}"
+    shk_port: "{{ brk_backup_dest_port }}"
+    shk_path: "{{ brk_home }}/.ssh/known_hosts"
+    shk_owner: "{{ brk_user }}"
   tags: [retarget]
 
 # ── Répertoire des métriques ───────────────────────────────────────────────

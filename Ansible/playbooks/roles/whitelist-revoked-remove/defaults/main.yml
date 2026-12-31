@@ -1,0 +1,3 @@
+---
+# Adresses sorties de `whitelist` dont les règles ufw restent à retirer (group_vars du parc).
+whitelist_revoked: []

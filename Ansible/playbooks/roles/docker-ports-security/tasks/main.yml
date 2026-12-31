@@ -34,7 +34,32 @@
     mode: '0644'
   become: true
   when: docker_ports_rules | length > 0
+  register: docker_ports_unit
   notify: reapply docker ports firewall
+
+- name: Deploy the lock set before Docker starts
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { src: docker-ports-firewall-early.sh.j2, dest: /usr/local/sbin/docker-ports-firewall-early.sh, mode: '0750' }
+    - { src: docker-ports-firewall-early.service, dest: /etc/systemd/system/docker-ports-firewall-early.service, mode: '0644' }
+  loop_control:
+    label: "{{ item.dest }}"
+  become: true
+  when: docker_ports_rules | length > 0
+  register: docker_ports_early
+
+# `reenable` et non `enable` : une unité déjà active ne reprend pas un `WantedBy` ajouté. Le verrou n'est PAS démarré ici :
+# il couperait les ports jusqu'à la fin du script ; il agit au prochain démarrage de Docker.
+- name: Register the two units with Docker
+  ansible.builtin.command: systemctl reenable docker-ports-firewall-early.service docker-ports-firewall.service
+  become: true
+  when: docker_ports_rules | length > 0 and (docker_ports_unit is changed or docker_ports_early is changed)
+  changed_when: true
 
 - name: Enable and start the Docker ports firewall unit
   ansible.builtin.systemd:

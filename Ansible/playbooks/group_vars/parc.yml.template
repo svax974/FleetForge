@@ -48,7 +48,10 @@ ansible_port: 2222
 ssh_key: id_monparc
 ansible_ssh_private_key_file: "{{ lookup('ansible.builtin.env', 'HOME') }}/.ssh/{{ ssh_key }}"
 ansible_ssh_extra_args: "-o IdentitiesOnly=true"
-ansible_ssh_common_args: '-o StrictHostKeyChecking=no'
+# `accept-new` : la clé d'une machine jamais vue est retenue, une clé CHANGÉE est refusée. Avec `no`, une machine
+# interposée recevait la connexion, donc les .env déployés, sur un simple avertissement. Machine réinstallée : vérifier sa
+# clé, puis `ssh-keygen -R '[<adresse>]:<port>'` sur le poste ET sur le nœud FleetForge.
+ansible_ssh_common_args: '-o StrictHostKeyChecking=accept-new'
 # 🔒 Mot de passe root initial d'une machine vierge (premier setup-server.yml). [host-preflight]
 initial_ssh_pass: CHANGE_ME
 # 🔒 Mot de passe sudo de remote_username (en clair pour become)…
@@ -86,6 +89,10 @@ proxy_hostname: "proxy.{{ domain_name }}"
 # parcs/README.md). [proxy-update]
 # Jeton d'écriture Prometheus remote-write sur les proxies. [proxy-update]
 # proxy_write_token_enabled: false
+# false si aucun VPN ne tourne derrière les proxies. [proxy-security]
+# proxy_vpn_streams: true
+# Adresses sorties de `whitelist`, dont update-ufw-all.yml retire les règles ufw. [whitelist-revoked-remove]
+# whitelist_revoked: []
 # Ouvrir proxy_backindicators_port sur les proxies (défaut : true s'il est déclaré). [proxy-security]
 # proxy_security_backindicators: true
 # Ports d'amont relayés par les proxies vers les back/front applicatifs.

@@ -1,0 +1,20 @@
+#!/bin/bash
+# Verrou d'AVANT-DÉMARRAGE des ports publiés par Docker — géré par Ansible (docker-ports-security), ne pas éditer.
+#
+# Docker relance ses conteneurs pendant son propre démarrage, AVANT que docker-ports-firewall.service (After=docker) ne
+# repose DOCKER-USER : pendant quelques secondes les ports listés étaient ouverts à Internet. Ce script pose, avant Docker,
+# un DROP dans la table `raw`, qui passe avant le DNAT ; docker-ports-firewall.sh le retire quand TOUTES ses règles sont
+# en place. S'il échoue en route, les ports restent donc fermés au lieu de rester ouverts. La boucle locale est épargnée.
+set -euo pipefail
+
+TAG="docker-ports-early"
+PORTS=({{ docker_ports_rules | map(attribute='port') | map('int') | unique | join(' ') }})
+
+for port in "${PORTS[@]}"; do
+  for tool in iptables ip6tables; do
+    # Table `raw` absente ou machine sans IPv6 : rien à verrouiller de ce côté.
+    "${tool}" -w -t raw -S PREROUTING >/dev/null 2>&1 || continue
+    "${tool}" -w -t raw -C PREROUTING ! -i lo -p tcp --dport "${port}" -m comment --comment "${TAG}" -j DROP >/dev/null 2>&1 && continue
+    "${tool}" -w -t raw -I PREROUTING ! -i lo -p tcp --dport "${port}" -m comment --comment "${TAG}" -j DROP
+  done
+done

@@ -1,0 +1,9 @@
+---
+# Entrée d'inventaire dont on retient la clé d'hôte.
+shk_target: ""
+# Nom écrit dans known_hosts : OpenSSH cherche `[adresse]:port`, l'adresse seule sur le port 22.
+shk_addr: "{{ hostvars[shk_target].ansible_host }}"
+shk_port: "{{ ssh_custom_port }}"
+# Fichier à tenir, et compte à qui il appartient.
+shk_path: "/home/{{ remote_username }}/.ssh/known_hosts"
+shk_owner: "{{ remote_username }}"

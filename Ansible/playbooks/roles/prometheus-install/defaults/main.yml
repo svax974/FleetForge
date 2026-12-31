@@ -48,6 +48,10 @@ prometheus_sd_jobs:
 alertmanager_host: alertmanager1
 alertmanager_port: 9093
 
+# Identité des POUSSEURS de métriques (vmagent des back), vérifiée par le vhost des proxies sur /api/v1/write et valable
+# là seulement (tasks/write_identity.yml). Le compte de Prometheus, lui, lit tout et peut l'arrêter.
+prometheus_write_user: vmagent
+
 # Les seuils et le contenu des règles d'alerte appartiennent désormais à
 # `prometheus-alerts-update`, partagé avec la stack web3c. Les redéclarer ici
 # créerait deux sources de vérité pour la même valeur, avec une précédence

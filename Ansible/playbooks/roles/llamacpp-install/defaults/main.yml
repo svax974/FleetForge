@@ -1,7 +1,9 @@
 ---
-# Les instances tournent sous `srvc` (CLAUDE.md § 2) : il lit leurs fichiers,
-# leurs journaux et leurs modèles sans détour par un compte système dédié.
-llamacpp_user: "{{ remote_username }}"
+# Compte SYSTÈME dédié, sans shell ni groupe : exception assumée à « les services tournent sous `srvc` ». Constat du
+# 31/12/2026 (infra1) : llama-server analyse des requêtes et des modèles venus d'ailleurs, sous le compte qui détenait la
+# clé de contrôle du parc, sa phrase de passe et le mot de passe du coffre. Binaires et modèles appartiennent à root, en
+# lecture pour tous : `srvc` les lit toujours, l'instance ne peut pas les réécrire.
+llamacpp_user: llamacpp
 llamacpp_home: /opt/llamacpp
 llamacpp_releases_dir: "{{ llamacpp_home }}/releases"
 # Lien vers la release active : les unités systemd ne connaissent que lui, un

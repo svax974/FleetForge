@@ -31,8 +31,8 @@
     url: "{{ llamacpp_model_url }}"
     dest: "{{ llamacpp_models_dir }}/{{ llamacpp_model_name }}.gguf"
     checksum: "{{ llamacpp_model_checksum | default(omit, true) }}"
-    owner: "{{ llamacpp_user }}"
-    group: "{{ llamacpp_user }}"
+    owner: root
+    group: root
     mode: '0644'
     timeout: 3600
   notify: restart llamacpp instance

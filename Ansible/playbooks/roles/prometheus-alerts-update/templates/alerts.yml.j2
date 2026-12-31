@@ -512,6 +512,54 @@ groups:
           summary: "BRK en retard de {{ '{{' }} $value {{ '}}' }} blocs"
           description: "L'indexation de BRK décroche du tip de la chaîne."
 
+      # Contrôle des réponses de BRK par l'ETL (revue de sécurité du 31/12/2026). Ces quatre séries n'existent qu'avec
+      # la version de PapangMetrics qui les expose : `count(etl_last_sweep_timestamp_seconds)` doit être non nul.
+      # La jauge vaut 0 tant qu'un processus n'a pas fini son premier balayage : on garde alors la dernière fin connue
+      # (un ETL qui redémarre en boucle ne finit jamais), ou l'heure de démarrage s'il n'y en a aucune.
+      - alert: EtlSweepStalled
+        expr: >-
+          time() - (
+            max_over_time(etl_last_sweep_timestamp_seconds{job="{{ prom_brk_source_job }}"}[7d]) > 0
+            or (process_start_time_seconds{job="{{ prom_brk_source_job }}"} and etl_last_sweep_timestamp_seconds{job="{{ prom_brk_source_job }}"})
+          ) > {{ prom_alert_etl_sweep_max_age_seconds }}
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "L'ETL n'a pas terminé de balayage depuis {{ '{{' }} $value | humanizeDuration {{ '}}' }}"
+          description: "Plus aucune série n'est rafraîchie, même si BRK répond : lire le journal de papangmetrics-etl."
+
+      - alert: EtlPointsRefused
+        expr: sum by (instance, reason) (increase(brk_points_refused_total{job="{{ prom_brk_source_job }}"}[1h])) > 0
+        for: {{ prom_alert_etl_refused_for }}
+        labels:
+          severity: warning
+        annotations:
+          summary: "L'ETL refuse des points de BRK ({{ '{{' }} $labels.reason {{ '}}' }})"
+          description: >-
+            BRK renvoie des points incohérents (start = décalage inattendu, length = réponse tronquée, date = date
+            impossible, value = valeur hors domaine). Ils ne sont pas enregistrés et la série concernée n'avance plus.
+
+      # Une réorganisation de la chaîne réécrit quelques points ; des milliers, c'est un historique qui change.
+      - alert: EtlClosedPointsRewritten
+        expr: sum by (instance, tf) (increase(etl_closed_points_changed_total{job="{{ prom_brk_source_job }}"}[6h])) > {{ prom_alert_etl_rewritten_max }}
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ '{{' }} $value | humanize {{ '}}' }} points déjà clos réécrits en 6 h ({{ '{{' }} $labels.tf {{ '}}' }})"
+          description: >-
+            L'historique servi par BRK a changé : réindexation ou nouvelle version de BRK si elle vient d'avoir lieu,
+            sinon source à vérifier avant de se fier aux indicateurs.
+
+      - alert: EtlPairsFailing
+        expr: etl_sweep_failed_pairs{job="{{ prom_brk_source_job }}"} > 0
+        for: {{ prom_alert_etl_failed_for }}
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ '{{' }} $value {{ '}}' }} séries en échec à chaque balayage de l'ETL"
+          description: "Les autres séries avancent ; le journal de papangmetrics-etl nomme celles qui échouent."
+
 {% endif %}
 {% if 'bitcoin' in prom_alert_groups %}
 

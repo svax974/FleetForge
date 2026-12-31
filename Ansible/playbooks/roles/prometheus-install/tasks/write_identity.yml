@@ -1,0 +1,45 @@
+---
+# Identité d'ÉCRITURE de Prometheus : un mot de passe tiré UNE fois, mis au coffre du parc, partagé par les proxies (qui
+# le vérifient) et les back (qui l'envoient).
+#
+#   - ansible.builtin.include_role: { name: prometheus-install, tasks_from: write_identity }
+#
+# Rend `prometheus_write_user_effective` et `prometheus_write_pass_effective` (`no_log`). En --check, sans valeur au coffre, il reste vide. Un play `serial`
+# joue ses hôtes par lots qui ne relisent pas group_vars : le tirage du premier lot est gardé sur localhost, sinon le
+# deuxième en tirerait un autre et remplacerait le premier au coffre.
+- name: Settle the password of the metrics writers
+  ansible.builtin.include_role:
+    name: vault-secret-setup
+  vars:
+    vsecret_file: "{{ playbook_dir }}/group_vars/{{ parc_name }}.yml"
+    vsecret_owner: prometheus-write-identity
+    vsecret_items:
+      - name: prometheus_write_pass
+        kind: hex_32
+        comment: >-
+          Compte `prometheus_write_user` des vmagent : écriture de séries par le vhost prometheus1, rien d'autre. Changer =
+          rejouer update-proxy.yml, puis deploy-papanglabs-back.yml --tags monitoring sur chaque back.
+  run_once: true
+  when: hostvars['localhost'].prometheus_write_pass_drawn | default('') | length == 0
+
+- name: Keep the password for the next batches of hosts
+  ansible.builtin.set_fact:
+    prometheus_write_pass_drawn: "{{ vsecret_values.prometheus_write_pass | default('') }}"
+  delegate_to: localhost
+  delegate_facts: true
+  run_once: true
+  no_log: true
+  when: hostvars['localhost'].prometheus_write_pass_drawn | default('') | length == 0
+
+- name: Give the identity to this host
+  ansible.builtin.set_fact:
+    prometheus_write_user_effective: "{{ prometheus_write_user }}"
+    prometheus_write_pass_effective: "{{ hostvars['localhost'].prometheus_write_pass_drawn | default('') }}"
+  no_log: true
+
+- name: Refuse an empty password
+  ansible.builtin.assert:
+    that: prometheus_write_pass_effective | length >= 32
+    fail_msg: "prometheus_write_pass : ni au coffre, ni tiré. Vérifier group_vars/{{ parc_name }}.yml."
+    quiet: true
+  when: not ansible_check_mode
