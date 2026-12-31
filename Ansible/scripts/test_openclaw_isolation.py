@@ -243,9 +243,19 @@ class MainAgentPolicy(unittest.TestCase):
     def test_an_explicit_tool_list_without_control_plane_nor_elevated_mode(self):
         with open(os.path.join(ROLE, "defaults", "main.yml"), encoding="utf-8") as handle:
             block = handle.read().split("\nopenclaw_main_agent_tools:", 1)[1]
-        for expected in (r"profile: minimal", r"deny: \[gateway, group:automation\]", r"workspaceOnly: true",
-                         r"elevated:\n\s+enabled: false", r"mode: allowlist"):
+        for expected in (r"profile: minimal", r"deny: \[gateway, group:automation, group:web\]", r"workspaceOnly: true",
+                         r"elevated:\n\s+enabled: false", r"mode: allowlist",
+                         r"allowWithinProvider: false\n\s+allowAcrossProviders: false",
+                         r"broadcast:\n\s+enabled: false"):
             self.assertRegex(block, expected)
+        self.assertNotIn("'group:web'", block, "l'agent lit les journaux du parc : pas d'accès web")
+
+    def test_the_installer_is_pinned_and_checked_before_it_runs(self):
+        with open(os.path.join(ROLE, "tasks", "main.yml"), encoding="utf-8") as handle:
+            tasks = handle.read()
+        self.assertNotRegex(tasks, r"curl[^\n]*\|\s*(ba)?sh\b")
+        self.assertIn('checksum: "sha256:{{ item.value }}"', tasks)
+        self.assertLess(tasks.index("checksum:"), tasks.index("--no-onboard"))
 
 
 def role_blocks():

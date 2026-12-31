@@ -30,6 +30,17 @@ openclaw_put_file: /usr/local/lib/openclaw-install/put-file.py
 # comme OPENCLAW_HOME quand rien ne l'override.
 openclaw_prefix: "{{ openclaw_home }}/.openclaw"
 openclaw_binary: "{{ openclaw_prefix }}/bin/openclaw"
+# Installeur ÉPINGLÉ : le script du dépôt d'OpenClaw au tag de cette version, contrôlé par son empreinte, et non celui
+# que sert openclaw.ai, qui change sans préavis (EDGE-11 ; le 31/12/2026 il ne correspondait pas à celui des tags lus).
+# `openclaw_cli_version` ne sert qu'à la PREMIÈRE installation : sur une machine déjà installée, la montée du runtime
+# Node garde la version du CLI en place, et la mise à jour d'OpenClaw reste un geste à part (`openclaw update`).
+# Monter version et empreintes ENSEMBLE, après lecture des deux scripts (le premier charge le second, à côté de lui) :
+#   curl -fsSL https://raw.githubusercontent.com/openclaw/openclaw/v<version>/scripts/<fichier> | shasum -a 256
+openclaw_cli_version: "2026.12.21"
+openclaw_installer_files:
+  install-cli.sh: cdd8ced4b12442e444f3ea81e7b9980c8d6dd742e38fa7a16519376f8c17a540
+  install-policy.sh: 29768884ba337e6ddc8637368f27e7e6cb6cee250c577ba27a2c1ee3a8a19504
+openclaw_installer: /usr/local/lib/openclaw-install/install-cli.sh
 # Node embarqué ÉPINGLÉ (24.x : 24.24.0 minimum, correctifs de sécurité Node du
 # 09/12/2026). Monter la valeur et rejouer `deploy-openclaw.yml --tags node`
 # installe le nouveau runtime, réécrit l'unité de la gateway et la redémarre.
@@ -393,8 +404,18 @@ openclaw_main_agent_tools:
   profile: minimal
   alsoAllow: >-
     {{ ['ls', 'read', 'write', 'edit', 'apply_patch', 'exec', 'process', 'message', 'ask_user',
-        'group:memory', 'group:web'] + openclaw_watch_prometheus_tools }}
-  deny: [gateway, group:automation]
+        'group:memory'] + openclaw_watch_prometheus_tools }}
+  # Pas d'accès web (EDGE-12) : cet agent lit les journaux du parc, où n'importe qui peut faire écrire une consigne ;
+  # une adresse web choisie par cette consigne suffirait à faire sortir ce qu'il a lu.
+  deny: [gateway, group:automation, group:web]
+  # Même raison : il n'écrit que dans la conversation où on lui parle. Par défaut OpenClaw laisse un agent écrire à
+  # n'importe quel destinataire du même canal ou d'un autre.
+  message:
+    crossContext:
+      allowWithinProvider: false
+      allowAcrossProviders: false
+    broadcast:
+      enabled: false
   fs:
     workspaceOnly: true
   elevated:

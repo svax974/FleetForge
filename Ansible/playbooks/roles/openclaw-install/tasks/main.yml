@@ -126,12 +126,25 @@
 # Auto-suffisant : Node embarqué sous le préfixe, aucune dépendance au
 # Node/npm du système (à l'image de la préférence de ce dépôt pour des
 # binaires autonomes plutôt que des mirroirs/paquets tiers — cf. astar-install).
-- name: Install the OpenClaw CLI (official installer)
-  vars:
-    script: >-
-      set -euo pipefail; curl -fsSL https://openclaw.ai/install-cli.sh | bash -s -- --no-onboard
+# Les scripts viennent du dépôt au tag de la version, leur empreinte est contrôlée AVANT toute exécution, et ils appartiennent
+# à root : le compte d'OpenClaw les exécute sans pouvoir les changer.
+- name: Fetch the installer of the pinned version (checksum required)
+  ansible.builtin.get_url:
+    url: "https://raw.githubusercontent.com/openclaw/openclaw/v{{ openclaw_cli_version }}/scripts/{{ item.key }}"
+    dest: "{{ openclaw_installer | dirname }}/{{ item.key }}"
+    checksum: "sha256:{{ item.value }}"
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+  loop: "{{ openclaw_installer_files | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  tags: [node]
+
+- name: Install the OpenClaw CLI (official installer, pinned version)
   ansible.builtin.command:
-    cmd: "{{ openclaw_as_user }} bash -c {{ script | quote }}"
+    cmd: "{{ openclaw_as_user }} bash {{ openclaw_installer | quote }} --no-onboard --version {{ openclaw_cli_version | quote }}"
     expand_argument_vars: false
     creates: "{{ openclaw_binary }}"
   become: true
@@ -152,12 +165,29 @@
   register: openclaw_node_pinned
   tags: [node]
 
+# Le CLI est réinstallé sous le nouveau runtime : dans SA version, jamais une plus ancienne (un CLI refuse une
+# configuration écrite par une version plus récente que lui).
+- name: Read the version of the installed CLI
+  ansible.builtin.command:
+    cmd: "{{ openclaw_as_user }} {{ openclaw_binary | quote }} --version"
+    expand_argument_vars: false
+  become: true
+  register: openclaw_cli_installed
+  changed_when: false
+  failed_when: >-
+    not ansible_check_mode
+    and (openclaw_cli_installed.rc != 0
+         or openclaw_cli_installed.stdout is not search('[0-9]{4}[.][0-9]+[.][0-9]+'))
+  when: not openclaw_node_pinned.stat.exists
+  tags: [node]
+
 - name: Install the pinned Node runtime and the CLI under it (official installer, service untouched)
   vars:
-    script: >-
-      set -euo pipefail; curl -fsSL https://openclaw.ai/install-cli.sh | bash -s -- --no-onboard --runtime-only --node-version {{ openclaw_node_version | quote }}
+    installed: "{{ openclaw_cli_installed.stdout | default('') | regex_search('[0-9]{4}[.][0-9]+[.][0-9]+(-[0-9A-Za-z.]+)?') }}"
   ansible.builtin.command:
-    cmd: "{{ openclaw_as_user }} bash -c {{ script | quote }}"
+    cmd: >-
+      {{ openclaw_as_user }} bash {{ openclaw_installer | quote }} --no-onboard --runtime-only
+      --node-version {{ openclaw_node_version | quote }} --version {{ installed | default(openclaw_cli_version, true) | quote }}
     expand_argument_vars: false
   become: true
   when: not openclaw_node_pinned.stat.exists
