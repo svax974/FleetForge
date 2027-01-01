@@ -7,7 +7,7 @@
     - name: Build the site on the control node
       ansible.builtin.include_tasks: build.yml
 
-    - name: Assemble the site and the application pages
+    - name: Assemble the site
       ansible.builtin.include_tasks: bundle.yml
 
     - name: Publish what was assembled

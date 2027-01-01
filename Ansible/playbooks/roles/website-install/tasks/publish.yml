@@ -7,11 +7,9 @@
   check_mode: false
   changed_when: false
 
-- name: Keep the release and its fingerprints
+- name: Keep the release
   ansible.builtin.set_fact:
     website_release_id: "{{ website_pack.stdout | trim }}"
-    # Lu aussi par website-monitoring, qui pose les empreintes attendues sur les proxies.
-    website_manifest: "{{ lookup('ansible.builtin.file', website_pack_dir.path ~ '/manifest.sha256') }}\n"
 
 - name: Refuse an unexpected release
   ansible.builtin.assert:

@@ -1,9 +1,7 @@
 ---
 website_entry: www
-# Nom public, et empreintes de ce qui a été publié (posées par le même déploiement, voir website-install/tasks/publish.yml).
 webmon_hostname: "{{ hostvars[website_entry].website_hostname }}"
-webmon_manifest: /var/lib/website/pages.sha256
-# Pages lues comme un visiteur, par le DNS, et comparées à ce qui a été construit. Une adresse en `.html` est redirigée par Pages vers la
+# Pages lues comme un visiteur, par le DNS, et comparées à la liste d'empreintes publiée avec le site (`/pages.sha256`). Une adresse en `.html` est redirigée par Pages vers la
 # même sans extension : les deux sont sondées, la première parce qu'elle est donnée aux stores, la seconde pour son contenu.
 webmon_paths: >-
   {%- set extra = hostvars[website_entry].website_extra_paths | default([]) -%}

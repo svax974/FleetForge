@@ -9,9 +9,10 @@
 #   ./play.sh web3c deploy-website.yml --tags monitoring    # réarmer la supervision
 #   ./play.sh web3c publish-website-preview.yml             # aperçu, sans toucher au nom public
 #
-# Sources : $WEBSITE_WORKSPACE (défaut ~/Dev/Apps/web3c-site) et les pages légales des applications (website_apps), qui partent avec
-# le site : après les avoir modifiées, rejouer ce playbook. Entrée d'inventaire `www`, famille `website`.
-# Refusé si une mention légale obligatoire manque (dérogation : -e website_allow_incomplete_legal=true).
+# Mettre à jour le seul CONTENU ne demande pas FleetForge : `./deploy.sh` à la racine du projet du site (poste ou AgentHub). Ce playbook sert
+# au reste : premier déploiement, nom public, DNS, domaine nu, sondes, alertes.
+# Sources : $WEBSITE_WORKSPACE (défaut ~/Dev/Apps/web3c-site), le dossier tel quel. Entrée d'inventaire `www`, famille `website`.
+# Refusé si une mention légale obligatoire manque (dérogation, pour le seul téléphone : -e website_allow_incomplete_legal=true).
 # Le nom public ne bouge que si Cloudflare sert déjà ce qui a été construit ; en cas d'échec, l'ancien enregistrement DNS est remis.
 # Retour arrière : ./play.sh web3c restore-website.yml -e website_release=<identifiant affiché au déploiement>
 # Répétition sur un nom d'essai, sans toucher à www : --limit www -e website_hostname=<essai>.<domaine>, puis remove-website.yml de même.

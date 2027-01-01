@@ -12,6 +12,6 @@
 {
   "service": "website",
   "up": {"kind": "command", "argv": {{ ['curl', '-fsS', '-m', '4', '-o', '/dev/null', 'https://' ~ webmon_hostname ~ '/'] | to_json }}, "timeout": 5},
-  "metrics_command": {{ (['python3', '-I', svcprobe_lib_dir ~ '/website-metrics.py', webmon_manifest] + probes) | to_json(ensure_ascii=False) }},
+  "metrics_command": {{ (['python3', '-I', svcprobe_lib_dir ~ '/website-metrics.py', webmon_hostname] + probes) | to_json(ensure_ascii=False) }},
   "metrics_timeout": 7
 }

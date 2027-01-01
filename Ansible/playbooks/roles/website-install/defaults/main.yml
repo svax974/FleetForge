@@ -3,7 +3,7 @@
 
 # Sources du site sur le poste de contrôle (projet Astro, `package-lock.json` exigé).
 website_workspace: "{{ lookup('env', 'WEBSITE_WORKSPACE') | default(lookup('env', 'HOME') ~ '/Dev/Apps/web3c-site', true) }}"
-# Mise en ligne avec une mention légale obligatoire absente : dérogation explicite, jamais par défaut.
+# Mise en ligne sans le téléphone de l'éditeur, mention obligatoire : dérogation explicite, jamais par défaut.
 website_allow_incomplete_legal: false
 
 # Aperçu : branche `apercu` du projet, jamais indexée, le nom public n'est pas touché (publish-website-preview.yml).
@@ -16,18 +16,6 @@ website_pages_branch: "{{ 'apercu' if website_preview | bool else 'main' }}"
 website_pages_token: "{{ cloudflare_pages_token | default('') }}"
 website_dns_token: "{{ cloudflare_token | default('') }}"
 website_wrangler: [npx, --yes, wrangler@4.177.0]
-
-# Pages légales des applications, servies sous le même nom : les stores exigent ces adresses. Une publication Pages remplace TOUT le
-# site, elles partent donc avec lui : après une modification dans le projet d'une application, rejouer deploy-website.yml.
-website_apps:
-  - src: "{{ lookup('env', 'VXIPTV_WORKSPACE') | default(lookup('env', 'HOME') ~ '/Dev/Apps/vxiptv-workspace', true) }}/docs/legal"
-    dest: vxiptv
-  - src: "{{ lookup('env', 'SOSIMPLEBANK_WORKSPACE') | default(lookup('env', 'HOME') ~ '/Dev/Apps/sosimplebank-workspace', true) }}/apps/sosimplebank/public/legal"
-    dest: sosimplebank/legal
-    replace: { regexp: 'href="/legal/', replace: 'href="/sosimplebank/legal/' }
-website_app_files:
-  - { src: "{{ website_apps[0].src }}/support.html", dest: vxiptv/index.html }
-  - { src: "{{ website_apps[0].src | dirname }}/store/demo-playlist.m3u", dest: vxiptv/demo-playlist.m3u }
 
 # Chaque version publiée est archivée sur le poste de contrôle, hors de git : restore-website.yml la republie sans reconstruire.
 website_backup_dir: "{{ playbook_dir }}/../backups/website"

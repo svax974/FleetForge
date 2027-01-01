@@ -202,6 +202,9 @@ archives ; retirer EN MÊME TEMPS l'entrée d'inventaire ou son `proxy_hostname`
 
 `www.<domaine>` : pages STATIQUES servies par Cloudflare Pages. Sources : `$WEBSITE_WORKSPACE` (défaut `~/Dev/Apps/web3c-site`).
 
+**Mettre à jour le contenu** : `./deploy.sh` à la racine du projet du site, du poste ou d'AgentHub, sans FleetForge ni coffre (jeton Pages dans son
+`.env`). Il publie `origin/main`, compare chaque fichier servi, et n'a rien à déposer sur les proxies. Les playbooks servent au reste :
+
     ./play.sh web3c publish-website-preview.yml                               # aperçu non indexé, le nom public ne bouge pas
     ./play.sh web3c deploy-website.yml                                        # construit, publie, compare, nom public, sonde, alertes
     ./play.sh web3c restore-website.yml -e website_release=<identifiant>      # republie une version archivée, sans reconstruire
@@ -213,13 +216,15 @@ archives ; retirer EN MÊME TEMPS l'entrée d'inventaire ou son `proxy_hostname`
 - **Nom public** : déplacé seulement si Cloudflare sert déjà, fichier par fichier, ce qui a été construit. S'il ne s'active pas ou sert autre
   chose, l'ancien enregistrement DNS est remis. Au premier passage d'un nom, compter une à deux minutes de coupure. Répétition sans toucher à `www` : `deploy-website.yml --limit www -e website_hostname=<essai>.<domaine>`,
   puis `remove-website.yml --limit www` avec le même nom et `-e website_drop_app_pages=true`.
-- **Pages légales des applications** (`website_apps`) : elles partent avec le site, une publication Pages remplaçant tout. Après les avoir
-  modifiées dans leur projet, rejouer `deploy-website.yml`.
+- **Pages légales des applications** : rangées dans le projet du site (`public/`), une publication Pages remplaçant tout. Après les avoir
+  modifiées dans leur application : `npm run sync-apps` dans le projet du site, commit, `./deploy.sh`.
 - **Domaine nu** : toujours redirigé par les proxies (vhost `www.conf`, certificat `apex.<domaine>`).
-- **Archives** : chaque version publiée dans `backups/website/` (poste, hors de git, 20 gardées).
+- **Archives** : chaque version publiée PAR LE PLAYBOOK dans `backups/website/` (poste, hors de git, 20 gardées). Retour arrière d'une version publiée
+  par `deploy.sh` : Cloudflare > Workers & Pages > projet > Deployments > Rollback.
 - **Supervision** (`ServiceDown` / `ServiceCheckFailing`, `service="website"`) : chaque proxy lit le site comme un visiteur, page par page, et
-  compare le contenu à ce qui a été construit (sondes « contenu de … ») : c'est ainsi que se voit une altération, le site étant hors du
-  parc. AgentHub reçoit ces alertes sous le nom que Prometheus donne à la machine (`monitor` pour proxy1, `proxy3`).
+  compare le contenu à `/pages.sha256`, la liste d'empreintes publiée avec le site (sondes « contenu de … » et « empreintes publiées »). Se voient
+  une publication incomplète et une page réécrite en route ; PAS une altération faite depuis le compte Cloudflare, qui peut réécrire la liste
+  (choix du 01/01/2027, pour publier sans FleetForge). AgentHub reçoit ces alertes sous le nom que Prometheus donne à la machine (`monitor` pour proxy1, `proxy3`).
 - **Ancien hébergement** : la copie d'avant la bascule reste sur les proxies comme solution de secours (`/var/www/website`, surveillée par
   `website_altered` de la veille d'intrusion), à retirer une fois Cloudflare Pages éprouvé (`docs/avant-ouverture-public.md`).
 - **Répertoire des applications** (`update-apps-index.yml`) : page privée, entrée `wwwapps`, vhost `wwwapps.conf`.
