@@ -50,7 +50,7 @@ Un `assert` (ou un `fail` sous `when: x is not match(…)`) compte pour tout le 
 playbook) qui le porte : sa grammaire est éprouvée sur des valeurs piégées. Exceptions :
 `# argument-ok:`, `# program-ok:`, `# delegate-ok:`, même forme que `# unquoted-ok:`.
 
-Variables jugées non réglables par l'API d'automatisation : `ansible_*` (refusées), et
+Variables jugées non réglables par l'API d'automatisation : `ansible_*` et `RESERVED` (refusées), et
 les variables magiques d'Ansible. Sortie : `fichier:ligne [module] …`, code 1 s'il en
 reste. Hors de portée : les gabarits (`templates/*.j2` : scripts, unités systemd, crontabs),
 `win_shell`/`win_powershell` (autre quoting), la commande d'un `docker_container`, les
@@ -71,8 +71,10 @@ MODULES = {"shell", "command", "raw", "ansible.builtin.shell", "ansible.builtin.
 SHELLS = {"sh", "bash", "/bin/sh", "/bin/bash", "/usr/bin/bash", "dash", "zsh"}
 # Données du parc (jamais lues), et `templates/` / `files/` des rôles : pas des tâches.
 SKIP_DIRS = {"group_vars", "host_vars", "inventories", "keys", "parcs", ".private", ".git", "templates", "files"}
+# Préfixes de commande d'un rôle que l'API refuse aussi (`RESERVED_VARS`, crates/fleetforge-core/src/automation.rs).
+RESERVED = ("openclaw_as_user",)
 MAGIC = re.compile(
-    r"^(ansible_\w+|inventory_hostname(_short)?|hostvars|groups|group_names|play_hosts|omit|playbook_dir"
+    r"^(ansible_\w+|" + "|".join(RESERVED) + r"|inventory_hostname(_short)?|hostvars|groups|group_names|play_hosts|omit|playbook_dir"
     r"|role_path|inventory_dir|inventory_file|environment|lookup|query|q|range|dict|lipsum|zip|true|false|none"
     r"|True|False|None)$"
 )

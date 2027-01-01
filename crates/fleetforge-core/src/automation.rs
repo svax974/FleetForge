@@ -199,13 +199,17 @@ pub fn validate_run_id(id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Préfixes de commande que des rôles placent, tels quels, en tête de tâches jouées en root : les remplacer, c'est choisir
+/// le programme. Même liste dans `Ansible/scripts/unquoted_check_mode.py` (`RESERVED`), qui n'exige alors pas `| quote`.
+const RESERVED_VARS: &[&str] = &["openclaw_as_user"];
+
 /// Variables `-e`.
 ///
 /// Toujours : un nom de variable Ansible valide. En mode `strict` (compte
 /// d'automatisation), en plus :
 ///   • aucune `ansible_*` — elles redéfinissent la connexion et l'élévation
 ///     (`ansible_ssh_common_args=-o ProxyCommand=…` exécute une commande sur
-///     CETTE machine) ;
+///     CETTE machine), ni aucune de [`RESERVED_VARS`] ;
 ///   • aucun délimiteur Jinja — une valeur d'extra-var est rendue par Ansible,
 ///     `{{ lookup('pipe', …) }}` y exécuterait une commande locale ;
 ///   • une seule ligne, sans caractère de contrôle (la tabulation exceptée) :
@@ -229,7 +233,7 @@ pub fn validate_extra_vars(vars: &HashMap<String, String>, strict: bool) -> Resu
         if !strict {
             continue;
         }
-        if key.to_ascii_lowercase().starts_with("ansible_") {
+        if key.to_ascii_lowercase().starts_with("ansible_") || RESERVED_VARS.contains(&key.as_str()) {
             return fail(
                 FaultKind::InvalidArgument,
                 format!("variable réservée à l'opérateur : {key}"),
@@ -716,6 +720,7 @@ mod tests {
         assert!(validate_extra_vars(&vars("bad-name", "x"), false).is_err());
         assert!(validate_extra_vars(&vars("ansible_ssh_common_args", "-o x"), false).is_ok());
         assert!(validate_extra_vars(&vars("ansible_ssh_common_args", "-o x"), true).is_err());
+        assert!(validate_extra_vars(&vars("openclaw_as_user", "env"), true).is_err());
         assert!(validate_extra_vars(&vars("ANSIBLE_BECOME", "x"), true).is_err());
         assert!(validate_extra_vars(&vars("x", "{{ lookup('pipe','id') }}"), true).is_err());
         assert!(validate_extra_vars(&vars("x", "{% if %}"), true).is_err());

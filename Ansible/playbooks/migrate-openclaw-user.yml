@@ -88,13 +88,13 @@
 
         - name: Start the new home from the account skeleton
           ansible.builtin.command:
-            argv: [cp, -a, /etc/skel, "{{ openclaw_new_home }}"]
+            argv: [cp, -a, --, /etc/skel, "{{ openclaw_new_home }}"]
           become: true
           changed_when: true
 
         - name: Copy the state (temporary files left behind)
           ansible.builtin.command:
-            argv: [rsync, -a, --exclude=/tmp/, "{{ openclaw_old_home }}/.openclaw/", "{{ openclaw_new_home }}/.openclaw/"]
+            argv: [rsync, -a, --exclude=/tmp/, --, "{{ openclaw_old_home }}/.openclaw/", "{{ openclaw_new_home }}/.openclaw/"]
           become: true
           changed_when: true
 
@@ -140,7 +140,7 @@
 
         - name: Hand the new home to the dedicated account
           ansible.builtin.command:
-            argv: [chown, -R, -h, "{{ openclaw_user }}:{{ openclaw_user }}", "{{ openclaw_new_home }}"]
+            argv: [chown, -R, -h, --, "{{ openclaw_user }}:{{ openclaw_user }}", "{{ openclaw_new_home }}"]
           become: true
           changed_when: true
 
@@ -180,6 +180,6 @@
         # En dernier : tant que ce renommage n'a pas eu lieu, un rejeu reprend la migration.
         - name: Set the old state aside (kept, not deleted)
           ansible.builtin.command:
-            argv: [mv, "{{ openclaw_old_home }}/.openclaw", "{{ openclaw_old_home }}/.openclaw.before-isolation"]
+            argv: [mv, --, "{{ openclaw_old_home }}/.openclaw", "{{ openclaw_old_home }}/.openclaw.before-isolation"]
             creates: "{{ openclaw_old_home }}/.openclaw.before-isolation"
           become: true
