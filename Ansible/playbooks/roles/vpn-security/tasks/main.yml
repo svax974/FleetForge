@@ -17,6 +17,7 @@
     proto: tcp
     from_ip: "{{ hostvars[item].ansible_host }}"
     port: "{{ mongodb_port }}"
+    delete: "{{ not (proxy_vpn_streams | default(true) | bool) }}"
   loop: "{{ groups['proxies'] | default([]) }}"
 
 - name: Allow https connections on mongodb tcp port from whitelist
@@ -25,6 +26,7 @@
     proto: tcp
     from_ip: "{{ item }}"
     port: "{{ mongodb_port }}"
+    delete: "{{ not (proxy_vpn_streams | default(true) | bool) }}"
   with_items:
     "{{ whitelist }}"
 

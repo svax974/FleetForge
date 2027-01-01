@@ -26,6 +26,8 @@
   ansible.builtin.command: ufw show added
   become: true
   changed_when: false
+  # Lecture seule : sautée en `--check`, elle rendait une liste vide et la simulation s'arrêtait sur la tâche suivante.
+  check_mode: false
   failed_when: false
   register: tsdb_ufw_added
   when: tsdb_manage_ufw
