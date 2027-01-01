@@ -17,6 +17,7 @@ caviardée (REDACTIONS) — défense en profondeur, pas une garantie : un secret
 sans forme reconnaissable passe. Les journaux sont en plus sélectionnés,
 dédupliqués et plafonnés : le modèle lit des motifs, jamais un flux brut.
 """
+import base64
 import datetime
 import http.client as httpclient  # `http` est le nom d'un verbe
 import ipaddress
@@ -62,6 +63,8 @@ DEADLINE_S = 55
 
 # `alerts` : réponse d'Alertmanager lue en entier, réduite à ces champs, plus graves d'abord.
 ALERT_PORT = 9093
+# `utilisateur:motdepasse` de son API, posé par alertmanager-install quand elle en exige un ; absent sinon.
+ALERT_AUTH = "/etc/alertmanager-web-auth"
 MAX_ALERT_BYTES = 4 * 1024 * 1024
 MAX_ALERTS = 200
 ALERT_LABELS = ("alertname", "severity", "instance", "node", "service", "job", "name", "mountpoint", "domain")
@@ -375,10 +378,11 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def local_open(url: str):
+def local_open(url: str, auth: str = ""):
     """GET sur la boucle locale, et elle seule : ni proxy ni redirection."""
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
-    return opener.open(url, timeout=8)
+    headers = {"Authorization": "Basic " + base64.b64encode(auth.encode()).decode()} if auth else {}
+    return opener.open(urllib.request.Request(url, headers=headers), timeout=8)
 
 
 def http(args: list) -> None:
@@ -433,7 +437,10 @@ def alerts(args: list) -> None:
     port = args[0] if args else ALERT_PORT
     url = f"http://127.0.0.1:{port}/api/v2/alerts?active=true&silenced=false&inhibited=false"
     try:
-        with local_open(url) as r:
+        # Le port par défaut seulement : sur un autre, ces identifiants partiraient vers un service quelconque.
+        known = int(port) == ALERT_PORT and os.path.exists(ALERT_AUTH)
+        auth = open(ALERT_AUTH, encoding="utf-8").read().strip() if known else ""
+        with local_open(url, auth) as r:
             body = r.read(MAX_ALERT_BYTES + 1)
         if len(body) > MAX_ALERT_BYTES:
             raise ValueError("réponse trop volumineuse")

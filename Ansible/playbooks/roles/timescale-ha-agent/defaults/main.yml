@@ -32,6 +32,8 @@ tsha_brk_port: 13110
 tsha_alertmanager_host: alertmanager1
 tsha_alertmanager_port: 9093
 tsha_alertmanager_url: "http://{{ hostvars[tsha_alertmanager_host].ansible_host }}:{{ tsha_alertmanager_port }}"
+# `utilisateur:motdepasse` quand le parc protège l'API (alertmanager-install, `alertmanager_web_pass`) ; vide sinon.
+tsha_alertmanager_auth: "{{ (alertmanager_web_user | default('alertmanager') ~ ':' ~ alertmanager_web_pass) if alertmanager_web_pass | default('') | length > 0 else '' }}"
 tsha_alert_name: TimescaleServerDown
 
 # Sondes consécutives (une toutes les `tsha_poll_s` s) avant d'envisager une promotion.

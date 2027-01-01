@@ -13,6 +13,11 @@ alerting:
     - static_configs:
         - targets:
             - '{{ hostvars[alertmanager_host]['ansible_host'] if alertmanager_host in hostvars else alertmanager_host }}:{{ alertmanager_port }}'
+{% if alertmanager_web_pass | default('') | length > 0 %}
+      basic_auth:
+        username: '{{ alertmanager_web_user | default('alertmanager') }}'
+        password: '{{ alertmanager_web_pass }}'
+{% endif %}
 
 scrape_configs:
   - job_name: 'prometheus'

@@ -25,6 +25,7 @@ Stdlib uniquement. Sous-commandes : watch | status | switchover --to X | route -
 from __future__ import annotations
 
 import argparse
+import base64
 import concurrent.futures
 import json
 import os
@@ -137,8 +138,11 @@ class Backend:
         # masquerait justement l'incident (hôte tombé). Seul un SILENCE (maintenance voulue) doit bloquer.
         q = urllib.parse.urlencode({"active": "true", "silenced": "false",
                                     "filter": f'alertname="{self.conf["alert_name"]}"'})
+        request = urllib.request.Request(f"{self.conf['alertmanager_url']}/api/v2/alerts?{q}")
+        if self.conf.get("alertmanager_auth"):
+            request.add_header("Authorization", "Basic " + base64.b64encode(self.conf["alertmanager_auth"].encode()).decode())
         try:
-            with urllib.request.urlopen(f"{self.conf['alertmanager_url']}/api/v2/alerts?{q}", timeout=5) as r:
+            with urllib.request.urlopen(request, timeout=5) as r:
                 alerts = json.load(r)
         except (OSError, ValueError):
             return None

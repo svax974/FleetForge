@@ -1,0 +1,68 @@
+---
+# Mot de passe de l'API d'Alertmanager (`alertmanager_web_pass`, voir defaults).
+
+- name: Check the Alertmanager credentials
+  ansible.builtin.assert:
+    that:
+      - alertmanager_web_user is match('^[A-Za-z0-9_-]{1,32}(?!(?s:.))')
+      - alertmanager_web_pass is match('^[A-Za-z0-9_.~-]{24,72}(?!(?s:.))')
+    fail_msg: "alertmanager_web_pass : 24 à 72 caractères parmi A-Z a-z 0-9 _ . ~ - (`openssl rand -hex 32`)."
+    quiet: true
+  no_log: true
+
+# Activée avant que Prometheus ne sache s'identifier, elle éteindrait toutes les notifications du parc.
+- name: Look for the credentials in the Prometheus configuration
+  ansible.builtin.command:
+    argv: [grep, -cF, "username: '{{ alertmanager_web_user }}'", "/home/{{ remote_username }}/prometheus/prometheus.yml"]
+  delegate_to: "{{ prometheus_host if prometheus_host in groups['all'] else undef(hint='prometheus_host: not an inventory host') }}"
+  become: true
+  register: _am_prometheus_auth
+  changed_when: false
+  check_mode: false
+  failed_when: _am_prometheus_auth.rc > 1
+
+- name: Stop while Prometheus could not deliver its alerts
+  ansible.builtin.assert:
+    that: _am_prometheus_auth.stdout | int >= 1
+    fail_msg: >-
+      Prometheus n'envoie pas encore d'identifiants à Alertmanager : rejouer deploy-prometheus.yml d'abord (et les autres
+      clients, voir defaults/main.yml d'alertmanager-install), sinon plus aucune alerte ne partirait.
+    quiet: true
+
+- name: Install the password hashing library
+  ansible.builtin.apt:
+    name: python3-bcrypt
+    state: present
+    update_cache: false
+  become: true
+
+- name: Hash the Alertmanager password
+  ansible.builtin.include_role:
+    name: prometheus-install
+    tasks_from: web_password
+  vars:
+    prometheus_web_file: "{{ alertmanager_home }}/web.yml"
+    prometheus_pass: "{{ alertmanager_web_pass }}"
+
+- name: Deploy the Alertmanager web configuration
+  ansible.builtin.copy:
+    dest: "{{ alertmanager_home }}/web.yml"
+    content: |
+      basic_auth_users:
+        {{ alertmanager_web_user }}: '{{ prometheus_pass_hash }}'
+    owner: "{{ remote_username }}"
+    group: "{{ remote_username }}"
+    mode: "0640"
+  become: true
+  diff: false
+  notify: restart alertmanager
+
+- name: Give the credentials to the read-only gate
+  ansible.builtin.copy:
+    dest: "{{ alertmanager_web_auth_file }}"
+    content: "{{ alertmanager_web_user }}:{{ alertmanager_web_pass }}"
+    owner: root
+    group: root
+    mode: "0600"
+  become: true
+  diff: false

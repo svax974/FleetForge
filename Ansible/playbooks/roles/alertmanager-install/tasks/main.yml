@@ -101,6 +101,10 @@
   become: true
   changed_when: false
 
+- name: Require the password on the API
+  ansible.builtin.include_tasks: web_auth.yml
+  when: alertmanager_web_pass | length > 0
+
 - name: Deploy Alertmanager Docker container
   community.docker.docker_container:
     name: alertmanager
@@ -110,12 +114,12 @@
     recreate: true
     ports:
       - "{{ alertmanager_port }}:9093"
-    volumes:
-      - "{{ alertmanager_home }}/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro"
-      - "{{ alertmanager_home }}/data:/alertmanager"
-    command:
-      - "--config.file=/etc/alertmanager/alertmanager.yml"
-      - "--storage.path=/alertmanager"
+    volumes: >-
+      {{ [alertmanager_home ~ '/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro', alertmanager_home ~ '/data:/alertmanager']
+         + ([alertmanager_home ~ '/web.yml:/etc/alertmanager/web.yml:ro'] if alertmanager_web_pass | length > 0 else []) }}
+    command: >-
+      {{ ['--config.file=/etc/alertmanager/alertmanager.yml', '--storage.path=/alertmanager']
+         + (['--web.config.file=/etc/alertmanager/web.yml'] if alertmanager_web_pass | length > 0 else []) }}
     user: "root"
   become: true
 
@@ -123,7 +127,23 @@
   ansible.builtin.uri:
     url: "http://127.0.0.1:{{ alertmanager_port }}/-/ready"
     status_code: [200]
+    url_username: "{{ alertmanager_web_user if alertmanager_web_pass | length > 0 else omit }}"
+    url_password: "{{ alertmanager_web_pass if alertmanager_web_pass | length > 0 else omit }}"
+    force_basic_auth: "{{ alertmanager_web_pass | length > 0 }}"
   register: _am_ready
   until: _am_ready.status == 200
   retries: 12
   delay: 5
+
+- name: Check the API refuses a caller without the password
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ alertmanager_port }}/api/v2/silences"
+    status_code: [401]
+  when: alertmanager_web_pass | length > 0
+
+- name: Forget the credentials of the read-only gate
+  ansible.builtin.file:
+    path: "{{ alertmanager_web_auth_file }}"
+    state: absent
+  become: true
+  when: alertmanager_web_pass | length == 0

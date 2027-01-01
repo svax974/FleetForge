@@ -6,6 +6,11 @@ La chaîne réelle, sans connexion extérieure : un faux Alertmanager sur 127.0.
     python3 -I scripts/test_openclaw_alerts.py
 """
 
+import base64
+import contextlib
+import importlib.machinery
+import importlib.util
+import io
 import json
 import os
 import shutil
@@ -35,11 +40,12 @@ class Alertmanager:
 
     def __init__(self):
         outer = self
-        self.alerts, self.paths = [], []
+        self.alerts, self.paths, self.auth = [], [], None
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 outer.paths.append(self.path)
+                outer.auth = self.headers.get("Authorization")
                 body = json.dumps(outer.alerts).encode()
                 self.send_response(200)
                 self.end_headers()
@@ -111,6 +117,21 @@ class Gate(unittest.TestCase):
             result = gate(f"alerts {self.am.port}")
             self.assertEqual(result.returncode, 1, content)
             self.assertTrue(result.stdout.startswith("échec"), result.stdout)
+
+    def test_the_password_goes_to_the_alertmanager_port_alone(self):
+        loader = importlib.machinery.SourceFileLoader("ro_gate_under_test", GATE)
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(module)
+        with tempfile.NamedTemporaryFile("w", suffix=".auth") as handle:
+            handle.write("alertmanager:FAKEpass")
+            handle.flush()
+            module.ALERT_AUTH = handle.name
+            for known_port, expected in ((self.am.port, "Basic " + base64.b64encode(b"alertmanager:FAKEpass").decode()), (1, None)):
+                module.ALERT_PORT = known_port
+                with contextlib.redirect_stdout(io.StringIO()) as printed:
+                    module.alerts([str(self.am.port)])
+                self.assertEqual(self.am.auth, expected)
+                self.assertNotIn("FAKEpass", printed.getvalue())
 
     def test_a_dead_alertmanager_is_a_failure_and_bad_arguments_are_refused(self):
         self.am.close()

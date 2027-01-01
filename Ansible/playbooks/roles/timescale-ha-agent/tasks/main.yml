@@ -143,10 +143,11 @@
 
 - name: Deploy the agent configuration
   ansible.builtin.copy:
-    content: "{{ tsha_config | to_nice_json }}\n"
+    content: "{{ tsha_config | combine({'alertmanager_auth': tsha_alertmanager_auth} if tsha_alertmanager_auth | length > 0 else {}) | to_nice_json }}\n"
     dest: "{{ tsha_dir }}/config.json"
     owner: "{{ tsha_user }}"
     mode: '0640'
+  diff: "{{ tsha_alertmanager_auth | length == 0 }}"
   notify: restart timescale-ha
   become: true
 

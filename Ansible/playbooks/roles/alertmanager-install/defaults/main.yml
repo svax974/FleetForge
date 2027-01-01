@@ -7,6 +7,19 @@ alertmanager_port: 9093
 alertmanager_image: "prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36"
 alertmanager_home: "/home/{{ remote_username }}/alertmanager"
 
+# ── Authentification de l'API (FACULTATIVE) ────────────────────────────────
+# Sans elle, tout hôte admis sur le port peut poser un silence : éteindre les alertes, et retenir la bascule TimescaleDB.
+# Mot de passe vide (défaut) : rien ne change. Posé (group_vars du parc, au coffre), il est exigé sur toute l'API. Les
+# clients envoient leurs identifiants dès que la variable existe, et Alertmanager les ignore tant qu'il n'en exige pas :
+# les rejouer TOUS d'abord (deploy-prometheus, deploy-timescale-ha, setup-server pour la passerelle `ro-gate`,
+# deploy-openclaw), ce rôle en dernier. Retour arrière : vider la variable, rejouer ce rôle.
+# Pas dans un parc dont les alertes sont lues par l'application FleetForge ou par la source `alertmanager` d'OpenClaw :
+# elles n'envoient pas d'identifiants.
+alertmanager_web_user: alertmanager
+alertmanager_web_pass: ""
+# Identifiants lus par la passerelle en lecture seule, qui tourne en root (readonly-user-install, `ALERT_AUTH`).
+alertmanager_web_auth_file: /etc/alertmanager-web-auth
+
 # ── Envoi e-mail ───────────────────────────────────────────────────────────
 # Smarthost = le serveur mail interne (rôle `mailrelay-install`, hôte `mail`).
 # Attention : `mail_domains` ne contient aujourd'hui que the.web3c.cc et

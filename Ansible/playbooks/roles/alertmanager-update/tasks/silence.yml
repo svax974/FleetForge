@@ -36,6 +36,9 @@
   ansible.builtin.uri:
     url: "http://127.0.0.1:{{ alertmanager_port | default(9093) }}/api/v2/silences"
     method: POST
+    url_username: "{{ alertmanager_web_user | default('alertmanager') if alertmanager_web_pass | default('') | length > 0 else omit }}"
+    url_password: "{{ alertmanager_web_pass if alertmanager_web_pass | default('') | length > 0 else omit }}"
+    force_basic_auth: "{{ alertmanager_web_pass | default('') | length > 0 }}"
     body_format: json
     body: "{{ alertmanager_silence_body }}"
   delegate_to: "{{ alertmanager_host }}"

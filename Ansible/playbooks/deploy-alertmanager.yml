@@ -25,9 +25,10 @@
 
 # 9093 est PUBLIÉ par Docker : les règles ufw d'alertmanager-security ne le
 # voient jamais, seul DOCKER-USER le filtre réellement. Sans cela, le
-# déploiement laisse une API sans authentification joignable depuis Internet —
-# n'importe qui peut y poser un silence et éteindre la supervision. Trop grave
-# pour attendre le prochain `update-ufw-all`.
+# déploiement laisse l'API joignable depuis Internet, et sans authentification
+# tant que le parc ne pose pas `alertmanager_web_pass` — n'importe qui peut y
+# poser un silence et éteindre la supervision. Trop grave pour attendre le
+# prochain `update-ufw-all`.
 #
 # Le play vise l'hôte canonique de la machine, pas `alertmanager1` :
 # `docker_ports_rules` décrit une MACHINE et vit dans son host_vars

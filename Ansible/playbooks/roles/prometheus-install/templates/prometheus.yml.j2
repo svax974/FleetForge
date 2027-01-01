@@ -10,6 +10,11 @@ alerting:
     - static_configs:
         - targets:
             - '{{ hostvars[alertmanager_host]['ansible_host'] if alertmanager_host in hostvars else alertmanager_host }}:{{ alertmanager_port }}'
+{% if alertmanager_web_pass | default('') | length > 0 %}
+      basic_auth:
+        username: '{{ alertmanager_web_user | default('alertmanager') }}'
+        password: '{{ alertmanager_web_pass }}'
+{% endif %}
 
 scrape_configs:
   # Auto-scrape. Les identifiants sont indispensables : /metrics est derrière la
@@ -168,6 +173,11 @@ scrape_configs:
     file_sd_configs:
       - files:
           - 'prometheus-configs/alertmanager/*.json'
+{% if alertmanager_web_pass | default('') | length > 0 %}
+    basic_auth:
+      username: '{{ alertmanager_web_user | default('alertmanager') }}'
+      password: '{{ alertmanager_web_pass }}'
+{% endif %}
 
   # FleetForge — l'application de gestion du parc, qui expose Prometheus
   # nativement sur son port applicatif. Cible déposée par
