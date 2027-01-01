@@ -118,7 +118,7 @@
   when: tsdb_replication_enabled | bool
   tags: [config, replication]
 
-- name: Database account of the API and the ETL (rows only, no superuser)
+- name: Database accounts of the API and the ETL (rows only, no superuser)
   ansible.builtin.include_tasks:
     file: app-role.yml
     apply:

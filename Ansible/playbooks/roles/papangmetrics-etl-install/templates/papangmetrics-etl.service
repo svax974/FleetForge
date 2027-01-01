@@ -13,14 +13,14 @@ Type=simple
 User={{ pm_user }}
 Group={{ pm_user }}
 WorkingDirectory={{ pm_dir }}
-EnvironmentFile={{ pm_dir }}/.env
+EnvironmentFile={{ pm_dir }}/.env{{ '.etl' if pm_etl_db_separate | bool else '' }}
 ExecStart=/usr/bin/node {{ pm_dir }}/dist/main.etl.js
 Restart=always
 RestartSec=15
 RestartSteps=5
 RestartMaxDelaySec={{ pm_restart_max_delay }}
 {{ lookup('ansible.builtin.template', playbook_dir ~ '/lib/unit-confinement.j2',
-          template_vars={'confined_read': [pm_dir]}) }}
+          template_vars={'confined_read': [pm_dir] + ([pm_dir ~ '/.env.empty:' ~ pm_dir ~ '/.env'] if pm_etl_db_separate | bool else [])}) }}
 
 [Install]
 WantedBy=multi-user.target

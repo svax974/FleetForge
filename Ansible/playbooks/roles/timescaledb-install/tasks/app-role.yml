@@ -1,5 +1,5 @@
 ---
-# Compte de l'API et de l'ETL (`tsdb_app_user`) : les lignes des tables de `public`, ni schéma, ni extension, ni rôle, ni
+# Compte de l'API (`tsdb_app_user`), et de l'ETL tant que `papangmetrics_etl_pass` est vide : les lignes des tables de `public`, ni schéma, ni extension, ni rôle, ni
 # fichier du serveur. Les tables gardent leur propriétaire (`tsdb_user`, qui joue les migrations) : aucun transfert de
 # propriété à faire sur les hypertables et leurs chunks. Les droits par défaut couvrent les tables des migrations à venir.
 # Sur le PRIMAIRE seulement : le réplica reçoit rôle et droits par le flux.
@@ -29,5 +29,28 @@
       ansible.builtin.command:
         argv: [docker, exec, -i, papangmetrics-timescaledb, psql, -q, -1, -U, "{{ tsdb_user }}", -d, "{{ tsdb_db }}", -v, ON_ERROR_STOP=1]
         stdin: "{{ lookup('ansible.builtin.template', 'app-role.sql.j2') }}"
+      changed_when: false
+      no_log: true
+
+- name: Account of the ETL alone
+  when:
+    - tsdb_app_recovery.stdout | trim == 'f'
+    - tsdb_etl_pass | default(papangmetrics_etl_pass | default('')) | length > 0
+  block:
+    - name: Check the ETL secret
+      ansible.builtin.assert:
+        that:
+          - tsdb_etl_pass is match('^[A-Za-z0-9_.~-]{24,}(?!(?s:.))')
+          - tsdb_etl_pass != tsdb_app_pass
+          - tsdb_etl_user is match('^[a-z_][a-z0-9_]{0,62}(?!(?s:.))')
+          - tsdb_etl_user not in [tsdb_app_user, tsdb_user]
+        fail_msg: "papangmetrics_etl_pass : 24 caractères minimum (`openssl rand -hex 32`), différent de papangmetrics_app_pass, sous un nom de compte à part."
+        quiet: true
+      no_log: true
+
+    - name: Create or update the ETL account
+      ansible.builtin.command:
+        argv: [docker, exec, -i, papangmetrics-timescaledb, psql, -q, -1, -U, "{{ tsdb_user }}", -d, "{{ tsdb_db }}", -v, ON_ERROR_STOP=1]
+        stdin: "{{ lookup('ansible.builtin.template', 'etl-role.sql.j2') }}"
       changed_when: false
       no_log: true

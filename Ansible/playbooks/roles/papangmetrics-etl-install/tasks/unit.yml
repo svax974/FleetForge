@@ -2,6 +2,20 @@
 # Unité systemd de l'ETL : importée par main.yml, et jouée seule par
 # update-service-units.yml (sans toucher au code ni à la base).
 
+# L'unité ne démarrerait pas sans ce fichier, que seul papangmetrics-deploy écrit.
+- name: Look for the environment of the ETL
+  ansible.builtin.stat:
+    path: "{{ pm_dir }}/.env.etl"
+  register: pm_etl_env
+  when: pm_etl_db_separate | bool
+
+- name: Stop before pointing the unit at a missing file
+  ansible.builtin.assert:
+    that: pm_etl_env.stat.exists or ansible_check_mode
+    fail_msg: "{{ pm_dir }}/.env.etl absent : jouer deploy-papangmetrics.yml (--tags env suffit) avant l'unité."
+    quiet: true
+  when: pm_etl_db_separate | bool
+
 - name: Deploy ETL systemd service
   ansible.builtin.template:
     src: papangmetrics-etl.service

@@ -1,6 +1,8 @@
 ---
 pm_user: "{{ remote_username }}"
 pm_dir: "/home/{{ remote_username }}/papangmetrics"
+# Même règle que papangmetrics-deploy, qui écrit `.env.etl`.
+pm_etl_db_separate: "{{ papangmetrics_app_pass | default('') | length > 0 and papangmetrics_etl_pass | default('') | length > 0 }}"
 pm_etl_metrics_port: "{{ papangmetrics_etl_metrics_port | default(9611) }}"
 
 # Plafond (en secondes) de l'attente entre deux redémarrages, sans limite au

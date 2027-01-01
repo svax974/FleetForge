@@ -1,0 +1,20 @@
+DO $do$ BEGIN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{{ tsdb_etl_user }}') THEN
+    CREATE ROLE {{ tsdb_etl_user }};
+  END IF;
+END $do$;
+ALTER ROLE {{ tsdb_etl_user }} WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '{{ tsdb_etl_pass }}';
+GRANT CONNECT ON DATABASE {{ tsdb_db }} TO {{ tsdb_etl_user }};
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO {{ tsdb_etl_user }};
+-- Repart de zéro : une table retirée de la liste perd ses droits au rejeu.
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM {{ tsdb_etl_user }};
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM {{ tsdb_etl_user }};
+GRANT SELECT, INSERT, UPDATE, DELETE ON {{ tsdb_etl_tables | join(', ') }} TO {{ tsdb_etl_user }};
+DO $do$ DECLARE owned regclass; BEGIN
+  FOR owned IN SELECT d.objid::regclass FROM pg_depend d JOIN pg_class s ON s.oid = d.objid AND s.relkind = 'S'
+               WHERE d.classid = 'pg_class'::regclass AND d.refclassid = 'pg_class'::regclass
+                 AND d.refobjid IN ({% for t in tsdb_etl_tables %}'{{ t }}'::regclass{{ ', ' if not loop.last else '' }}{% endfor %}) LOOP
+    EXECUTE format('GRANT USAGE, SELECT ON SEQUENCE %s TO {{ tsdb_etl_user }}', owned);
+  END LOOP;
+END $do$;

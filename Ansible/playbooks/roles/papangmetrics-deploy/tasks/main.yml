@@ -80,6 +80,8 @@
       - "--exclude=.git"
       - "--exclude=dist"
       - "--exclude=.env"
+      - "--exclude=.env.etl"
+      - "--exclude=.env.empty"
       - "--exclude=certs"
       - "--exclude=terraform/.terraform"
 
@@ -245,6 +247,24 @@
   when: (pm_db_restricted | bool) and not ansible_check_mode
   tags: [code, env]
 
+- name: Check the ETL account reaches its tables and no other
+  ansible.builtin.command:
+    argv: [node, -e, "{{ lookup('ansible.builtin.file', 'check-db-account.js') }}"]
+    chdir: "{{ pm_dir }}"
+  environment:
+    PGHOST: "{{ pm_db_host }}"
+    PGPORT: "{{ pm_db_port | string }}"
+    PGUSER: "{{ pm_db_etl_user }}"
+    PGPASSWORD: "{{ pm_db_etl_pass }}"
+    PGDATABASE: "{{ pm_db_name }}"
+    CHECK_CA: "{{ pm_db_ssl_ca_path }}"
+    CHECK_TABLES: "{{ pm_db_etl_tables | join(',') }}"
+  become: true
+  become_user: "{{ pm_user }}"
+  changed_when: false
+  when: (pm_etl_db_separate | bool) and not ansible_check_mode
+  tags: [code, env]
+
 - name: Write .env
   ansible.builtin.template:
     src: env.j2
@@ -256,6 +276,34 @@
   notify:
     - restart papangmetrics-api
     - restart papangmetrics-etl
+  tags: [code, env]
+
+# Le même fichier, au compte près. `.env.empty` : ce que l'unité de l'ETL monte à la place de `.env`, que Nest relit dans son
+# répertoire de travail.
+- name: Write the environment of the ETL
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ pm_dir }}/.env.etl"
+    owner: "{{ pm_user }}"
+    group: "{{ pm_user }}"
+    mode: '0640'
+  vars:
+    pm_db_user: "{{ pm_db_etl_user }}"
+    pm_db_pass: "{{ pm_db_etl_pass }}"
+  become: true
+  notify: restart papangmetrics-etl
+  when: pm_etl_db_separate | bool
+  tags: [code, env]
+
+- name: Write the empty file shown to the ETL in place of .env
+  ansible.builtin.copy:
+    dest: "{{ pm_dir }}/.env.empty"
+    content: ""
+    owner: "{{ pm_user }}"
+    group: "{{ pm_user }}"
+    mode: '0640'
+  become: true
+  when: pm_etl_db_separate | bool
   tags: [code, env]
 
 - name: Run SQL migrations

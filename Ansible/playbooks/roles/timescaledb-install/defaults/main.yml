@@ -15,6 +15,12 @@ tsdb_pass: "{{ papangmetrics_pass }}"
 # le compte des outils locaux (`docker exec`) et des migrations. Mot de passe vide : compte non créé, rien ne change.
 tsdb_app_user: "{{ papangmetrics_app_user | default('papangmetrics_app') }}"
 tsdb_app_pass: "{{ papangmetrics_app_pass | default('') }}"
+# Compte de l'ETL seul : les tables d'indicateurs, jamais les comptes clients, les clés d'API, leurs tarifs ni leur usage.
+# L'ETL avale les réponses de BRK : détourné, il ne doit pas pouvoir se fabriquer une clé. Mot de passe vide : l'ETL garde le
+# compte de l'API. Une table nouvelle que l'ETL utilise s'ajoute ici (aucun droit par défaut).
+tsdb_etl_user: "{{ papangmetrics_etl_user | default('papangmetrics_etl') }}"
+tsdb_etl_pass: "{{ papangmetrics_etl_pass | default('') }}"
+tsdb_etl_tables: [metric, metric_point, sync_state, metric_job, excluded_metric]
 tsdb_port: "{{ papangmetrics_db_port | default(5432) }}"
 
 # Bind to localhost only: ETL + API are co-located on the same host.
