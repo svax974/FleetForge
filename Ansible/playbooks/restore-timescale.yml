@@ -107,16 +107,26 @@
         # doivent être relancés par le play suivant. Lancer en tâche de fond les
         # relancerait sur une base en cours de reconstruction.
         #
-        # Prévoir un `tmux` côté poste, ou augmenter le délai SSH : une coupure de
-        # la connexion Ansible ici laisse les services arrêtés.
+        # Prévoir un `tmux` côté poste : une coupure de la connexion Ansible ici laisse les services arrêtés, le script
+        # pouvant encore charger (`always` n'est pas joué sur un hôte injoignable, il l'est sur un échec).
         - name: Restaurer
-          ansible.builtin.include_tasks: lib/timescale-restore.yml
-          vars:
-            restore_args: >-
-              {{ (['--file', dump] if dump is defined else [])
-                 + (['--sha256', dump_sha256] if dump_sha256 is defined else [])
-                 + (['--unverified'] if (dump_unverified | default('')) == 'yes' else []) }}
           when: (confirm | default('')) == 'yes'
+          block:
+            - name: Note the load as running
+              ansible.builtin.set_fact:
+                restore_running: true
+
+            - name: Charger le dump
+              ansible.builtin.include_tasks: lib/timescale-restore.yml
+              vars:
+                restore_args: >-
+                  {{ (['--file', dump] if dump is defined else [])
+                     + (['--sha256', dump_sha256] if dump_sha256 is defined else [])
+                     + (['--unverified'] if (dump_unverified | default('')) == 'yes' else []) }}
+          always:
+            - name: Note the load as over
+              ansible.builtin.set_fact:
+                restore_running: false
 
         # Un dump pris avant la création du compte de l'application ne porte pas ses droits.
         - name: Reposer les droits du compte de l'application
@@ -132,7 +142,16 @@
   remote_user: "{{ remote_username }}"
   gather_facts: false
   tasks:
-    # Relancés quoi qu'il arrive une fois le play de restauration passé : des
+    # Ce que l'ETL écrirait pendant le chargement resterait dans l'ancienne base.
+    - name: Laisser les services arrêtés tant que le chargement peut tourner
+      ansible.builtin.assert:
+        that: groups['all'] | map('extract', hostvars) | selectattr('restore_running', 'defined') | selectattr('restore_running') | list | length == 0
+        fail_msg: >-
+          Connexion perdue pendant la restauration : le script tourne peut-être encore (`pgrep -f timescaledb-restore.sh` sur le
+          serveur). Une fois qu'il est terminé, démarrer papangmetrics-api et papangmetrics-etl sur papangmetrics1.
+        quiet: true
+
+    # Relancés dans tous les autres cas une fois le play de restauration passé, échec compris : des
     # services laissés à l'arrêt après une restauration réussie, c'est une
     # panne de plus, pas une précaution.
     - name: Démarrer papangmetrics-api et papangmetrics-etl
