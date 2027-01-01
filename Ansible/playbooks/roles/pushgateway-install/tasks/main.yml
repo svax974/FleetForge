@@ -67,12 +67,13 @@
     mode: '0644'
   when: pushgw_needs_binary | bool
 
+# En `--check` l'archive n'est pas téléchargée : les deux tâches suivantes échoueraient sur un fichier absent.
 - name: Extract the release archive
   ansible.builtin.unarchive:
     src: "/tmp/{{ pushgw_release }}.tar.gz"
     dest: /tmp
     remote_src: true
-  when: pushgw_needs_binary | bool
+  when: pushgw_needs_binary | bool and not ansible_check_mode
 
 # root:root 0755 : srvc exécute le binaire, il ne doit pas pouvoir le
 # remplacer — l'unité tourne sous son compte, un binaire modifiable par lui
@@ -86,7 +87,7 @@
     mode: '0755'
     remote_src: true
   become: true
-  when: pushgw_needs_binary | bool
+  when: pushgw_needs_binary | bool and not ansible_check_mode
   notify: restart pushgateway
 
 - name: Clean up the release archive

@@ -16,7 +16,8 @@ tsha_servers: "{{ tsdb_cluster }}"
 # HAProxy local : le client se connecte ICI (METRICS_DB_HOST=127.0.0.1) et HAProxy l'envoie au primaire.
 # TLS de bout en bout (HAProxy en mode tcp, rien déchiffré) : le certificat de chaque serveur porte
 # 127.0.0.1 dans son SAN, donc la vérification du client (verify-full) reste valable.
-tsha_haproxy_image: "haproxy:3.0-alpine"
+# Épinglée : `3.0-alpine` gardait le correctif du jour de l'installation sans le dire. Série 3.0 : playbooks/updates/timescale-haproxy.yml.
+tsha_haproxy_image: "haproxy:3.0.35-alpine@sha256:64918ebfb847619ea5017d8fda99a4da860684a1f02e371b56ae4b686298f174"
 tsha_haproxy_container: timescale-ha-haproxy
 tsha_bind: "127.0.0.1"
 tsha_haproxy_port: "{{ papangmetrics_db_port | default(5432) }}"

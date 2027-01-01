@@ -10,7 +10,8 @@
 webmail_port: "{{ app_port | default(4810) }}"
 webmail_container_port: 80
 
-webmail_image: roundcube/roundcubemail:latest-apache
+# Épinglée : c'est l'image que `latest-apache` désignait le 01/01/2027. Monter de version : playbooks/updates/webmail.yml.
+webmail_image: "roundcube/roundcubemail:1.7.7-apache@sha256:b8aacdf414af64f9d5dd457189fbbca24421f85560a03113ccb22289cc9b595d"
 webmail_container: webmail
 webmail_data_dir: /var/lib/webmail
 

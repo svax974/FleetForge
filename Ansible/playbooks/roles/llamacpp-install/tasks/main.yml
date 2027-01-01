@@ -70,6 +70,7 @@
     owner: root
     group: root
     creates: "{{ llamacpp_releases_dir }}/llama-{{ llamacpp_version }}/llama-server"
+  register: llamacpp_unpacked
   when: not (ansible_check_mode and llamacpp_dirs is changed)
 
 - name: Point current at llama.cpp {{ llamacpp_version }}
@@ -80,7 +81,8 @@
     owner: root
     group: root
   notify: restart llamacpp instances
-  when: not (ansible_check_mode and llamacpp_dirs is changed)
+  # En `--check` une nouvelle version n'est pas déballée : un lien vers un répertoire absent échouerait.
+  when: not (ansible_check_mode and (llamacpp_dirs is changed or llamacpp_unpacked is changed))
 
 # Contrôle immédiat : une bibliothèque manquante ou une glibc trop ancienne se
 # verrait sinon au premier démarrage d'instance, en boucle de redémarrage.

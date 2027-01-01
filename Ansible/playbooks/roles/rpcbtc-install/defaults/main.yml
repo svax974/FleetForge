@@ -3,3 +3,7 @@
 # le même compte) : c'est le confinement de l'unité qui lui retire sudo, Docker et le reste de /home.
 rpcbtc_user: "{{ remote_username }}"
 rpcbtc_dir: "/home/{{ remote_username }}/bitcoin"
+
+# Version de Bitcoin Core (archive de bitcoincore.org). Changer de version arrête BRK, electrs et NBXplorer le temps du
+# redémarrage du nœud : voir playbooks/updates/bitcoin-core.yml.
+bitcoin_core_version: "31.3"

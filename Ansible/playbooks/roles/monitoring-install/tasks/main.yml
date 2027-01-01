@@ -94,7 +94,7 @@
 - name: Deploy Prometheus Docker container
   community.docker.docker_container:
     name: prometheus
-    image: prom/prometheus:latest
+    image: "{{ monitoring_prometheus_image }}"
     state: started
     restart_policy: always
     ports:

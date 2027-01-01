@@ -32,6 +32,8 @@
     mode: '0755'
   # En `--check` rien n'est téléchargé : sans cette garde la simulation s'arrête ici, avant le diff du service.
   when: not ansible_check_mode
+  # Un nouveau binaire sans redémarrage laisserait l'ancien en service, alors que `--version` annonce le nouveau.
+  notify: restart node_exporter
 
 - name: Remove node_exporter archive directory
   ansible.builtin.file:

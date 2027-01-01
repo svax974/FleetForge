@@ -92,6 +92,8 @@
     group: "{{ remote_username }}"
     mode: "0640"
   become: true
+  # En `--check` le fichier intermédiaire n'est jamais écrit : copier depuis lui échouerait.
+  when: not ansible_check_mode
   notify: restart alertmanager
 
 - name: Remove the staged Alertmanager configuration

@@ -9,10 +9,10 @@
 
 prometheus_home: "/home/{{ remote_username }}/prometheus"
 
-# Image utilisée pour la validation `promtool` avant mise en place des règles.
-# Reprend celle de `prometheus-install` ; `monitoring-install` (web3c) fige la
-# même valeur en dur. Valider avec l'image qui SERVIRA les règles est le seul
-# moyen de valider la bonne version de PromQL.
+# Image de secours pour la validation `promtool` avant mise en place des règles : le
+# rôle prend celle du conteneur `prometheus` en service, et celle-ci seulement s'il
+# n'existe pas. Valider avec l'image qui SERT les règles est le seul moyen de valider
+# la bonne version de PromQL.
 prometheus_image: "prom/prometheus:latest"
 
 # Groupes de règles chargés sur ce parc. Ne déclarer que ceux dont les

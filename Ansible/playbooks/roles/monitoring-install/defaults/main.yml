@@ -1,0 +1,4 @@
+---
+# Prometheus de la famille `monitoring`. Épinglé (le rôle prenait `latest`) : un rejeu ne doit pas être une montée de
+# version non décidée. C'est l'image que `latest` désignait le 01/01/2027. Monter de version : playbooks/updates/prometheus-monitoring.yml.
+monitoring_prometheus_image: "prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c"
