@@ -1964,8 +1964,8 @@ groups:
 {% if 'website' in prom_alert_groups %}
 
   # ── Site public statique (website-monitoring) ──────────────────────────────
-  # `ServiceDown` et `ServiceCheckFailing` (groupe services) couvrent l'absence de réponse et l'ALTÉRATION d'une page : le site est
-  # servi par Cloudflare Pages, les proxies le lisent du dehors et le comparent à ce qui a été construit (sonde « contenu de … »).
+  # `ServiceDown` et `ServiceCheckFailing` (groupe services) couvrent l'absence de réponse et une page différente de la liste
+  # d'empreintes publiée avec le site (sondes « contenu de … » et « empreintes publiées »), lue du dehors par les proxies.
   # Contrôle : `count(website_release_info)` = nombre de proxies.
   - name: website
     rules:
@@ -1975,9 +1975,9 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Les proxies n'attendent pas la même version du site"
+          summary: "Les proxies ne lisent pas la même version du site"
           description: >-
-            Un déploiement s'est arrêté avant de mettre à jour toutes les sondes : l'une compare le site à une version dépassée. Rejouer deploy-website.yml.
+            Cloudflare sert deux versions selon l'endroit, ou l'un des proxies ne lit plus la liste d'empreintes. Republier le site (`deploy.sh`).
 {% endif %}
 {% if 'dmarc' in prom_alert_groups %}
 

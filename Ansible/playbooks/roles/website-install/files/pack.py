@@ -7,10 +7,12 @@
 
     pack.py <dossier dist> <dossier de sortie>
 
-Écrit `site.tar.gz` et `manifest.sha256` (une ligne « empreinte  chemin » par fichier), et imprime l'identifiant : le même contenu donne le même
+Écrit `site.tar.gz` et `manifest.sha256` (une ligne « empreinte  chemin » par fichier), la même liste dans le site sous `pages.sha256` (lue par
+les sondes de website-monitoring), et imprime l'identifiant : le même contenu donne le même
 identifiant sur tout poste, donc un déploiement sans changement ne crée pas de version. Refuse tout ce qui n'est pas un
 fichier ordinaire (un lien symbolique livrerait un fichier du poste) et tout nom hors d'un alphabet simple.
 
+`deploy.sh` du projet du site publie sans FleetForge : son `scripts/release.mjs` écrit la même liste, changer les deux ensemble.
 L'archive est la copie de secours gardée sur le poste (restore-website.yml), les empreintes servent à vérifier ce que l'hébergeur sert.
 """
 
@@ -24,6 +26,7 @@ import time
 
 SAFE_NAME = re.compile(r"[A-Za-z0-9._/@-]+")
 IGNORED = {".DS_Store"}
+LIST = "pages.sha256"
 # Cloudflare retire ces marqueurs en servant la page : l'empreinte est celle de la page sans eux (de même dans website-metrics.py).
 MARKERS = (b"<!--email_off-->", b"<!--/email_off-->")
 
@@ -39,7 +42,7 @@ def main() -> int:
     entries = []
     for path in sorted(dist.rglob("*"), key=lambda item: item.relative_to(dist).as_posix()):
         name = path.relative_to(dist).as_posix()
-        if path.name in IGNORED:
+        if path.name in IGNORED or name == LIST:
             continue
         if path.is_symlink() or not (path.is_file() or path.is_dir()) or not SAFE_NAME.fullmatch(name):
             print(f"refusé : {name}", file=sys.stderr)
@@ -51,6 +54,9 @@ def main() -> int:
         print("refusé : pas d'index.html", file=sys.stderr)
         return 1
     manifest = "\n".join(lines) + "\n"
+    (dist / LIST).unlink(missing_ok=True)
+    (dist / LIST).write_text(manifest)
+    entries.append((LIST, dist / LIST))
 
     out.mkdir(parents=True, exist_ok=True)
     packed_at = int(time.time())

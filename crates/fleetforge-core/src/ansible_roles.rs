@@ -310,7 +310,7 @@ fn get_role_metadata(name: &str) -> (String, String) {
 
         // WordPress
         "website-install" => ("Publication site public".into(), "Construit et contrôle le site statique sur le poste, le publie sur Cloudflare Pages (projet créé s'il manque), compare ce qui est servi, déplace le nom public avec retour automatique, archive la version.".into()),
-        "website-monitoring" => ("Supervision site public".into(), "Depuis chaque proxy, lit le site comme un visiteur, compare son contenu à ce qui a été construit et sonde la redirection du domaine nu.".into()),
+        "website-monitoring" => ("Supervision site public".into(), "Depuis chaque proxy, lit le site comme un visiteur, compare son contenu à la liste d'empreintes publiée avec lui et sonde la redirection du domaine nu.".into()),
         "website-remove" => ("Suppression site public".into(), "Détache le nom public de Cloudflare Pages, retire son DNS, la sonde et le vhost ; projet conservé.".into()),
         "website-purge" => ("Purge site public".into(), "Retire tout : projet Cloudflare Pages, sonde, vhost, empreintes, ancienne copie des proxies et certificat du domaine nu.".into()),
         "website-restore" => ("Restauration site public".into(), "Republie une version archivée sur le poste, après avoir vérifié que son contenu correspond à son identifiant.".into()),

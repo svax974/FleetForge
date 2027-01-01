@@ -31,6 +31,8 @@ PACK = ROLES / "website-install" / "files" / "pack.py"
 COLLECTOR = ROLES / "website-monitoring" / "files" / "website-metrics.py"
 NAME = "www.example.org"
 TARGET = "site-x1.pages.dev"
+# Le projet du site publie aussi sans FleetForge (deploy.sh) : sa liste d'empreintes doit être la même, sinon les sondes sonnent.
+SITE_RELEASE = pathlib.Path(os.environ.get("WEBSITE_WORKSPACE") or pathlib.Path.home() / "Dev/Apps/web3c-site") / "scripts" / "release.mjs"
 FORMER = {"id": "rec1", "type": "CNAME", "name": NAME, "content": "proxy.example.org", "proxied": False}
 
 
@@ -68,6 +70,28 @@ class Packing(unittest.TestCase):
             tar.extractall(self.tmp / "again", filter="data")
         self.assertEqual(first, self.pack("b", self.tmp / "again").stdout)
 
+    def test_the_published_list_is_the_manifest_and_does_not_count_itself(self) -> None:
+        first = self.pack("a").stdout
+        self.assertEqual((self.dist / "pages.sha256").read_bytes(), (self.tmp / "a" / "manifest.sha256").read_bytes())
+        (self.dist / "pages.sha256").write_text("périmée")
+        self.assertEqual(first, self.pack("b").stdout)
+        self.assertEqual((self.dist / "pages.sha256").read_bytes(), (self.tmp / "b" / "manifest.sha256").read_bytes())
+        with tarfile.open(self.tmp / "b" / "site.tar.gz") as tar:
+            self.assertEqual(tar.getnames().count("pages.sha256"), 1)
+
+    @unittest.skipUnless(shutil.which("node") and SITE_RELEASE.exists(), "projet du site absent")
+    def test_the_site_project_writes_the_same_list(self) -> None:
+        for name in ("app/privacy.en.html", "app/Liste.m3u", "_headers", "404.html", "a-b/index.html", "a/index.html"):
+            (self.dist / name).parent.mkdir(exist_ok=True)
+            (self.dist / name).write_text(f"<body><!--email_off-->é {name}<!--/email_off--></body>")
+        expected = self.pack().stdout
+        listed = (self.dist / "pages.sha256").read_bytes()
+        (self.tmp / "scripts").mkdir()
+        shutil.copy(SITE_RELEASE, self.tmp / "scripts" / "release.mjs")
+        done = subprocess.run(["node", self.tmp / "scripts" / "release.mjs", "write"], capture_output=True, text=True)
+        self.assertEqual((done.stderr, done.stdout), ("", expected))
+        self.assertEqual((self.dist / "pages.sha256").read_bytes(), listed)
+
     def test_the_markers_cloudflare_removes_do_not_count(self) -> None:
         plain = self.pack("a").stdout
         (self.dist / "index.html").write_text("<!--email_off--><h1>Accueil</h1><!--/email_off-->")
@@ -93,7 +117,7 @@ class Packing(unittest.TestCase):
         for hidden in ("_headers", "_redirects", "404.html"):
             (self.dist / hidden).write_text("x")
         release = self.pack().stdout.strip()
-        found, served = load_collector().read_manifest(str(self.tmp / "out" / "manifest.sha256"))
+        found, served = load_collector().parse_list((self.dist / "pages.sha256").read_bytes())
         self.assertEqual(found, release)
         self.assertEqual(sorted(served), ["/", "/app/list.m3u", "/app/privacy.en", "/en/"])
         self.assertEqual(served["/app/privacy.en"], hashlib.sha256(b"p").hexdigest())
@@ -132,20 +156,28 @@ class Collector(unittest.TestCase):
     def test_down_altered_and_intact_are_told_apart(self) -> None:
         started = time.monotonic()
         code, out = self.run_with(
-            {"/": (200, "index.html"), "/en/": (200, "altéré"), "/ferme/": (403, ""), "/ancien.html": (308, ""), "/lent/": (200, "lent")},
-            str(self.manifest), *[part for path in ("/", "/en/", "/ferme/", "/ancien.html", "/lent/") for part in (path, "-", NAME, path)],
+            {"/pages.sha256": (200, self.manifest.read_text()), "/": (200, "index.html"), "/en/": (200, "altéré"), "/ferme/": (403, ""),
+             "/ancien.html": (308, ""), "/lent/": (200, "lent"), "/ajout/": (200, "absente de la liste")},
+            NAME, *[part for path in ("/", "/en/", "/ferme/", "/ancien.html", "/lent/", "/ajout/") for part in (path, "-", NAME, path)],
             'nu "x"', "192.0.2.1", "example.org", "/")
         self.assertLess(time.monotonic() - started, 8, "une lecture muette retient le relevé")
         self.assertEqual(code, 0)
         self.assertEqual(
             sorted(line for line in out.splitlines() if line.startswith("service_check_up")),
             sorted(f'service_check_up{{service="website",check="{name}"}} {up}' for name, up in (
+                ("empreintes publiées", 1), ("/ajout/", 1), ("contenu de /ajout/", 0),
                 ("/", 1), ("contenu de /", 1), ("/en/", 1), ("contenu de /en/", 0), ("/ferme/", 0), ("/ancien.html", 1), ("/lent/", 0),
                 # Adresse imposée : c'est la redirection d'un proxy, pas une page du site.
                 ("nu x", 1))))
 
-    def test_without_fingerprints_the_release_is_unknown(self) -> None:
-        self.assertIn('website_release_info{release="inconnue"} 1', self.run_with({}, str(self.tmp / "absent"))[1])
+    def test_without_a_list_nothing_is_compared_and_it_shows(self) -> None:
+        for answer in ((404, "<h1>Introuvable</h1>"), (200, "<h1>Accueil</h1>"), (200, ""), (0, ""), (200, "lent")):
+            with self.subTest(answer):
+                out = self.run_with({"/pages.sha256": answer, "/": (200, "index.html")}, NAME, "/", "-", NAME, "/")[1]
+                self.assertIn('website_release_info{release="inconnue"} 1', out)
+                self.assertIn('check="empreintes publiées"} 0', out)
+                self.assertIn('check="/"} 1', out)
+                self.assertNotIn("contenu de", out)
 
     def test_all_names_every_difference(self) -> None:
         code, out = self.run_with({"/": (200, "index.html"), "/en/": (200, "en/index.html")}, "--all", str(self.manifest), NAME)

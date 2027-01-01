@@ -1,48 +1,12 @@
 ---
 # Supervision du site public. Il est hébergé hors du parc : ce sont les PROXIES, deux points de vue extérieurs, qui le lisent comme un
-# visiteur. `service_up{service="website"}`, une sonde par page, et la comparaison du contenu à ce qui a été construit.
+# visiteur. `service_up{service="website"}`, une sonde par page, et la comparaison du contenu à la liste d'empreintes que le site publie.
 # Cible Prometheus et ouverture ufw du scrape (9110) : celles de `svcprobe-install`.
 #   ./play.sh <parc> deploy-website.yml --tags monitoring
 - name: Ensure the shared probe is installed
   ansible.builtin.include_role:
     name: svcprobe-install
     public: true
-  tags: [monitoring]
-
-- name: Create the directory of the expected fingerprints
-  ansible.builtin.file:
-    path: "{{ webmon_manifest | dirname }}"
-    state: directory
-    owner: root
-    group: root
-    mode: "0755"
-  become: true
-  tags: [monitoring]
-
-# Connues seulement quand le site vient d'être publié : un rejeu `--tags monitoring` garde celles qui sont en place.
-- name: Write the expected fingerprints
-  ansible.builtin.copy:
-    content: "{{ hostvars[website_entry].website_manifest }}"
-    dest: "{{ webmon_manifest }}"
-    owner: root
-    group: root
-    mode: "0644"
-  become: true
-  when: hostvars[website_entry].website_manifest is defined
-  tags: [monitoring]
-
-- name: Look for the expected fingerprints
-  ansible.builtin.stat:
-    path: "{{ webmon_manifest }}"
-  register: webmon_manifest_stat
-  tags: [monitoring]
-
-- name: Refuse a probe that could not compare the content
-  ansible.builtin.assert:
-    that: webmon_manifest_stat.stat.exists
-    fail_msg: "Aucune empreinte sur {{ inventory_hostname }} ({{ webmon_manifest }}) : jouer deploy-website.yml en entier, sans --tags."
-    quiet: true
-  when: not ansible_check_mode
   tags: [monitoring]
 
 - name: Deploy the site metric collector
@@ -65,10 +29,12 @@
   become: true
   tags: [monitoring]
 
-- name: Remove the collector of the former hosting
+# Collecteur de l'ancien hébergement, et empreintes déposées ici par le poste avant que le site ne publie les siennes (01/01/2027).
+- name: Remove what the probe no longer reads
   ansible.builtin.file:
-    path: "{{ svcprobe_lib_dir }}/website-metrics.sh"
+    path: "{{ item }}"
     state: absent
+  loop: ["{{ svcprobe_lib_dir }}/website-metrics.sh", /var/lib/website/pages.sha256]
   become: true
   tags: [monitoring]
 

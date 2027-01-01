@@ -414,7 +414,8 @@ Site statique (famille `website`, `Ansible/README.md`), servi par Cloudflare Pag
 sauvegarde du 30/12 dans `Ansible/backups/wordpress/`). Historique : dépôt privé du parc.
 
 - **Téléphone de l'éditeur** : mention obligatoire ABSENTE (mise en ligne par dérogation du propriétaire,
-  `website_allow_incomplete_legal=true`). Le renseigner dans `src/company.ts` puis `deploy-website.yml` sans dérogation.
+  `website_allow_incomplete_legal=true`, et d'office dans `deploy.sh` du site). Le renseigner dans `src/company.ts`, puis `./deploy.sh`, et retirer la dérogation des deux.
+- **Premier `./deploy.sh` lancé depuis AgentHub** : à constater (les sondes « contenu de … » et « empreintes publiées » restent à 1 après une publication).
 - **Relecture** des textes et des coordonnées des hébergeurs. La refonte y prend des engagements à tenir : contrat de sous-traitance
   (RGPD, art. 28) si la tâche touche à des données personnelles, journal transmis au client, suppression en fin de mission.
 - **Retrait de l'ancien hébergement** (solution de secours sur les proxies), à partir de mi-janvier 2027 si aucune sonde du site n'a sonné : `server` du nom public et `/apps/` dans `www.conf`,
