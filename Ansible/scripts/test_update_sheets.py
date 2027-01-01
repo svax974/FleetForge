@@ -23,7 +23,7 @@ FAMILIES_RS = os.path.join(os.path.dirname(ANSIBLE), "crates/fleetforge-core/src
 RO_GATE = os.path.join(PLAYBOOKS, "roles/readonly-user-install/files/ro-gate.py")
 
 FIELDS = {"id", "label", "roles", "pin", "upstream", "tag", "probe", "apply", "order", "after", "cuts", "data", "line", "rollback",
-          "hold", "health", "notes"}
+          "hold", "health", "attended", "notes"}
 UPSTREAM = {"github_release": "repo", "github_tags": "repo", "docker": "image", "crates": "crate", "npm": "package",
             "endoflife": "product", "apt": None, "none": None}
 ID = r"[a-z0-9][a-z0-9-]{0,47}"
@@ -134,6 +134,12 @@ def problems(name, sheet):
     if data is not None:
         need(set(data) == {"backup"}, "data : { backup: <série sans étiquettes> | null }")
         need(data.get("backup") is None or re.fullmatch(r"[A-Za-z_:][A-Za-z0-9_:]{0,120}", str(data["backup"])), "data.backup")
+    attended = sheet.get("attended")
+    if attended is not None:
+        need(probe.get("kind") == "os" and isinstance(attended, dict), "attended : la fiche du système seulement")
+        for role, why in attended.items():
+            need(role in families(), f"attended : famille inconnue {role}")
+            need(isinstance(why, str) and 0 < len(why.strip()) and len(why) <= MAX_TEXT, f"attended.{role} : la raison")
     health = sheet.get("health")
     if health is not None:
         match(health.get("http"), r"\d{2,5}", "health.http")

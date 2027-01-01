@@ -8,6 +8,10 @@ apply: { playbook: update-os.yml, vars: { update_os_scope: all, update_os_reboot
 order: 10
 cuts: short
 rollback: none
+# La bascule part seule après une trentaine de secondes d'absence (TimescaleServerDown, tsha) : ni redémarrage, ni relance de Docker sans personne.
+attended:
+  timescaledb: "l'arrêt du primaire fait promouvoir le réplica : le réplica d'abord, puis l'autre serveur une fois revenu en réplication"
+  pgpool: "l'arrêt du primaire fait promouvoir le réplica : le réplica d'abord, puis l'autre serveur une fois revenu en réplication"
 notes: >-
   Pas de retour arrière : un paquet ne se redescend pas proprement. Jamais de montée de version du système, ni de montée majeure d'un
   paquet tiers (Docker, Node, MongoDB) : elles sont nommées et laissées. Une mise à jour de Docker relance tous les conteneurs de la machine.

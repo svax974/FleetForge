@@ -55,6 +55,7 @@ scripts). Ce qui vient d'apt est couvert par la fiche `os` et `update-os.yml`. L
 | `rollback` | `pin` : remettre l'ancienne épingle et rejouer suffit à revenir. `none` : pas de retour, donc jamais automatique (sauf `os`) |
 | `hold` | la raison pour laquelle personne ne doit la poser à la place de l'exploitant ; absent = aucune |
 | `health` | `{ http, path }` : la page qui dit que le service est revenu |
+| `attended` | fiche `os` seulement, `{ famille: raison }` : ces machines ne redémarrent jamais sans personne. Le hub y pose les correctifs de sécurité, sans redémarrage, et laisse le reste à planifier |
 | `notes` | ce qu'il faut savoir avant de la poser |
 
 **Automatique** = un retour arrière, pas de `hold`, et pas de données sans sauvegarde. Dans le doute, `hold` avec la raison.
