@@ -3373,16 +3373,40 @@ class PublicLocationsGuardTests(unittest.TestCase):
                                                                WELL_KNOWN_CLOSED, {"path": prefix, "priority": True}])
                 self.assertEqual(code, 0, out[-2000:])
 
+    @staticmethod
+    def gateway_entries(listing):
+        """Passerelles d'un `ansible-inventory --list` : tout membre du groupe (un renommage reste contrôlé), et l'ancien nom hors du groupe."""
+        hostvars = listing["_meta"]["hostvars"]
+        names = set(listing.get("fleetforge_gateways", {}).get("hosts", [])) | ({"fleetforge-gateway"} & set(hostvars))
+        return {name: hostvars.get(name, {}) for name in sorted(names)}
+
+    def test_a_renamed_or_ungrouped_gateway_is_still_found_in_the_inventory(self):
+        for label, listing, expected in (
+                ("none", {"_meta": {"hostvars": {"infra1": {}}}}, []),
+                ("empty group", {"_meta": {"hostvars": {}}, "fleetforge_gateways": {}}, []),
+                ("renamed", {"_meta": {"hostvars": {"gw2": {"a": 1}}}, "fleetforge_gateways": {"hosts": ["gw2"]}}, ["gw2"]),
+                ("no variable", {"_meta": {"hostvars": {}}, "fleetforge_gateways": {"hosts": ["gw2"]}}, ["gw2"]),
+                ("out of the group", {"_meta": {"hostvars": {"fleetforge-gateway": {}}}}, ["fleetforge-gateway"])):
+            with self.subTest(label):
+                self.assertEqual(list(self.gateway_entries(listing)), expected)
+
     def test_the_real_web3c_gateway_entry_passes_the_guard_and_the_rendered_vhost_check_with_its_literal_regexes(self):
-        # L'entrée RÉELLE de l'inventaire privé (jamais affichée : ansible-inventory ne déchiffre rien) contre la liste blanche exacte.
+        # Les entrées RÉELLES de l'inventaire privé (jamais affichées : ansible-inventory ne déchiffre rien) contre la liste blanche
+        # exacte. Un parc sans passerelle (web3c depuis le 16/12/2026) n'a rien à contrôler ; un inventaire ILLISIBLE, lui, saute.
         inventory = os.path.join(os.path.dirname(PLAYBOOKS), "inventories", "web3c_inventory.yml")
         if not os.path.isfile(inventory):
             self.skipTest("inventaire privé absent (.private)")
-        run = subprocess.run(["ansible-inventory", "-i", inventory, "--host", "fleetforge-gateway"], capture_output=True, text=True,
+        run = subprocess.run(["ansible-inventory", "-i", inventory, "--list"], capture_output=True, text=True,
                              cwd=os.path.dirname(PLAYBOOKS), timeout=120)
         if run.returncode != 0:
             self.skipTest("ansible-inventory ne lit pas l'inventaire privé ici")
-        locations = json.loads(run.stdout)["webapp_vhost_locations"]
+        listing = json.loads(run.stdout)
+        self.assertGreater(len(listing["_meta"]["hostvars"]), 0, "inventaire lu mais vide : rien ne serait contrôlé")
+        for name, entry in self.gateway_entries(listing).items():
+            with self.subTest(name):
+                self.check_real_gateway(entry["webapp_vhost_locations"])
+
+    def check_real_gateway(self, locations):
         public = [l for l in locations if l.get("mode") == "public"]
         self.assertEqual(sorted(l["path"] for l in public), sorted(check.PUBLIC_LOCATIONS), "exactement les cinq regex de la liste blanche")
         guard = yaml.safe_load(_text(os.path.join(ROLES, "fleetforge-install", "tasks", "gateway-guard.yml")))
@@ -7781,16 +7805,16 @@ class AopRolloutSafetyTests(unittest.TestCase):
         self.assertEqual(self.script_counts([old])["success"], 0)
 
     def test_the_awk_part_gives_the_same_counts_under_mawk_and_gnu_date_in_a_container_without_network(self):
-        image = "flutter-termux-builder:ubuntu24.04"
+        image = "ubuntu:24.04"  # image officielle, architecture de ce poste : mawk et GNU date y sont les mêmes
         if not shutil.which("docker") or subprocess.run(["docker", "image", "inspect", image], capture_output=True).returncode != 0:
-            self.skipTest("docker ou l'image ubuntu 24.04 (mawk, GNU date, dash) absents")
+            self.skipTest("docker ou l'image ubuntu:24.04 (mawk, GNU date, dash) absents : `docker pull ubuntu:24.04`")
         lines = list(self.forged_lines().values()) + [self.log_line(minutes_ago=m) for m in range(1, 4)] + [
             self.log_line(verify="NONE", untrusted=1, status=200), self.log_line(minutes_ago=60 * 30)]
         expected = self.script_counts(lines)
         logdir = os.path.join(self.dir, "scriptlog")
         task = self.tasks("evidence.yml", EVIDENCE_TASKS[:1])[0]
         run = subprocess.run(
-            ["docker", "run", "--rm", "--network", "none", "--pull", "never", "--platform", "linux/amd64", "-v", f"{logdir}:/log:ro",
+            ["docker", "run", "--rm", "--network", "none", "--pull", "never", "-v", f"{logdir}:/log:ro",
              "-e", f"AOP_NAME={self.NAME}", "-e", "AOP_HOURS=24", "-e", "AOP_LOG_DIR=/log", "--entrypoint", "sh", image,
              "-c", task["ansible.builtin.shell"]["cmd"]], capture_output=True, text=True, timeout=300)
         self.assertEqual(run.returncode, 0, run.stderr[-800:])
