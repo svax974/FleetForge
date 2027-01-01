@@ -7,7 +7,11 @@
 #
 # Empreinte (sha256) de chaque dump : écrite dans la table `backup_digest` de la base `postgres` de CE serveur, que la
 # réplication copie sur le second. La destination ne la détient pas : elle ne peut pas remplacer un dump sans que
-# timescaledb-restore.sh le voie. Elle est aussi écrite dans le journal.
+# timescaledb-restore.sh le voie. Elle est aussi écrite dans le journal. C'est celle du fichier déposé.
+{% if tsdb_backup_encrypt_recipient | length > 0 %}
+# CHIFFRÉ : pg_dump | gzip | age -r <destinataire de l'opérateur>. Aucun repli en clair : `age` absent ou en échec, le
+# dump échoue.
+{% endif %}
 set -euo pipefail
 
 BACKUP_NAME="papangmetrics-timescale"
@@ -26,6 +30,15 @@ DEST="{{ tsdb_backup_dest_user }}@{{ tsdb_backup_dest_addr }}"
 DEST_PORT="{{ tsdb_backup_dest_port }}"
 SSH_OPTS=(-p "${DEST_PORT}" -i "${SSH_KEY}" -o IdentitiesOnly=yes -o BatchMode=yes \
           -o ServerAliveInterval=60 -o ServerAliveCountMax=10)
+
+{% if tsdb_backup_encrypt_recipient | length > 0 %}
+RECIPIENT="{{ tsdb_backup_encrypt_recipient }}"
+SUFFIX=".sql.gz.age"
+pack() { gzip | age -r "${RECIPIENT}"; }
+{% else %}
+SUFFIX=".sql.gz"
+pack() { gzip; }
+{% endif %}
 
 log() { echo "$(date -Iseconds) $*"; }
 
@@ -108,6 +121,10 @@ if [ "${LAST_TS}" != "0" ] && [ "${INTERVAL_DAYS}" -gt 0 ]; then
   fi
 fi
 
+{% if tsdb_backup_encrypt_recipient | length > 0 %}
+command -v age >/dev/null 2>&1 || fail "age introuvable : chiffrement exigé, aucun dump en clair."
+
+{% endif %}
 # ── Contrôle de place (et de joignabilité) ─────────────────────────────────
 FREE_KB="$(gate free-kb)" || fail "Destination injoignable ou passerelle en refus."
 case "${FREE_KB}" in ''|*[!0-9]*) fail "Espace libre illisible sur la destination (« ${FREE_KB} »)." ;; esac
@@ -116,15 +133,15 @@ if [ "${FREE_KB}" -lt $(( MIN_FREE_GB * 1024 * 1024 )) ]; then
 fi
 
 # ── Dump ───────────────────────────────────────────────────────────────────
-OUT="${DB}-$(date +%Y-%m-%dT%H%M%S).sql.gz"
+OUT="${DB}-$(date +%Y-%m-%dT%H%M%S)${SUFFIX}"
 log "Dump de ${DB} → ${OUT}"
 
 # L'empreinte est calculée au passage, sur ce qui part (tube nommé : rien ne transite par le disque).
 mkfifo -m 600 "${WORK}/fifo"
 sha256sum < "${WORK}/fifo" > "${WORK}/sum" &
 SUM_PID=$!
-# `set -o pipefail` déjà actif : une erreur de pg_dump, de gzip ou de l'écriture distante fait échouer le pipeline.
-if ! docker exec "${CONTAINER}" pg_dump -U "${DB_USER}" -d "${DB}" | gzip | tee "${WORK}/fifo" | gate_put "${OUT}"; then
+# `set -o pipefail` déjà actif : une erreur de pg_dump, de la compression, du chiffrement ou de l'écriture distante fait échouer le pipeline.
+if ! docker exec "${CONTAINER}" pg_dump -U "${DB_USER}" -d "${DB}" | pack | tee "${WORK}/fifo" | gate_put "${OUT}"; then
   gate abort "${OUT}" || true
   fail "Échec du dump."
 fi
@@ -138,7 +155,7 @@ sql postgres "CREATE TABLE IF NOT EXISTS backup_digest (name text PRIMARY KEY, s
   DELETE FROM backup_digest WHERE created_at < now() - interval '1 year';" \
   || { gate abort "${OUT}" || true; fail "Empreinte non enregistrée : dump abandonné."; }
 
-# La passerelle contrôle le `.tmp` (flux gzip complet et non vide), le rend visible, élague, puis enregistre le succès
+# La passerelle contrôle le `.tmp` ({{ 'fichier age complet' if tsdb_backup_encrypt_recipient | length > 0 else 'flux gzip complet et non vide' }}), le rend visible, élague, puis enregistre le succès
 # avec SON horloge.
 SIZE_BYTES="$(gate commit "${OUT}")" || { gate abort "${OUT}" || true; fail "Dump refusé par la destination."; }
 case "${SIZE_BYTES}" in ''|*[!0-9]*) SIZE_BYTES=0 ;; esac

@@ -872,8 +872,11 @@ class TimescaleScriptTests(unittest.TestCase):
         PostgresScriptTests.setUp(self)
         self.assertIn("backup_digest", TSDB_DOCKER_STUB)
         self.stub("docker", TSDB_DOCKER_STUB)
+        self.render_scripts()
+
+    def render_scripts(self, recipient=""):
         variables = dict(
-            tsdb_db="appdb", tsdb_user="app", tsdb_container="app_timescale", tsdb_dir=self.tmp,
+            tsdb_backup_encrypt_recipient=recipient, remote_username="srvc", tsdb_db="appdb", tsdb_user="app", tsdb_container="app_timescale", tsdb_dir=self.tmp,
             tsdb_backup_dest_host="backup-app", tsdb_backup_dest_user="dbbackup", tsdb_backup_dest_addr="192.0.2.5",
             tsdb_backup_dest_port=22, tsdb_backup_dest_dir="/home/dbbackup/backups/app", tsdb_backup_interval_days=0,
             tsdb_backup_min_free_gb=0, tsdb_backup_ssh_key_path="/nonexistent/key", tsdb_restore_space_factor=2,
@@ -992,6 +995,38 @@ class TimescaleScriptTests(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("INTACTE", done.stderr.decode())
         self.assertNotIn("RENAME", self.docker_log())
+
+
+    def test_an_encrypted_dump_is_restored_only_with_the_operator_key(self):
+        self.render_scripts(RECIPIENT)
+        done = self.backup()
+        self.assertEqual(done.returncode, 0, done.stdout.decode() + done.stderr.decode())
+        (name,) = self.dumps()
+        self.assertTrue(name.endswith(".sql.gz.age"))
+        with open(self.path(name), "rb") as f:
+            content = f.read()
+        self.assertTrue(content.startswith(b"age-encryption.org/v1\n"))
+        self.assertNotIn(b"FIXTURE-PLAINTEXT-MARKER", content)
+        # The recorded digest is that of the file on the destination: comparable without the key.
+        self.assertEqual(self.restore("--digest").stdout.decode(), f"{name} {hashlib.sha256(content).hexdigest()}\n")
+        for wrong in (b"", b"not a key\n", OTHER_IDENTITY.encode()):
+            for mode in ("--verify", "--yes"):
+                with self.subTest(key=wrong[:12], mode=mode):
+                    self.assertNotEqual(self.run_script("restore.sh", mode, stdin=wrong).returncode, 0)
+        self.assert_live_database_untouched()
+        done = self.run_script("restore.sh", "--yes", stdin=IDENTITY.encode())
+        self.assertEqual(done.returncode, 0, done.stdout.decode() + done.stderr.decode())
+        with open(os.path.join(self.log, "restored.sql")) as f:
+            self.assertEqual(f.read(), FIXTURE_SQL)
+        self.assertNotIn(b"AGE-SECRET-KEY", done.stdout + done.stderr + self.docker_log().encode())
+
+    def test_encryption_requested_without_age_fails_closed(self):
+        self.render_scripts(RECIPIENT)
+        os.unlink(os.path.join(self.bin, "age"))
+        done = self.backup()
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("age introuvable", done.stdout.decode())
+        self.assertEqual(self.dumps(), [])
 
 
 class SyncScriptTests(unittest.TestCase):

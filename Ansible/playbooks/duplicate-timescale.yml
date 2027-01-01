@@ -64,6 +64,10 @@
         fail_msg: "remote_username, papangmetrics_db, papangmetrics_user : noms simples attendus."
         quiet: true
 
+    - name: Clé de l'opérateur pour un dump chiffré
+      ansible.builtin.include_tasks: lib/timescale-restore-key.yml
+      when: (confirm | default('')) == 'yes'
+
     - name: Refuser une cible qui planifie ses propres dumps
       ansible.builtin.assert:
         that: >-
@@ -173,28 +177,10 @@
       when: (confirm | default('')) == 'yes'
 
     - name: Restaurer le dump le plus récent
-      ansible.builtin.shell:
-        cmd: >-
-          /home/{{ remote_username | quote }}/papangmetrics-db/timescaledb-restore.sh --yes
-          --file {{ tsdb_dump_digest.stdout.split()[0] | quote }}
-          --sha256 {{ tsdb_dump_digest.stdout.split()[1] | quote }}
-          > /home/{{ remote_username | quote }}/papangmetrics-db/restore.log 2>&1
-        executable: /bin/bash
-      async: 21600
-      poll: 60
-      changed_when: true
+      ansible.builtin.include_tasks: lib/timescale-restore.yml
+      vars:
+        restore_args: "{{ ['--file', tsdb_dump_digest.stdout.split()[0], '--sha256', tsdb_dump_digest.stdout.split()[1]] }}"
       when: (confirm | default('')) == 'yes'
-
-    - name: Journal de restauration
-      ansible.builtin.command: "tail -n 25 /home/{{ remote_username | quote }}/papangmetrics-db/restore.log"
-      changed_when: false
-      register: tsdb_restore_log
-      when: (confirm | default('')) == 'yes'
-
-    - name: Afficher le journal
-      ansible.builtin.debug:
-        var: tsdb_restore_log.stdout_lines
-      when: tsdb_restore_log is not skipped
 
 # ── 4. Comparaison source / cible ────────────────────────────────────────────
 - name: Comparaison des deux bases

@@ -1,0 +1,17 @@
+---
+# Dumps chiffrés (age) : la restauration a besoin de la clé privée de l'opérateur, prise dans l'environnement du poste qui
+# lance le playbook et vérifiée AVANT tout arrêt de service :
+#
+#   BACKUP_AGE_IDENTITY="$(age -d ~/.config/fleetforge/backup-key.age)" ./play.sh <parc> <playbook> …
+- name: Check the operator key is at hand before anything stops
+  ansible.builtin.assert:
+    that: >-
+      tsdb_backup_encrypt_recipient | default(backup_encrypt_recipient | default('')) | length == 0
+      or (dump is defined and dump is match('.*[.]sql[.]gz(?!(?s:.))'))
+      or 'AGE-SECRET-' ~ 'KEY-1' in lookup('ansible.builtin.env', 'BACKUP_AGE_IDENTITY', default='')
+    fail_msg: >-
+      Les dumps sont chiffrés : lancer avec BACKUP_AGE_IDENTITY="$(age -d ~/.config/fleetforge/backup-key.age)", ou viser un
+      dump en clair d'avant le chiffrement (-e dump=<nom>.sql.gz). Rien n'a été arrêté.
+    quiet: true
+  run_once: true
+  no_log: false

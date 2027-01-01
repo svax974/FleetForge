@@ -15,8 +15,13 @@
 #   … --file <nom> --sha256 <empreinte>
 # ou, en connaissance de cause (dump d'avant les empreintes, deux serveurs perdus) : --unverified.
 #
+# Sauvegarde chiffrée (`.age`), pour --verify et --yes : la clé PRIVÉE de l'opérateur arrive sur l'ENTRÉE STANDARD, depuis
+# son poste, et n'est jamais écrite sur cette machine (gardée en mémoire, passée à age par un tube) :
+#   age -d ~/.config/fleetforge/backup-key.age | ssh -p <port> {{ remote_username }}@<cette machine> \
+#     '{{ tsdb_dir }}/timescaledb-restore.sh --verify'
+#
 # `--yes`, dans l'ordre — la base vivante n'est JAMAIS supprimée :
-#   1. relecture COMPLÈTE (gzip, ligne finale du dump, empreinte) ;
+#   1. relecture COMPLÈTE (empreinte, déchiffrement, gzip, ligne finale du dump) ;
 #   2. chargement dans une base À CÔTÉ (`<base>_restore`), ON_ERROR_STOP=1, entre timescaledb_pre_restore() et
 #      timescaledb_post_restore() : une erreur arrête tout, base vivante intacte ;
 #   3. ce qui a été chargé a la même empreinte que ce qui a été relu ;
@@ -78,12 +83,33 @@ gate() { ssh -n "${SSH_OPTS[@]}" "${DEST}" "$@"; }
 umask 077
 WORK="$(mktemp -d "$(dirname "$(readlink -f "$0")")/.restore.XXXXXX")"
 SWAPPING=no
+IDENTITY=""
 cleanup() {
+  IDENTITY=""
   rm -rf "${WORK}"
   # Échange interrompu : la base vivante ne reste pas fermée aux connexions.
   if [ "${SWAPPING}" = yes ]; then sql "ALTER DATABASE \"${DB}\" WITH ALLOW_CONNECTIONS true;" || true; fi
 }
 trap cleanup EXIT
+
+# Clé age de l'opérateur, lue sur l'entrée standard, gardée en mémoire (jamais dans un fichier ni dans les arguments d'un
+# processus : `printf` est une commande interne du shell). Aucun autre appel ne lit l'entrée standard (`ssh -n`, </dev/null).
+read_identity() {
+  [ -t 0 ] && die "sauvegarde chiffrée : la clé age de l'opérateur est attendue sur l'entrée standard (voir l'en-tête)."
+  IDENTITY="$(cat)"
+  case "${IDENTITY}" in
+    *AGE-SECRET-KEY-1*) ;;
+    *) IDENTITY=""; die "entrée standard : aucune identité age (ligne AGE-SECRET-KEY-1…)." ;;
+  esac
+}
+
+# SQL du dump copié ici. Le nom décide : un `.age` en clair, ou l'inverse, échoue.
+unpack() {
+  case "${DUMP_NAME}" in
+    *.age) age -d -i <(printf '%s\n' "${IDENTITY}") < "${DUMP}" | gunzip -c ;;
+    *)     gunzip -c "${DUMP}" ;;
+  esac
+}
 
 recorded_digest() {
   [ "$(sql "SELECT to_regclass('public.backup_digest') IS NOT NULL;")" = "t" ] || return 0
@@ -95,8 +121,8 @@ LISTING="$(gate list | LC_ALL=C tr -cd '\11\12\40-\176')" || die "destination in
 
 # Le nom part dans une requête SQL et sur une ligne de commande : même contrôle qu'il soit donné ou lu sur la destination.
 check_name() {
-  [[ "$1" =~ ^[A-Za-z0-9_-]+\.sql\.gz$ ]] || die "nom de sauvegarde refusé, attendu ${DB}-<horodatage>.sql.gz (sans chemin)."
-  case "$1" in "${DB}-"*) ;; *) die "$1 : nom attendu ${DB}-<horodatage>.sql.gz." ;; esac
+  [[ "$1" =~ ^[A-Za-z0-9_-]+\.sql\.gz(\.age)?$ ]] || die "nom de sauvegarde refusé, attendu ${DB}-<horodatage>.sql.gz[.age] (sans chemin)."
+  case "$1" in "${DB}-"*) ;; *) die "$1 : nom attendu ${DB}-<horodatage>.sql.gz[.age]." ;; esac
 }
 
 if [ -n "${DUMP_NAME}" ]; then
@@ -149,6 +175,10 @@ if [ -z "${EXPECTED}" ] && [ "${UNVERIFIED}" = no ]; then
   [ -n "${EXPECTED}" ] || die "aucune empreinte connue de ${DUMP_NAME} : la donner (--sha256, lue sur l'autre serveur ou dans son backup.log), ou --unverified en connaissance de cause."
 fi
 
+case "${DUMP_NAME}" in
+  *.age) command -v age >/dev/null 2>&1 || die "age introuvable sur ce serveur."; read_identity ;;
+esac
+
 # 1. UNE lecture de la destination, gardée ici. C'est ce fichier qui est contrôlé puis chargé : une seconde lecture pourrait
 #    rendre autre chose, et son SQL aurait déjà tourné en superutilisateur quand l'écart serait vu.
 BYTES="$(printf '%s\n' "${LISTING}" | awk -F'\t' -v n="${DUMP_NAME}" '$1 == n && !done { print $2; done = 1 }')"
@@ -157,7 +187,7 @@ WORK_FREE_KB="$(df -Pk "${WORK}" | awk 'END { print $4 }')"
 case "${WORK_FREE_KB}" in ''|*[!0-9]*) die "espace libre de ${WORK} illisible." ;; esac
 [ "${WORK_FREE_KB}" -gt $(( BYTES / 1024 + {{ tsdb_restore_margin_mb }} * 1024 )) ] \
   || die "place insuffisante sous ${WORK%/*} pour ${DUMP_NAME} (${BYTES} octets, marge {{ tsdb_restore_margin_mb }} Mio)."
-DUMP="${WORK}/dump.sql.gz"
+DUMP="${WORK}/dump"
 log "Copie de ${DUMP_NAME} sur ce serveur."
 # `head` : la destination ne peut pas envoyer plus que ce qu'elle annonce.
 gate get "${DUMP_NAME}" | head -c "$(( BYTES + 1 ))" > "${DUMP}" || die "transfert en échec — base NON modifiée."
@@ -169,8 +199,8 @@ if [ -n "${EXPECTED}" ]; then
 else
   log "[WARN] Empreinte NON vérifiée (${ACTUAL})."
 fi
-# Décompressée après le contrôle d'empreinte seulement.
-TAIL="$(gunzip -c "${DUMP}" | tail -c 512)" || die "compression abîmée — base NON modifiée."
+# Déchiffrée et décompressée après le contrôle d'empreinte seulement.
+TAIL="$(unpack | tail -c 512)" || die "déchiffrement ou décompression en échec (clé, fichier abîmé) — base NON modifiée."
 case "${TAIL}" in
   *"${DUMP_END}"*) ;;
   *) die "dump incomplet (ligne « ${DUMP_END} » absente) — base NON modifiée." ;;
@@ -209,7 +239,7 @@ sql "CREATE DATABASE \"${RESTORE_DB}\" OWNER \"${DB_USER}\" TEMPLATE template0;"
 EXT_VERSION="$(sql_in "${DB}" "SELECT extversion FROM pg_extension WHERE extname = 'timescaledb';")" || EXT_VERSION=""
 sql_in "${RESTORE_DB}" "CREATE EXTENSION timescaledb${EXT_VERSION:+ VERSION '${EXT_VERSION}'};"
 sql_in "${RESTORE_DB}" "SELECT timescaledb_pre_restore();" >/dev/null
-if ! gunzip -c "${DUMP}" \
+if ! unpack \
      | docker exec -i "${CONTAINER}" psql -U "${DB_USER}" -d "${RESTORE_DB}" -v ON_ERROR_STOP=1 -q >/dev/null; then
   die "chargement en échec : ${DB} INTACTE ; copie partielle laissée dans ${RESTORE_DB} (à supprimer)."
 fi

@@ -6,6 +6,7 @@
 # sort le trafic ETL→DB du lien inter-hôtes aujourd'hui dégradé.
 #
 #   ./play.sh papanglabs migrate-timescale.yml -e "src_host=timescale dst_host=timescale2"
+#   Dumps chiffrés (age) : BACKUP_AGE_IDENTITY="$(age -d ~/.config/fleetforge/backup-key.age)" devant la commande.
 #
 # ── Prérequis ──────────────────────────────────────────────────────────────
 #   1. La CIBLE existe dans l'inventaire (nouvelle IP, `provider:` renseigné) et
@@ -44,6 +45,9 @@
         that: remote_username is match('^[a-z_][a-z0-9_-]*(?!(?s:.))')
         fail_msg: "remote_username : nom de compte simple attendu."
         quiet: true
+
+    - name: Clé de l'opérateur pour un dump chiffré
+      ansible.builtin.include_tasks: lib/timescale-restore-key.yml
   roles:
     - role: host-preflight
       preflight_require_docker: true
@@ -88,12 +92,9 @@
       delegate_to: "{{ src_host if src_host in groups['all'] else undef(hint='src_host: not an inventory host') }}"
 
     - name: Restaurer le plus récent dump
-      ansible.builtin.command: >-
-        /home/{{ remote_username | quote }}/papangmetrics-db/timescaledb-restore.sh --yes
-        --file {{ tsdb_dump_digest.stdout.split()[0] | quote }}
-        --sha256 {{ tsdb_dump_digest.stdout.split()[1] | quote }}
-      changed_when: true
-      register: tsdb_restore
+      ansible.builtin.include_tasks: lib/timescale-restore.yml
+      vars:
+        restore_args: "{{ ['--file', tsdb_dump_digest.stdout.split()[0], '--sha256', tsdb_dump_digest.stdout.split()[1]] }}"
 
     # Un dump pris avant la création du compte de l'application ne porte pas ses droits.
     - name: Reposer les droits du compte de l'application
@@ -101,10 +102,6 @@
         name: timescaledb-install
         tasks_from: app-role
       when: tsdb_app_pass | default(papangmetrics_app_pass | default('')) | length > 0
-
-    - name: Journal de restauration
-      ansible.builtin.debug:
-        var: tsdb_restore.stdout_lines
 
 # ── 3. API + ETL PapangMetrics (co-localisés avec la base) ──────────────────
 # Après la base : `papangmetrics-deploy` joue ses migrations SQL contre une base

@@ -1,0 +1,34 @@
+---
+# Restauration de la base d'indicateurs sur l'hôte courant. `restore_args` : LISTE des options de timescaledb-restore.sh après --yes.
+#
+# La clé de l'opérateur (BACKUP_AGE_IDENTITY, lib/timescale-restore-key.yml) passe par l'entrée standard. Sans
+# `ansible_pipelining`, Ansible écrirait les arguments du module, clé comprise, dans un fichier temporaire du serveur ; c'est
+# aussi pourquoi la tâche n'est pas `async`. Connexion coupée en cours de route : le script continue, et son journal le dit.
+- name: Restore the indicator database
+  ansible.builtin.shell:
+    cmd: >-
+      ./timescaledb-restore.sh --yes {{ restore_args | map('quote') | join(' ') }} > restore.log 2>&1
+    chdir: "/home/{{ remote_username }}/papangmetrics-db"
+    stdin: "{{ lookup('ansible.builtin.env', 'BACKUP_AGE_IDENTITY', default='') }}"
+    executable: /bin/bash
+  vars:
+    ansible_pipelining: true
+  no_log: true
+  register: tsdb_restore
+  changed_when: true
+  failed_when: false
+
+- name: Read the restore log
+  ansible.builtin.command: "tail -n 25 /home/{{ remote_username | quote }}/papangmetrics-db/restore.log"
+  changed_when: false
+  register: tsdb_restore_log
+
+- name: Show the restore log
+  ansible.builtin.debug:
+    var: tsdb_restore_log.stdout_lines
+
+- name: Stop when the restore failed
+  ansible.builtin.assert:
+    that: tsdb_restore.rc | default(1) == 0
+    fail_msg: "Restauration en échec sur {{ inventory_hostname }} : voir le journal ci-dessus (base d'origine gardée)."
+    quiet: true

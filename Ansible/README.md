@@ -92,7 +92,8 @@ bloque rien. Posé par `setup-server.yml` et par :
 pipeline PapangLabs (BRK, esplora, API et ETL PapangMetrics, arbitre TimescaleDB) incluent `playbooks/lib/unit-confinement.j2` : ni
 Docker, ni sudo, ni gestionnaire systemd du compte, et de `/home` seulement leurs propres dossiers. Un service du compte qui a
 besoin d'un nouveau dossier le déclare dans son unité (`confined_read` / `confined_write`). Retour arrière :
-`update-service-units.yml -e unit_confinement=false`. bitcoind (unité utilisateur) n'est pas couvert.
+`update-service-units.yml -e unit_confinement=false`. bitcoind est une unité système confinée depuis le 01/01/2027 ; un nœud
+installé avant garde son unité utilisateur jusqu'à `update-service-units.yml --tags node --limit <nœud>` (arrêt propre, puis reprise).
 
 # Docker Repo
 docker login {registry_url} -u {username}
@@ -351,9 +352,11 @@ mutualisée) y enverrait aussi de quoi déchiffrer l'audit et les approbations d
 ## TimescaleDB (papanglabs)
 
 Même compte et même passerelle ; `timescale1` et `timescale2` partagent le nom `papangmetrics` et seul le primaire écrit.
-Pas de chiffrement age : le contenu est fait d'indicateurs et de clés d'API hachées. Ce qui compte est l'ORIGINE du
-fichier, puisque la restauration le joue en superutilisateur : le sha256, calculé pendant l'écriture, est gardé dans la
-table `backup_digest` de la base `postgres` — donc sur les deux serveurs — et au journal, jamais sur la destination.
+Chiffré comme PostgreSQL dès que `backup_encrypt_recipient` est posé (`tsdb_backup_encrypt_recipient` pour surcharger) :
+le dump porte les formules, les comptes clients et les empreintes des clés d'API. Les playbooks de restauration prennent la
+clé de l'opérateur dans `BACKUP_AGE_IDENTITY` et refusent de partir sans elle, avant d'arrêter quoi que ce soit ; à la main,
+par l'entrée standard comme ci-dessus. Le chiffrement ne dit rien de l'ORIGINE du fichier (le destinataire est public), or la
+restauration le joue en superutilisateur : le sha256, calculé pendant l'écriture, est gardé dans la table `backup_digest` de la base `postgres` — donc sur les deux serveurs — et au journal, jamais sur la destination.
 
 `timescaledb-restore.sh --check | --digest | --verify | --yes [--file <nom>] [--sha256 <empreinte> | --unverified]` : sans
 empreinte connue, refus. Chargement dans `<base>_restore` avec `ON_ERROR_STOP=1`, puis échange ; l'ancienne base reste, fermée

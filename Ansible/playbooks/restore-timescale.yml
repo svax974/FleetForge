@@ -6,6 +6,7 @@
 #   ./play.sh papanglabs restore-timescale.yml -e confirm=yes -e dump=papangmetrics-2026-08-09T042500.sql.gz
 #   ./play.sh papanglabs restore-timescale.yml -e tsdb_target=<hôte> -e confirm=yes   # un AUTRE serveur
 #   … -e dump=<nom> -e dump_sha256=<empreinte>      # empreinte lue ailleurs (backup.log, l'autre serveur)
+#   Dumps chiffrés (age) : BACKUP_AGE_IDENTITY="$(age -d ~/.config/fleetforge/backup-key.age)" devant la commande.
 #   … -e dump_unverified=yes                        # dump d'avant les empreintes : contenu NON vérifié
 #
 # Le dump n'est chargé que si son sha256 est celui noté à la sauvegarde. La base actuelle n'est pas supprimée : elle est
@@ -28,6 +29,10 @@
   remote_user: "{{ remote_username }}"
   gather_facts: false
   tasks:
+    - name: Clé de l'opérateur pour un dump chiffré
+      ansible.builtin.include_tasks: lib/timescale-restore-key.yml
+      when: (confirm | default('')) == 'yes'
+
     - name: Arrêter papangmetrics-etl et papangmetrics-api
       ansible.builtin.systemd:
         name: "{{ item }}"
@@ -97,7 +102,7 @@
               ./play.sh papanglabs restore-timescale.yml -e confirm=yes
           when: (confirm | default('')) != 'yes'
 
-        # Synchrone, contrairement à la restauration BRK : le chargement dure
+        # Synchrone (lib/timescale-restore.yml), contrairement à la restauration BRK : le chargement dure
         # certes des heures, mais l'ETL et l'API sont arrêtés pendant ce temps et
         # doivent être relancés par le play suivant. Lancer en tâche de fond les
         # relancerait sur une base en cours de reconstruction.
@@ -105,13 +110,12 @@
         # Prévoir un `tmux` côté poste, ou augmenter le délai SSH : une coupure de
         # la connexion Ansible ici laisse les services arrêtés.
         - name: Restaurer
-          ansible.builtin.command: >-
-            {{ ansible_env.HOME }}/papangmetrics-db/timescaledb-restore.sh --yes
-            {{ ('--file ' ~ (dump | quote)) if dump is defined else '' }}
-            {{ ('--sha256 ' ~ (dump_sha256 | quote)) if dump_sha256 is defined else '' }}
-            {{ '--unverified' if (dump_unverified | default('')) == 'yes' else '' }}
-          changed_when: true
-          register: tsdb_restore
+          ansible.builtin.include_tasks: lib/timescale-restore.yml
+          vars:
+            restore_args: >-
+              {{ (['--file', dump] if dump is defined else [])
+                 + (['--sha256', dump_sha256] if dump_sha256 is defined else [])
+                 + (['--unverified'] if (dump_unverified | default('')) == 'yes' else []) }}
           when: (confirm | default('')) == 'yes'
 
         # Un dump pris avant la création du compte de l'application ne porte pas ses droits.
@@ -122,11 +126,6 @@
           when:
             - (confirm | default('')) == 'yes'
             - tsdb_app_pass | default(papangmetrics_app_pass | default('')) | length > 0
-
-        - name: Journal de restauration
-          ansible.builtin.debug:
-            var: tsdb_restore.stdout_lines
-          when: (confirm | default('')) == 'yes'
 
 - name: Reprise de l'ETL et de l'API
   hosts: papangmetrics1

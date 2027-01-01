@@ -26,9 +26,11 @@
       - tsdb_db is match('^[A-Za-z0-9_][A-Za-z0-9_-]{0,62}(?!(?s:.))')
       - tsdb_user is match('^[A-Za-z0-9_][A-Za-z0-9_-]{0,62}(?!(?s:.))')
       - tsdb_restore_space_factor | string is match('^[1-9][0-9]?(?!(?s:.))')
+      - tsdb_backup_encrypt_recipient | length == 0 or tsdb_backup_encrypt_recipient is match('^age1[02-9ac-hj-np-z]{58}(?!(?s:.))')
     fail_msg: >-
       `{{ tsdb_backup_dest_host }}` désigne la machine de la base (un dump sur place ne survit pas à sa perte), ou
-      tsdb_backup_name, tsdb_db, tsdb_user, tsdb_restore_space_factor invalide.
+      tsdb_backup_name, tsdb_db, tsdb_user, tsdb_restore_space_factor ou tsdb_backup_encrypt_recipient (vide, ou
+      destinataire age « age1… » de 62 caractères) invalide.
     quiet: true
   tags: [always]
 
@@ -36,7 +38,18 @@
   ansible.builtin.debug:
     msg: >-
       Sauvegarde de {{ tsdb_db }} → {{ tsdb_backup_dest_user }}@{{ tsdb_backup_dest_addr }}:{{ tsdb_backup_dest_port }}
-      ({{ tsdb_backup_dest_dir }}).
+      ({{ tsdb_backup_dest_dir }}), {{ 'chiffrée (age)' if tsdb_backup_encrypt_recipient | length > 0 else 'NON chiffrée' }}.
+  tags: [retarget]
+
+# Paquet officiel de la distribution, jamais un binaire téléchargé. Introuvable : échec, aucun dump ne part en clair.
+- name: Install age (encrypted dumps)
+  ansible.builtin.apt:
+    name: age
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  become: true
+  when: tsdb_backup_encrypt_recipient | length > 0
   tags: [retarget]
 
 # ── Clé, destination (compte dédié, répertoire, clé liée, pare-feu), known_hosts ──
