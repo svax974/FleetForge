@@ -32,6 +32,44 @@ For each server type (proxy, rpc, db, back, front, ...), there can be a few role
 
 `agenthub-flutter-build-linux` / `agenthub-flutter-build-macos` (playbook `deploy-agenthub-flutter-build.yml`, tags `linux` / `macos`) complete `agenthub-install` with what a runner needs to BUILD Flutter apps : JDK 17 + Android SDK (+ licences, `flutter precache`) on a Debian/Ubuntu AgentHub server (targets android, web, linux), and Homebrew + JDK + Android SDK + CocoaPods + Flutter with an Xcode check on a Mac (targets android, web, macos, ios ; Xcode and signing certificates stay manual). Flutter cannot cross-compile desktop targets, so Windows and macOS/iOS-from-Linux are not covered. The macOS play targets the `agenthub_flutter_macos` inventory group (to be declared, see the playbook header).
 
+## Mises à jour
+
+Une **fiche** par composant logiciel, `playbooks/updates/<id>.yml` : où est sa version, d'où viennent les nouvelles, comment la poser et
+si elle peut l'être sans personne. AgentHub les lit chaque semaine ; `_own-apps.yml` liste les familles sans éditeur (nos applications, nos
+scripts). Ce qui vient d'apt est couvert par la fiche `os` et `update-os.yml`. Les versions installées se lisent sur une machine par
+`ro-gate versions` (`RUNNING.md`).
+
+| Champ | |
+|---|---|
+| `id`, `label` | `id` = nom du fichier |
+| `roles` | familles d'inventaire (`ansible_roles`) ; `'*'` = toute machine |
+| `pin` | `{ file, key, form }` : le **défaut d'un rôle**, sur UNE ligne `clé: valeur`. `form` : `version` (numéro nu), `ref` (étiquette ou commit tels que l'amont les écrit), `image` (`dépôt:étiquette`, avec son `@sha256:…` si elle en a un). Absent : aucune version épinglée |
+| `upstream` | `{ type, … }` : `github_release` / `github_tags` (`repo`), `docker` (`image`, Docker Hub), `crates` (`crate`), `npm` (`package`), `endoflife` (`product`), `apt`, `none`. Ses étiquettes doivent s'écrire comme l'épingle (`2.8.3` ou `v2.8.3`) |
+| `tag` | motif des étiquettes qui sont des versions ; son seul groupe est le numéro |
+| `probe` | `{ kind, match }` : comment `ro-gate versions` nomme le composant (`image` : le dépôt ; `binary` : un nom de `BINARIES` ou `UNIT_NODES`, à y ajouter au besoin ; `package` ; `os`) |
+| `apply` | `{ playbook, tags, skip_tags, vars }` : le passage le plus étroit qui pose la version. Il doit réussir en `--check` avec une version pas encore installée |
+| `order`, `after` | ordre de passage ; fiches qui passent avant |
+| `cuts` | `none`, `short`, `long` : la coupure de service |
+| `data` | présent = le composant porte des données. `{ backup: <série> }` : date de sa dernière sauvegarde (Prometheus, sans étiquettes) ; `{ backup: null }` : pas de sauvegarde, donc jamais automatique |
+| `line` | lignée suivie (`'2'`, `'3.0'`) ; absent = la majeure installée, et pour un 0.x sa MINEURE (0.31 → 0.32 compte comme une majeure) ; `'0'` = ses mineures 0.x sont des mises à jour ordinaires, avec la raison dans `notes` ; `'*'` = le premier numéro n'est pas une majeure (date, numéro de build) |
+| `rollback` | `pin` : remettre l'ancienne épingle et rejouer suffit à revenir. `none` : pas de retour, donc jamais automatique (sauf `os`) |
+| `hold` | la raison pour laquelle personne ne doit la poser à la place de l'exploitant ; absent = aucune |
+| `health` | `{ http, path }` : la page qui dit que le service est revenu |
+| `notes` | ce qu'il faut savoir avant de la poser |
+
+**Automatique** = un retour arrière, pas de `hold`, et pas de données sans sauvegarde. Dans le doute, `hold` avec la raison.
+
+**Ajouter un composant** (nouveau rôle compris) :
+1. épingler sa version dans `defaults/main.yml` du rôle (jamais `latest` ; image : étiquette et empreinte). Ne pas la reprendre dans les
+   `group_vars` d'un parc : ils l'emportent sur le défaut, et la mise à jour n'aurait aucun effet ;
+2. lire les tâches du rôle : un nouveau numéro doit vraiment remplacer et redémarrer, et `--check` passer sans le télécharger ;
+3. écrire sa fiche, ou ajouter la famille à `_own-apps.yml` si elle est à nous ;
+4. `python3 -I Ansible/scripts/test_update_sheets.py` (avec le Python d'Ansible, pour PyYAML). Un champ inconnu fait refuser la fiche entière.
+
+`update-os.yml --limit <machine>` : paquets puis redémarrage, une machine à la fois ; `update_os_scope` = `security` (défaut) ou `all`,
+`update_os_reboot` = `never` (défaut) ou `if_required`. Jamais de montée de version du système, ni de montée majeure d'un paquet tiers (Docker, Node…),
+ni de paquet tenu (`apt-mark hold`). La machine de FleetForge passe en dernier, et son redémarrage est programmé après la fin du jeu.
+
 ## Veille d'intrusion (`intrusion-watch`)
 
 Relevé en LECTURE SEULE toutes les 5 min sur chaque machine (une installation par machine, pas par entrée) ; il ne

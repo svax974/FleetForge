@@ -1,0 +1,15 @@
+id: bitcoin-core
+label: Bitcoin Core
+roles: [rpcbtc]
+pin: { file: playbooks/roles/rpcbtc-install/defaults/main.yml, key: bitcoin_core_version, form: version }
+upstream: { type: github_release, repo: bitcoin/bitcoin }
+tag: '^v(\d+\.\d+(?:\.\d+)?)$'
+probe: { kind: binary, match: bitcoind }
+apply: { playbook: deploy-rpcbtc.yml, tags: [binaries] }
+order: 200
+cuts: long
+rollback: pin
+hold: >-
+  Le rejeu pose les binaires sans redémarrer le nœud ; le redémarrage arrête BRK, electrs et NBXplorer plusieurs minutes. À faire à la main, un
+  nœud après l'autre.
+notes: Un `bitcoin_core_version` dans les group_vars d'un parc l'emporte sur cette épingle.

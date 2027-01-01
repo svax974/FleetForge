@@ -1,0 +1,16 @@
+id: docker-registry
+label: Registre Docker
+roles: [docker-repo]
+pin: { file: playbooks/roles/docker-repo-install/defaults/main.yml, key: docker_repo_image, form: image }
+upstream: { type: docker, image: registry }
+tag: '^(\d+\.\d+\.\d+)$'
+probe: { kind: image, match: registry }
+apply: { playbook: deploy-docker-repo.yml, skip_tags: [proxy-conf, docker-user] }
+order: 90
+cuts: short
+data: { backup: null }
+line: '2'
+rollback: pin
+notes: >-
+  Gardé en 2.x : la 3 change la configuration et le stockage. Les images qu'il porte n'ont pas de sauvegarde (elles se reconstruisent).
+  Aucun déploiement d'application pendant le redémarrage.

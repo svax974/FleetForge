@@ -1,0 +1,13 @@
+id: pushgateway
+label: Pushgateway
+roles: [pushgateway]
+pin: { file: playbooks/roles/pushgateway-install/defaults/main.yml, key: pushgateway_version, form: version }
+upstream: { type: github_release, repo: prometheus/pushgateway }
+tag: '^v(\d+\.\d+\.\d+)$'
+probe: { kind: binary, match: pushgateway }
+apply: { playbook: deploy-pushgateway.yml }
+order: 30
+cuts: short
+rollback: pin
+health: { http: 9900, path: /-/healthy }
+notes: Un envoi fait pendant le redémarrage est perdu ; le suivant le remplace.

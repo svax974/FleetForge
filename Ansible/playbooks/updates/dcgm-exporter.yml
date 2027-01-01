@@ -1,0 +1,11 @@
+id: dcgm-exporter
+label: Exporter GPU NVIDIA (DCGM)
+roles: [aiserver]
+pin: { file: playbooks/roles/aiserver-install/defaults/main.yml, key: aiserver_dcgm_image, form: image }
+upstream: { type: docker, image: nvidia/dcgm-exporter }
+tag: '^(\d+\.\d+\.\d+)-\d+\.\d+\.\d+$'
+probe: { kind: image, match: nvidia/dcgm-exporter }
+order: 501
+cuts: none
+rollback: pin
+hold: Lié au pilote NVIDIA de la machine, et l'éditeur a changé la forme de ses étiquettes (plus de `-ubuntu22.04`) ; rejouer le rôle touche aussi les modèles.

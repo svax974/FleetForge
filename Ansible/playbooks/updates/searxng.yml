@@ -1,0 +1,13 @@
+id: searxng
+label: SearXNG
+roles: [searxng]
+pin: { file: playbooks/roles/searxng-install/defaults/main.yml, key: searxng_image, form: image }
+upstream: { type: none }
+probe: { kind: image, match: searxng/searxng }
+apply: { playbook: deploy-searxng.yml }
+order: 120
+cuts: short
+rollback: none
+hold: >-
+  `latest` voulu : une image figée perd un moteur de recherche par mois. Aucune version à suivre, et pas de retour arrière ; rejouer le playbook prend
+  l'image du jour.

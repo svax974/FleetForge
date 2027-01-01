@@ -1,0 +1,11 @@
+id: ollama
+label: Ollama
+roles: [ollama]
+upstream: { type: github_release, repo: ollama/ollama }
+tag: '^v(\d+\.\d+\.\d+)$'
+probe: { kind: binary, match: ollama }
+order: 480
+cuts: short
+rollback: none
+hold: >-
+  Installé par le script de l'éditeur, sans épingle : pas de retour arrière.

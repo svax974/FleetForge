@@ -1,0 +1,18 @@
+id: prometheus-monitoring
+label: Prometheus (famille monitoring)
+roles: [monitoring]
+pin: { file: playbooks/roles/monitoring-install/defaults/main.yml, key: monitoring_prometheus_image, form: image }
+upstream: { type: github_release, repo: prometheus/prometheus }
+tag: '^v(\d+\.\d+\.\d+)$'
+probe: { kind: image, match: prom/prometheus }
+apply: { playbook: deploy-monitoring.yml }
+order: 50
+after: [alertmanager]
+cuts: short
+data: { backup: null }
+line: '3'
+rollback: pin
+health: { http: 9090, path: /-/healthy }
+notes: >-
+  Le rôle prenait `latest` jusqu'au 01/01/2027 : la version en service peut être plus ancienne que l'épingle, et le premier rejeu la monte.
+  Historique des mesures sans sauvegarde : même remarque que la fiche prometheus.

@@ -1,0 +1,16 @@
+id: starnet
+label: StarNet
+roles: [starnet]
+pin: { file: playbooks/roles/starnet-install/defaults/main.yml, key: starnet_version, form: ref }
+upstream: { type: github_tags, repo: androoAGI/starnet }
+tag: '^v(\d+\.\d+\.\d+)$'
+probe: { kind: binary, match: starnet }
+apply: { playbook: deploy-starnet.yml, skip_tags: [proxy-conf] }
+order: 80
+cuts: short
+data: { backup: null }
+rollback: none
+hold: >-
+  Version 0.x dont le montage dépend du code amont (adresse d'écoute, dépendances, node-pty) : relire defaults/main.yml avant de monter. Données
+  sans sauvegarde.
+notes: La version installée n'est pas lue par `ro-gate versions`.

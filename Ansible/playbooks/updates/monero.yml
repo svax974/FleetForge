@@ -1,0 +1,10 @@
+id: monero
+label: Monero (monerod)
+roles: [monero]
+upstream: { type: github_release, repo: monero-project/monero }
+tag: '^v(\d+\.\d+\.\d+\.\d+)$'
+probe: { kind: binary, match: monerod }
+order: 430
+cuts: long
+rollback: none
+hold: Le rôle installe la dernière version, sans épingle, et exige `-e type=pruned|full` à chaque rejeu. L'arrêt du nœud peut être long.

@@ -1,0 +1,13 @@
+id: webmail
+label: Roundcube
+roles: [webmail]
+pin: { file: playbooks/roles/webmail-install/defaults/main.yml, key: webmail_image, form: image }
+upstream: { type: docker, image: roundcube/roundcubemail }
+tag: '^(\d+\.\d+\.\d+)-apache$'
+probe: { kind: image, match: roundcube/roundcubemail }
+apply: { playbook: deploy-webmail.yml }
+order: 130
+cuts: short
+data: { backup: null }
+rollback: none
+notes: Une version monte sa base (préférences, carnets d'adresses), sans retour ni sauvegarde. Les boîtes sont sur le serveur de messagerie.

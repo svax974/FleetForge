@@ -1,0 +1,12 @@
+id: astar
+label: Nœud Astar
+roles: [astar]
+upstream: { type: github_release, repo: AstarNetwork/Astar }
+tag: '^v(\d+\.\d+\.\d+)$'
+probe: { kind: binary, match: astar-collator }
+apply: { playbook: deploy-astar.yml }
+order: 440
+cuts: short
+rollback: none
+hold: >-
+  Le rôle installe toujours la dernière version, sans épingle : pas de retour arrière, et rien ne garantit que ce soit celle qui a été relue.

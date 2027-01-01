@@ -1,0 +1,13 @@
+id: go-toolchain
+label: Go (scripts planifiés)
+roles: [scripting]
+pin: { file: playbooks/roles/scripting-install/defaults/main.yml, key: scripting_go_version, form: version }
+upstream: { type: github_tags, repo: golang/go }
+tag: '^go(\d+\.\d+\.\d+)$'
+probe: { kind: binary, match: go }
+order: 520
+cuts: none
+rollback: none
+hold: >-
+  L'empreinte de chaque archive (`scripting_go_sha256`) se monte avec la version, et l'écriture d'une épingle ne change qu'une ligne.
+  Installé seulement si `scripting_toolchain` contient `go`.

@@ -1,0 +1,10 @@
+id: wordpress
+label: WordPress
+roles: [wordpress]
+upstream: { type: none }
+probe: { kind: binary, match: wordpress }
+order: 490
+cuts: short
+data: { backup: null }
+rollback: none
+hold: Le rôle pose la dernière version une seule fois ; WordPress et ses extensions se mettent ensuite à jour depuis leur administration. Apache, PHP et MySQL viennent d'apt.

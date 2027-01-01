@@ -1,0 +1,16 @@
+id: llamacpp
+label: llama.cpp
+roles: [llamacpp]
+pin: { file: playbooks/roles/llamacpp-install/defaults/main.yml, key: llamacpp_version, form: ref }
+upstream: { type: github_release, repo: ggml-org/llama.cpp }
+tag: '^b(\d+)$'
+probe: { kind: binary, match: llama-server }
+apply: { playbook: deploy-llamacpp.yml, skip_tags: [proxy-conf] }
+order: 60
+cuts: short
+line: '*'
+rollback: pin
+hold: >-
+  Chaque modification de la branche principale est publiée (une dizaine de builds par jour), aucun n'est dit stable : choisir un build, le monter, et
+  vérifier les modèles de décision (`/v1/systemone`).
+notes: L'ancien build reste sur le disque, le retour arrière est immédiat. Ne pas descendre sous b11669.

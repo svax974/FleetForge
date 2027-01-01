@@ -1,0 +1,9 @@
+id: grass
+label: Nœud Grass
+roles: [grass]
+upstream: { type: none }
+probe: { kind: image, match: grass-desktop }
+order: 450
+cuts: short
+rollback: none
+hold: Application de bureau fermée, sans source de versions suivie ; le rôle prend la dernière et reconstruit son image.

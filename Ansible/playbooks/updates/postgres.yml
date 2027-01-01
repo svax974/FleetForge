@@ -1,0 +1,12 @@
+id: postgres
+label: PostgreSQL des applications
+roles: [db-single, dbfront, pgpool]
+upstream: { type: endoflife, product: postgresql }
+probe: { kind: image, match: postgres }
+order: 330
+cuts: short
+data: { backup: null }
+rollback: none
+hold: >-
+  Version choisie par chaque parc (`pgversion`, sans défaut public), étiquette flottante dans la majeure ; une montée majeure demande un export puis
+  un import. pgAdmin et Pgpool, dans la même pile, suivent leur dernière version.

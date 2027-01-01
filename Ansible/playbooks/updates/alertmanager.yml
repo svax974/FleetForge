@@ -1,0 +1,17 @@
+id: alertmanager
+label: Alertmanager
+roles: [alertmanager]
+pin: { file: playbooks/roles/alertmanager-install/defaults/main.yml, key: alertmanager_image, form: image }
+upstream: { type: github_release, repo: prometheus/alertmanager }
+tag: '^v(\d+\.\d+\.\d+)$'
+probe: { kind: image, match: prom/alertmanager }
+apply: { playbook: deploy-alertmanager.yml }
+order: 40
+cuts: short
+line: '0'
+rollback: pin
+health: { http: 9093, path: /-/healthy }
+notes: >-
+  `line: '0'` : ses mineures 0.x sont des mises à jour ordinaires. De 0.28 à 0.35, leurs ruptures touchent des options que le rôle n'emploie pas
+  (`--enable-feature`, enregistreur d'événements), et le rôle fait relire sa configuration par la nouvelle version avant de l'installer.
+  Aucune alerte ne part pendant le redémarrage (quelques secondes) ; Prometheus renvoie ensuite celles qui durent. Les silences sont sur disque.

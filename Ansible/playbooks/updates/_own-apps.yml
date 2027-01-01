@@ -1,0 +1,25 @@
+# Familles sans éditeur : nos applications et les scripts de ce dépôt. Aucune version amont à suivre ; leurs dépendances se mettent à
+# jour dans leur propre dépôt. Les bases que leur pile Compose apporte (PostgreSQL, Redis) y sont décrites aussi, pas ici.
+roles:
+  - agenthub
+  - agenthub-flutter-build
+  - back
+  - cloudflare-ddns
+  - cloudflare-origin-pull
+  - ctdapi
+  - fix-gate
+  - fleetforge
+  - front
+  - llmauth
+  - mtbridge
+  - nodi
+  - papanglabs-back
+  - papanglabs-front
+  - papangmetrics
+  - scripting
+  - sync-server
+  - theta-edge-sweep
+  - tradekong
+  - webapp
+  - website
+  - xbot

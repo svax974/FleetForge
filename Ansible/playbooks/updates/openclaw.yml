@@ -1,0 +1,15 @@
+id: openclaw
+label: OpenClaw
+roles: [openclaw]
+pin: { file: playbooks/roles/openclaw-install/defaults/main.yml, key: openclaw_cli_version, form: version }
+upstream: { type: github_release, repo: openclaw/openclaw }
+tag: '^v(\d+\.\d+\.\d+)$'
+probe: { kind: binary, match: openclaw }
+order: 70
+cuts: short
+line: '*'
+rollback: none
+hold: >-
+  L'épingle ne sert qu'à la première installation : rejouer le rôle ne monte pas OpenClaw (`openclaw update` sur la machine), et une version plus
+  récente réécrit la configuration, que l'ancienne refuse ensuite.
+notes: Numéro de version par date. Monter aussi les empreintes de l'installeur (`openclaw_installer_files`) pour les machines neuves.

@@ -1,0 +1,15 @@
+id: umami
+label: Umami
+roles: [umami]
+pin: { file: playbooks/roles/umami-install/defaults/main.yml, key: umami_image, form: image }
+upstream: { type: docker, image: umamisoftware/umami }
+tag: '^(\d+\.\d+\.\d+)$'
+probe: { kind: image, match: ghcr.io/umami-software/umami }
+apply: { playbook: deploy-umami.yml }
+order: 100
+cuts: short
+data: { backup: null }
+rollback: none
+notes: >-
+  Les migrations de sa base se jouent au démarrage, sans retour, et cette base n'a pas de sauvegarde. Sa PostgreSQL (`postgres:15-alpine`, écrite
+  dans le modèle Compose) n'est suivie par aucune fiche.

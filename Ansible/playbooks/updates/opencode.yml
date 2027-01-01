@@ -1,0 +1,11 @@
+id: opencode
+label: OpenCode
+roles: [opencode]
+upstream: { type: github_release, repo: anomalyco/opencode }
+tag: '^v(\d+\.\d+\.\d+)$'
+probe: { kind: binary, match: opencode }
+apply: { playbook: deploy-opencode.yml }
+order: 470
+cuts: none
+rollback: none
+hold: '`opencode_version: latest` : le rejeu prend la dernière version, pas celle qui a été relue. Épingler un numéro lèverait ce blocage.'

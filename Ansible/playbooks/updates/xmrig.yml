@@ -1,0 +1,12 @@
+id: xmrig
+label: XMRig
+roles: [xmrig]
+upstream: { type: github_release, repo: xmrig/xmrig }
+tag: '^v(\d+\.\d+\.\d+)$'
+probe: { kind: binary, match: xmrig }
+order: 420
+cuts: none
+rollback: none
+hold: >-
+  Le rôle installe la dernière version, sans épingle, et exige à chaque rejeu des paramètres qui ne sont pas dans la fiche (`-e server=…`, adresse,
+  mode).

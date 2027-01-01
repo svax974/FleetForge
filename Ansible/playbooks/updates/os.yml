@@ -1,0 +1,16 @@
+# Le système et tout ce qui vient d'apt. Les familles nommées n'ont pas d'autre logiciel que des paquets : cette fiche les couvre.
+id: os
+label: Système et paquets apt
+roles: ['*', proxy, vpn, wglink, mailrelay, mailserver, backup, dmarc-exporter]
+upstream: { type: apt }
+probe: { kind: os }
+apply: { playbook: update-os.yml, vars: { update_os_scope: all, update_os_reboot: if_required } }
+order: 10
+cuts: short
+rollback: none
+notes: >-
+  Pas de retour arrière : un paquet ne se redescend pas proprement. Jamais de montée de version du système, ni de montée majeure d'un
+  paquet tiers (Docker, Node, MongoDB) : elles sont nommées et laissées. Une mise à jour de Docker relance tous les conteneurs de la machine.
+  Paire TimescaleDB : l'arrêt du primaire au-delà d'une minute fait promouvoir le réplica (timescale-ha), et l'ancien primaire se reconstruit ;
+  passer le réplica d'abord, et ne pas enchaîner sur l'autre serveur avant qu'il soit de nouveau en réplication. VPN : Pritunl et MongoDB
+  viennent de dépôts tiers, la coupure touche les connexions VPN, et `deploy-vpn.yml` ne doit jamais être rejoué pour une version (il efface sa base).

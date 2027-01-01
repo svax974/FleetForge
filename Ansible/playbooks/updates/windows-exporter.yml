@@ -1,0 +1,11 @@
+id: windows-exporter
+label: windows_exporter
+roles: [mtbridge]
+pin: { file: playbooks/roles/exporter-sys-windows-install/defaults/main.yml, key: windows_exporter_version, form: version }
+upstream: { type: github_release, repo: prometheus-community/windows_exporter }
+tag: '^v(\d+\.\d+\.\d+)$'
+probe: { kind: binary, match: windows_exporter }
+order: 510
+cuts: none
+rollback: none
+hold: Machine Windows, hors de la passerelle de lecture et de `update-os.yml` ; ses mises à jour se font à la main.

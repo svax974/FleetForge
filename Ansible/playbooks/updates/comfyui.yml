@@ -1,0 +1,10 @@
+id: comfyui
+label: ComfyUI
+roles: [aiserver]
+pin: { file: playbooks/roles/aiserver-install/defaults/main.yml, key: aiserver_comfyui_git_ref, form: ref }
+upstream: { type: none }
+probe: { kind: image, match: aiserver-comfyui }
+order: 502
+cuts: long
+rollback: none
+hold: Image construite sur la machine depuis la branche `master`, avec des modules tiers eux aussi flottants.

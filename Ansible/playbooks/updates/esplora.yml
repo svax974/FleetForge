@@ -1,0 +1,16 @@
+id: esplora
+label: Esplora (mempool/electrs)
+roles: [esplora]
+pin: { file: playbooks/roles/esplora-install/defaults/main.yml, key: esplora_version, form: ref }
+upstream: { type: github_tags, repo: mempool/electrs }
+tag: '^v(\d+\.\d+\.\d+)$'
+probe: { kind: binary, match: electrs }
+apply: { playbook: deploy-esplora.yml }
+order: 220
+after: [bitcoin-core]
+cuts: long
+data: { backup: null }
+rollback: none
+hold: >-
+  Compilé depuis les sources ; une version peut reconstruire l'index (plusieurs heures). Le playbook ne vise que l'entrée `esplora1` : une autre
+  entrée de la famille n'est pas traitée.

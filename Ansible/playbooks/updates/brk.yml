@@ -1,0 +1,16 @@
+id: brk
+label: BRK
+roles: [brk]
+pin: { file: playbooks/roles/brk-install/defaults/main.yml, key: brk_version, form: version }
+upstream: { type: crates, crate: brk_cli }
+probe: { kind: binary, match: brk }
+apply: { playbook: deploy-brk.yml, tags: [install] }
+order: 210
+after: [bitcoin-core]
+cuts: long
+data: { backup: backup_last_success_timestamp_seconds }
+rollback: none
+hold: >-
+  Une version peut changer le format de ses données (purge et recalcul au démarrage, sans retour) et le catalogue de mesures que lit PapangMetrics. Un
+  serveur après l'autre, le secours d'abord.
+notes: Compilé sur la machine (10 à 20 minutes). Le rejeu pose le binaire sans redémarrer le service.

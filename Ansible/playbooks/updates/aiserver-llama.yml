@@ -1,0 +1,12 @@
+id: aiserver-llama
+label: llama.cpp du serveur GPU
+roles: [aiserver]
+pin: { file: playbooks/roles/aiserver-install/defaults/main.yml, key: aiserver_llama_image, form: image }
+upstream: { type: none }
+probe: { kind: image, match: ghcr.io/ggml-org/llama.cpp }
+order: 500
+cuts: long
+rollback: none
+hold: >-
+  Étiquette flottante (`server-cuda`), sans version stable publiée ; lié au pilote NVIDIA de la machine ; un redémarrage recharge les modèles
+  en mémoire.

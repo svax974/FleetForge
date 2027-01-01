@@ -1,0 +1,15 @@
+id: rotki
+label: Rotki
+roles: [rotki]
+pin: { file: playbooks/roles/rotki-install/defaults/main.yml, key: rotki_image, form: image }
+upstream: { type: github_release, repo: rotki/rotki }
+tag: '^v(\d+\.\d+\.\d+)$'
+probe: { kind: image, match: rotki/rotki }
+apply: { playbook: deploy-rotki.yml }
+order: 110
+cuts: short
+data: { backup: null }
+rollback: none
+notes: >-
+  Une version monte la base de l'utilisateur, que l'ancienne ne sait plus lire, et rien ne la sauvegarde. TradeKong lit son API : vérifier les
+  changements annoncés avant.

@@ -1,0 +1,16 @@
+id: btcpay
+label: BTCPay Server (pile Docker)
+roles: [btcpay]
+pin: { file: playbooks/roles/btcpay-install/defaults/main.yml, key: btcpay_docker_ref, form: ref }
+upstream: { type: github_release, repo: btcpayserver/btcpayserver }
+tag: '^v(\d+\.\d+\.\d+)$'
+probe: { kind: image, match: btcpayserver/btcpayserver }
+apply: { playbook: deploy-btcpay.yml, skip_tags: [proxy-conf] }
+order: 320
+after: [bitcoin-core]
+cuts: short
+data: { backup: backup_last_success_timestamp_seconds }
+rollback: none
+hold: >-
+  Paiements. L'épingle est un commit de btcpayserver-docker, pas un numéro de version : le relever là où la version voulue est publiée, relire les
+  conteneurs qu'il apporte, monter la préproduction puis la production (les migrations de la base sont sans retour).

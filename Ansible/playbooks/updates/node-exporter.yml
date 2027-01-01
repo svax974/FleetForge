@@ -1,0 +1,15 @@
+id: node-exporter
+label: node_exporter
+roles: ['*']
+pin: { file: playbooks/roles/exporter-sys-install/defaults/main.yml, key: node_exporter_version, form: version }
+upstream: { type: github_release, repo: prometheus/node_exporter }
+tag: '^v(\d+\.\d+\.\d+)$'
+probe: { kind: binary, match: node_exporter }
+apply: { playbook: deploy-exporter-sys.yml, skip_tags: [monitoring] }
+order: 20
+cuts: none
+rollback: pin
+notes: >-
+  Essayé le 01/01/2027 en conteneur : la 1.13.1 accepte les options du rôle et garde les séries processeur, mémoire, disque et réseau des règles
+  d'alerte ; six séries node_memory_* inutilisées disparaissent ; les séries systemd n'ont pas pu y être comparées. Un `node_exporter_version` dans
+  les group_vars d'un parc l'emporte sur cette épingle : l'y retirer.

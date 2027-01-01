@@ -1,0 +1,13 @@
+id: freellm
+label: FreeLLMAPI
+roles: [freellm]
+upstream: { type: github_release, repo: tashfeenahmed/freellmapi }
+tag: '^v(\d+\.\d+\.\d+)$'
+probe: { kind: image, match: ghcr.io/tashfeenahmed/freellmapi }
+order: 460
+cuts: short
+data: { backup: null }
+rollback: none
+hold: >-
+  Installé par le script de l'éditeur, qui écrit le fichier Compose et prend `latest` : le rôle ne décide pas de la version. Sa base de clés n'a
+  pas de sauvegarde.

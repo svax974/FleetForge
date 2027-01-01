@@ -1,0 +1,12 @@
+id: storj
+label: Nœud Storj
+roles: [storj]
+upstream: { type: github_release, repo: storj/storj }
+tag: '^v(\d+\.\d+\.\d+)$'
+probe: { kind: image, match: storjlabs/storagenode }
+order: 400
+cuts: none
+data: { backup: null }
+line: '1'
+rollback: none
+hold: Le nœud met à jour lui-même son programme, dans son conteneur ; l'image, flottante, est renouvelée par Watchtower. Rien à faire ici.

@@ -1,0 +1,16 @@
+id: timescale-haproxy
+label: HAProxy (routage de la paire TimescaleDB)
+roles: [timescale-ha]
+pin: { file: playbooks/roles/timescale-ha-agent/defaults/main.yml, key: tsha_haproxy_image, form: image }
+upstream: { type: docker, image: haproxy }
+tag: '^(3\.0\.\d+)-alpine$'
+probe: { kind: image, match: haproxy }
+apply: { playbook: deploy-timescale-ha.yml }
+order: 310
+after: [timescaledb]
+cuts: short
+line: '3.0'
+rollback: pin
+hold: >-
+  Toutes les connexions de PapangMetrics à sa base passent par ce conteneur, et le rejeu réélit le primaire et touche l'accès SSH des deux serveurs.
+notes: Jusqu'au 01/01/2027 le rôle suivait `3.0-alpine` ; la version en service est celle du jour de l'installation.

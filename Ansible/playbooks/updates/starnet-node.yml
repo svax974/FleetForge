@@ -1,0 +1,13 @@
+id: starnet-node
+label: Node.js de StarNet
+roles: [starnet]
+pin: { file: playbooks/roles/starnet-install/defaults/main.yml, key: starnet_node_version, form: version }
+upstream: { type: github_release, repo: nodejs/node }
+tag: '^v(\d+\.\d+\.\d+)$'
+probe: { kind: binary, match: starnet-node }
+apply: { playbook: deploy-starnet.yml, skip_tags: [proxy-conf] }
+order: 81
+cuts: short
+line: '24'
+rollback: none
+hold: Un module natif (node-pty) est compilé pour le Node en place, et le rejeu ne le refait pas pour un nouveau ; à monter avec StarNet.

@@ -1,0 +1,15 @@
+id: theta-edge
+label: Nœud Theta Edge
+roles: [theta-edge]
+pin: { file: playbooks/roles/theta-edge-install/defaults/main.yml, key: theta_edge_image, form: image }
+upstream: { type: docker, image: thetalabsorg/edgelauncher_mainnet }
+tag: '^v(\d+\.\d+\.\d+)$'
+probe: { kind: image, match: thetalabsorg/edgelauncher_mainnet }
+apply: { playbook: deploy-theta-edge.yml, skip_tags: [sweep, alerts] }
+order: 410
+cuts: short
+data: { backup: null }
+rollback: pin
+notes: >-
+  Porte les clés des nœuds, donc l'argent placé dessus ; leur copie sur le poste de contrôle n'est pas mesurée, d'où « sans sauvegarde ». Le rôle
+  suivait `latest` jusqu'au 01/01/2027 : la version en service peut être plus ancienne que l'épingle.

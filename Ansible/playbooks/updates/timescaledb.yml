@@ -1,0 +1,16 @@
+id: timescaledb
+label: TimescaleDB
+roles: [timescaledb, timescaledb-standalone]
+pin: { file: playbooks/roles/timescaledb-install/defaults/main.yml, key: tsdb_image, form: image }
+upstream: { type: docker, image: timescale/timescaledb }
+tag: '^(\d+\.\d+\.\d+)-pg17$'
+probe: { kind: image, match: timescale/timescaledb }
+order: 300
+cuts: short
+data: { backup: backup_last_success_timestamp_seconds }
+line: '2'
+rollback: none
+hold: >-
+  Paire primaire et réplica : même image des deux côtés, le réplica d'abord, puis `ALTER EXTENSION timescaledb UPDATE` sur le primaire, sans
+  retour possible. Procédure à la main (`deploy-timescaledb.yml -e tsdb_target=…`).
+notes: Un `tsdb_image` dans les host_vars d'un serveur l'emporte sur cette épingle. PostgreSQL reste en 17.
