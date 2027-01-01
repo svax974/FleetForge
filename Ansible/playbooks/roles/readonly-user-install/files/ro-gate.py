@@ -19,15 +19,19 @@ dédupliqués et plafonnés : le modèle lit des motifs, jamais un flux brut.
 """
 import base64
 import datetime
+import glob
 import http.client as httpclient  # `http` est le nom d'un verbe
 import ipaddress
 import json
 import os
 import pwd
 import re
+import resource
+import select
 import shlex
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -45,6 +49,7 @@ USAGE = """Verbes disponibles (lecture seule, sorties caviardées) :
   firewall                              ufw status verbose + chaîne DOCKER-USER
   system                                charge, mémoire, disques
   disk                                  ce qui remplit les disques, ce qui est récupérable
+  versions                              système, paquets à mettre à jour, images et programmes installés
   ports                                 ports TCP en écoute
   security                              veille d'intrusion : tentatives, constats, sources lues
   http PORT [CHEMIN]                    GET http://127.0.0.1:PORT/CHEMIN (16 Kio max)
@@ -480,14 +485,16 @@ class Budget:
         return max(0.0, min(float(cap), self.deadline - time.monotonic()))
 
 
-def run_bounded(cmd, seconds):
+def run_bounded(cmd, seconds, codes=None, env=None):
     """(sortie, complète) d'une commande bornée dans le temps ; (None, False) si absente,
-    ("", False) quand le budget du verbe est épuisé."""
+    ("", False) quand le budget du verbe est épuisé. `codes` reçoit son code de sortie."""
     if seconds < 1:
         return "", False
     try:
         done = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                              timeout=seconds, check=False)
+                              timeout=seconds, check=False, env=env)
+        if codes is not None:
+            codes.append(done.returncode)
         return done.stdout.decode(errors="replace"), True
     except FileNotFoundError:
         return None, False
@@ -529,8 +536,8 @@ def fullest(filesystems):
     return max(real, key=lambda fs: (fs["pct"], fs["used"])) if real else None
 
 
-def docker_api_df(seconds):
-    """GET /system/df de l'API Docker (lecture), par sa socket ; None sans Docker."""
+def docker_get(path, seconds):
+    """GET de l'API Docker (lecture), par sa socket ; None sans Docker."""
     if not os.path.exists(DOCKER_SOCKET):
         return None
 
@@ -543,7 +550,7 @@ def docker_api_df(seconds):
 
     conn = UnixHTTP("localhost", timeout=seconds)
     try:
-        conn.request("GET", "/system/df")
+        conn.request("GET", path)
         resp = conn.getresponse()
         body = resp.read(MAX_DOCKER_BYTES + 1)
         if resp.status != 200:
@@ -553,6 +560,10 @@ def docker_api_df(seconds):
     if len(body) > MAX_DOCKER_BYTES:
         raise OSError("réponse trop longue")
     return json.loads(body)
+
+
+def docker_api_df(seconds):
+    return docker_get("/system/df", seconds)
 
 
 def num(value):
@@ -757,6 +768,392 @@ def disk(args: list) -> None:
     for line in list(clean(out))[:DISK_MAX_LINES]:
         print(line)
 
+
+# === versions : ce qui est installé, ce qui peut être mis à jour =============
+#
+# LECTURE SEULE : les listes apt ne sont jamais rafraîchies (leur âge est rendu), rien n'est installé ; apt peut au plus
+# réécrire son cache d'index, comme à chaque appel. Une ligne par fait,
+# `<sujet> clé=valeur…` comme `disk` ; un fait illisible donne `… error="raison"`, jamais un silence : le hub d'AgentHub en
+# tire l'inventaire des mises à jour, où « absent » se lit « à jour ».
+#
+# AUCUN programme n'est exécuté en root, pas même ceux que root possède : lire une version n'en a pas besoin. Un programme
+# dont le fichier, un répertoire ou un lien qui y mène n'est pas à root tourne sous CE propriétaire (le lancer autrement
+# lui prêterait des droits qu'il n'a pas), les autres sous `nobody`.
+
+VERSIONS_BUDGET_S = 48
+VERSIONS_IMAGES_S = 10
+VERSIONS_BINARIES_S = 14
+VERSIONS_MAX_PACKAGES = 60
+VERSIONS_MAX_KEPT = 10
+VERSIONS_MAX_CONTAINERS = 60
+MAX_BINARY_OUTPUT = 4096
+MAX_UNIT_BYTES = 65536
+CLEAN_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "HOME": "/nonexistent"}
+# Simulation de ce que fait `update-os.yml` (rôle os-update) : monte les paquets et leurs nouvelles dépendances (noyau), ne
+# retire rien, respecte `apt-mark hold`.
+APT_SIMULATE = ["apt-get", "-s", "-o", "Debug::NoLocking=1", "-o", "APT::Get::Show-User-Simulation-Note=0", "--with-new-pkgs"]
+APT_INST = re.compile(r"^Inst (\S+) (?:\[([^\]]+)\] )?\((\S+) ([^)]*)\)")
+FACT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._~:+@/-]{0,199}")
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+# Le premier numéro pointé de la réponse ; un suffixe n'est gardé que s'il dit une préversion.
+DOTTED = r"(?<![\d.])v?(\d+(?:\.\d+)+(?:-(?:alpha|beta|rc)[.\d]*)?)"
+# Programmes posés par les rôles : nom → chemins (`/home/*` : le compte de service du parc), argument FIXE, numéro. Liste
+# FERMÉE : un nouveau composant dont la fiche dit `probe: { kind: binary }` s'ajoute ici.
+BINARIES = (
+    ("node_exporter", "/usr/local/bin/node_exporter", "--version", DOTTED),
+    ("pushgateway", "/usr/local/bin/pushgateway", "--version", DOTTED),
+    ("nginx", "/usr/sbin/nginx", "-v", DOTTED),
+    ("haproxy", "/usr/sbin/haproxy", "-v", DOTTED),
+    ("bitcoind", "/home/*/bitcoin/bin/bitcoind", "--version", DOTTED),
+    ("brk", "/home/*/.cargo/bin/brk", "--version", DOTTED),
+    ("electrs", "/usr/local/bin/electrs", "--version", DOTTED),
+    ("llama-server", "/opt/llamacpp/current/llama-server", "--version", r"version:\s*(\d+)"),
+    ("openclaw", "/home/*/.openclaw/bin/openclaw", "--version", DOTTED),
+    ("opencode", "/usr/local/bin/opencode", "--version", DOTTED),
+    ("xmrig", "/opt/xmrig/current/xmrig", "--version", DOTTED),
+    ("monerod", "/opt/monero/current/monerod", "--version", DOTTED),
+    ("astar-collator", "/usr/local/bin/astar-collator", "--version", DOTTED),
+    ("ollama", "/usr/local/bin/ollama", "--version", DOTTED),
+    ("go", "/usr/local/go/bin/go", "version", DOTTED),
+)
+# Node embarqué par un service : plusieurs versions cohabitent sur le disque, seule l'unité dit laquelle tourne.
+UNIT_NODES = (
+    ("openclaw-node", "/home/*/.config/systemd/user/openclaw-gateway.service"),
+    ("starnet-node", "/etc/systemd/system/starnet.service"),
+)
+UNIT_NODE = re.compile(r"^ExecStart=\S*/node-v(\d+(?:\.\d+)+)/bin/node(?=\s|$)", re.M)
+
+
+def fact(value):
+    value = str(value)
+    return value if FACT.fullmatch(value) else "?"
+
+
+def unread(head, why):
+    """La ligne d'un fait illisible. Le texte vient parfois d'un programme ou du démon Docker : caviardé, sans guillemet."""
+    return mask(f'{head} error="{" ".join(str(why).replace(chr(34), " ").split())[:120]}"')
+
+
+def command_text(cmd, seconds):
+    """(sortie, None) d'une commande RÉUSSIE, ("", raison) sinon. En locale C : sa sortie est relue par des motifs."""
+    codes = []
+    out, complete = run_bounded(cmd, seconds, codes, CLEAN_ENV)
+    if out is None:
+        return "", f"{cmd[0]} absent"
+    if not complete:
+        return "", f"{cmd[0]} : délai ou budget de temps dépassé"
+    return (out, None) if codes == [0] else ("", f"{cmd[0]} : code {codes[0]}")
+
+
+def parse_os_release(text):
+    return dict(re.findall(r'^([A-Z_]+)="?([^"\n]*)"?$', text, re.M))
+
+
+def newer_kernel(names, running):
+    """Le noyau le plus récent de `/boot` s'il dépasse celui qui tourne, même variante (`-generic`) ; None sinon."""
+    def split(release):
+        return re.match(r"^(.*?)(-[a-z].*)?$", release).groups()
+    version, flavour = split(running)
+    found = [n[len("vmlinuz-"):] for n in names if n.startswith("vmlinuz-")]
+    same = sorted((r for r in found if split(r)[1] == flavour), key=lambda r: version_key(split(r)[0]))
+    return same[-1] if same and version_key(split(same[-1])[0]) > version_key(version) else None
+
+
+def read_small(path, limit=MAX_UNIT_BYTES):
+    """Début d'un fichier ORDINAIRE : ni lien au bout du chemin ni tube, qui bloquerait root."""
+    handle = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    try:
+        if not stat.S_ISREG(os.fstat(handle).st_mode):
+            raise OSError("pas un fichier ordinaire")
+        return os.read(handle, limit).decode(errors="replace")
+    finally:
+        os.close(handle)
+
+
+def os_release():
+    with open("/etc/os-release", encoding="utf-8", errors="replace") as handle:
+        return parse_os_release(handle.read(MAX_UNIT_BYTES))
+
+
+def versions_os(_budget):
+    release, running = os_release(), os.uname().release
+    with open("/proc/stat", encoding="ascii") as handle:
+        boot = re.search(r"^btime (\d+)", handle.read(), re.M)[1]
+    kernels = os.listdir("/boot") if os.path.isdir("/boot") else []
+    # Debian n'écrit pas toujours le témoin : un noyau installé plus récent que celui qui tourne dit la même chose.
+    newer = newer_kernel(kernels, running)
+    wanted = os.path.exists("/var/run/reboot-required") or newer is not None
+    return [mask(f"os id={fact(release.get('ID', ''))} version={fact(release.get('VERSION_ID', ''))} kernel={fact(running)}"
+                 f" boot={boot} reboot_required={'yes' if wanted else 'no'}" + (f" # noyau {newer} installé" if newer else ""))]
+
+
+def parse_simulation(text):
+    """`apt-get -s` → ([{name, installed, candidate, security}], {paquet laissé: raison}). `installed` None : paquet nouveau."""
+    upgrades, kept, why = [], {}, None
+    for line in text.splitlines():
+        if line.startswith("  "):
+            if why:
+                kept.update({name: why for name in line.split()})
+            continue
+        low = line.lower()
+        why = ("déploiement progressif, pas encore proposé" if "phasing" in low
+               else "retenu (apt-mark hold ou dépendance)" if "kept back" in low or low.startswith("not upgrading") else None)
+        match = APT_INST.match(line)
+        if match:
+            upgrades.append({"name": match[1], "installed": match[2], "candidate": match[3], "security": "security" in match[4].lower()})
+    return upgrades, kept
+
+
+def lists_age():
+    """Date du dernier `apt update` réussi, et s'il y a des listes."""
+    times = [os.stat(p).st_mtime for p in ("/var/lib/apt/periodic/update-success-stamp", "/var/lib/apt/lists/partial")
+             if os.path.exists(p)]
+    return (int(max(times)) if times else None), bool(glob.glob("/var/lib/apt/lists/*_Packages*"))
+
+
+def package_lines(upgrades, kept, sources, updated):
+    """Les lignes `apt` et `pkg`, paquets de sécurité d'abord. Ce qui dépasse est dit : absent, un paquet passerait pour à jour."""
+    known = sorted((u for u in upgrades if u["installed"]), key=lambda u: (not u["security"], u["name"]))
+    new = len(upgrades) - len(known)
+    out = [f"apt pending={len(known)} security={sum(u['security'] for u in known)}"
+           + (f" updated={updated}" if updated else "") + f" new={new} kept={len(kept)}"]
+    for u in known[:VERSIONS_MAX_PACKAGES]:
+        source = sources.get(u["name"].split(":")[0], u["name"])
+        out.append(mask(f"pkg name={fact(u['name'])} source={fact(source)} installed={fact(u['installed'])}"
+                        f" candidate={fact(u['candidate'])} security={'yes' if u['security'] else 'no'}"))
+    out += [unread(f"pkg name={fact(name)}", why) for name, why in sorted(kept.items())[:VERSIONS_MAX_KEPT]]
+    hidden = max(0, len(known) - VERSIONS_MAX_PACKAGES) + max(0, len(kept) - VERSIONS_MAX_KEPT)
+    if hidden:
+        out.append(unread("pkg", f"{hidden} autre(s) paquet(s) non affiché(s)"))
+    return out
+
+
+def versions_apt(budget):
+    updated, lists = lists_age()
+    if not lists:
+        return [unread("apt", "aucune liste de paquets (apt update jamais passé)")]
+    text, why = command_text([*APT_SIMULATE, "upgrade"], budget.take(25))
+    if why:
+        return [unread("apt", why)]
+    upgrades, kept = parse_simulation(text)
+    out = []
+    # Le correctif de sécurité peut être masqué par une version plus récente d'un autre dépôt : la même simulation, avec la
+    # suite de sécurité prioritaire (elle ne rétrograde rien), dit quels paquets en attendent un.
+    try:
+        suite = os_release()["VERSION_CODENAME"] + "-security"
+        secured, why = command_text([*APT_SIMULATE, "-t", suite, "upgrade"], budget.take(20))
+    except (OSError, KeyError):
+        secured, why = "", "nom de version du système illisible"
+    if why:
+        out.append(unread("apt", f"correctifs de sécurité non distingués : {why}"))
+    names = {u["name"] for u in parse_simulation(secured)[0] if u["security"]}
+    for upgrade in upgrades:
+        upgrade["security"] = upgrade["security"] or upgrade["name"] in names
+    text, why = command_text(["dpkg-query", "-W", "-f=${Package}\t${source:Package}\n"], budget.take(5))
+    if why:
+        out.append(unread("apt", f"paquets sources illisibles : {why}"))
+    return package_lines(upgrades, kept, dict(line.split("\t", 1) for line in text.splitlines() if "\t" in line), updated) + out
+
+
+def image_name(reference):
+    """`docker.io/library/registry:2@sha256:…` → (`registry:2`, `registry`) : la forme des fiches."""
+    name = re.sub(r"^(?:index\.)?docker\.io/(?:library/)?", "", reference.partition("@")[0])
+    return name, re.sub(r":[^:/]+$", "", name)
+
+
+def image_version(repository, config):
+    """La version que l'image dit d'elle-même ; None si elle ne la dit pas (l'étiquette peut alors suffire)."""
+    labels, last = config.get("Labels") or {}, repository.rsplit("/", 1)[-1]
+    value = labels.get("org.opencontainers.image.version") or ""
+    # Une image construite sur `ubuntu` hérite de ses étiquettes : « 24.04 » n'est pas la version du logiciel.
+    if labels.get("org.opencontainers.image.ref.name") in ("ubuntu", "debian") and last not in ("ubuntu", "debian"):
+        value = ""
+    if not value:
+        prefix = f"{re.sub(r'[^A-Z0-9]', '_', last.upper())}_VERSION="
+        value = next((e[len(prefix):] for e in config.get("Env") or [] if e.startswith(prefix)), "")
+    return value if FACT.fullmatch(value) and re.search(r"\d", value) else None
+
+
+def image_line(container, reference, image):
+    name, repository = image_name(reference)
+    found = [d.partition("@") for d in image.get("RepoDigests") or []]
+    digest = next((d for repo, _, d in found if image_name(repo)[1] == repository and DIGEST.fullmatch(d)), None)
+    version = image_version(repository, image.get("Config") or {})
+    try:
+        created = int(datetime.datetime.strptime(str(image.get("Created"))[:19], "%Y-%m-%dT%H:%M:%S")
+                      .replace(tzinfo=datetime.timezone.utc).timestamp())
+    except ValueError:
+        created = 0
+    tail = (f" version={version}" if version else "") + (f" created={created}" if created > 0 else "")
+    # L'empreinte (publique, forme vérifiée) est posée APRÈS les masques, qui la prendraient pour une clé.
+    return mask(f"image container={fact(container)} image={fact(name)}") + (f" digest={digest}" if digest else "") + mask(tail)
+
+
+def versions_images(whole):
+    budget = Budget(whole.take(VERSIONS_IMAGES_S))
+    failures = (OSError, ValueError, KeyError, TypeError, AttributeError, httpclient.HTTPException)
+    try:
+        running = docker_get("/containers/json", budget.take(8) or 1)
+    except failures as e:
+        return [unread("image", f"Docker ne répond pas : {e}")]
+    if running is None:
+        return ["# docker absent"]
+    out, images = [], {}
+    for row in running[:VERSIONS_MAX_CONTAINERS]:
+        name = "?"
+        try:
+            name = (row.get("Names") or ["?"])[0].lstrip("/")
+            if budget.take(1) < 1:
+                raise OSError("budget de temps épuisé")
+            reference, image = row["Image"], row["ImageID"]
+            if not DIGEST.fullmatch(image):
+                raise ValueError("identifiant d'image inattendu")
+            # L'étiquette a changé d'image depuis : Docker ne rend plus que l'identifiant, le conteneur garde le nom demandé.
+            if re.fullmatch(r"(?:sha256:)?[0-9a-f]{12,64}", reference) and re.fullmatch(r"[0-9a-f]{64}", row["Id"]):
+                reference = docker_get(f"/containers/{row['Id']}/json", budget.take(5) or 1)["Config"]["Image"]
+            if image not in images:
+                images[image] = docker_get(f"/images/{image}/json", budget.take(5) or 1)
+            out.append(image_line(name, reference, images[image]))
+        except failures as e:
+            out.append(unread(f"image container={fact(name)}", e))
+    if len(running) > VERSIONS_MAX_CONTAINERS:
+        out.append(unread("image", f"{len(running) - VERSIONS_MAX_CONTAINERS} conteneur(s) non affiché(s)"))
+    return out
+
+
+def path_steps(path):
+    """(propriétaire, droits) de chaque étape qui mène au programme, liens suivis un à un : qui possède l'une d'elles
+    choisit ce qui sera exécuté."""
+    current, parts, links = "/", [p for p in path.split("/") if p], 0
+    root = os.lstat(current)
+    steps = [(root.st_uid, root.st_mode)]
+    while parts:
+        current = os.path.join(current, parts.pop(0))
+        found = os.lstat(current)
+        steps.append((found.st_uid, found.st_mode))
+        if stat.S_ISLNK(found.st_mode):
+            links += 1
+            if links > 20:
+                raise OSError("trop de liens")
+            target = os.readlink(current)
+            parts = [p for p in target.split("/") if p] + parts
+            current = "/" if target.startswith("/") else os.path.dirname(current)
+    if not stat.S_ISREG(steps[-1][1]):
+        raise OSError("pas un fichier ordinaire")
+    return steps
+
+
+def runs_as(steps, nobody):
+    """(compte, None) sous lequel lancer le programme, (None, raison) s'il ne faut pas. Jamais 0."""
+    if any(mode & stat.S_IWOTH and not stat.S_ISLNK(mode) for _, mode in steps):
+        return None, "modifiable par tous"
+    owners = {uid for uid, _ in steps if uid != 0}
+    if len(owners) > 1:
+        return None, "plusieurs propriétaires"
+    return (owners.pop() if owners else nobody), None
+
+
+def drop_to(uid, gid):
+    def child():
+        os.setgroups([])
+        os.setgid(gid)
+        os.setuid(uid)
+        resource.setrlimit(resource.RLIMIT_CPU, (10, 10))
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    return child
+
+
+def run_dropped(cmd, uid, gid, seconds):
+    """(sortie et erreurs mêlées, None) ou ("", raison). Le programme appartient peut-être à un intrus : ni droit, ni
+    environnement, ni groupe, sortie et durée bornées, son groupe de processus tué à la fin."""
+    if uid == 0 or gid == 0:
+        return "", "refusé : tournerait en root"
+    if seconds < 1:
+        return "", "budget de temps épuisé"
+    try:
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd="/",
+                                env=CLEAN_ENV, start_new_session=True, preexec_fn=drop_to(uid, gid))
+    except (OSError, subprocess.SubprocessError) as e:
+        return "", f"lancement refusé : {getattr(e, 'strerror', None) or 'changement de compte impossible'}"
+    data, why, deadline = b"", None, time.monotonic() + seconds
+    try:
+        while len(data) < MAX_BINARY_OUTPUT:
+            if not select.select([proc.stdout], [], [], max(0.0, deadline - time.monotonic()))[0]:
+                why = "délai dépassé"
+                break
+            chunk = os.read(proc.stdout.fileno(), MAX_BINARY_OUTPUT)
+            if not chunk:
+                break
+            data += chunk
+    finally:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        proc.stdout.close()
+        proc.wait()
+    return data.decode(errors="replace"), why
+
+
+def version_in(text, pattern):
+    match = re.search(pattern, ANSI.sub("", text))
+    return match.group(1) if match else None
+
+
+def binary_line(name, path, argument, pattern, budget):
+    head = f"binary name={name}"
+    try:
+        uid, why = runs_as(path_steps(path), pwd.getpwnam("nobody").pw_uid)
+        if why:
+            return unread(head, f"non exécuté : {why}")
+        gid = pwd.getpwuid(uid).pw_gid
+    except OSError as e:
+        return unread(head, e.strerror or e)
+    except KeyError:
+        return unread(head, "non exécuté : propriétaire inconnu")
+    text, why = run_dropped([path, argument], uid, gid, budget.take(8))
+    version = version_in(text, pattern)
+    return f"{head} version={version}" if version else unread(head, why or "version introuvable dans sa réponse")
+
+
+def unit_node_line(name, path):
+    try:
+        match = UNIT_NODE.search(read_small(path))
+    except OSError as e:
+        return unread(f"binary name={name}", e.strerror or e)
+    return f"binary name={name} version={match[1]}" if match else unread(f"binary name={name}", "unité sans Node embarqué")
+
+
+def versions_binaries(whole):
+    budget, out = Budget(whole.take(VERSIONS_BINARIES_S)), []
+    try:
+        engine = docker_get("/version", budget.take(5) or 1)
+        if engine is not None:
+            out.append(f"binary name=docker version={fact(engine['Version'])}")
+    except (OSError, ValueError, KeyError, TypeError, httpclient.HTTPException) as e:
+        out.append(unread("binary name=docker", e))
+    for name, where, argument, pattern in BINARIES:
+        out += [binary_line(name, path, argument, pattern, budget) for path in sorted(glob.glob(where))[:3]]
+    for name, where in UNIT_NODES:
+        out += [unit_node_line(name, path) for path in sorted(glob.glob(where))[:3]]
+    return out
+
+
+def versions(args: list) -> None:
+    no_args(args)
+    budget = Budget(VERSIONS_BUDGET_S)
+    print("# versions — lecture seule ; `pkg` ne liste que ce qui a une mise à jour, `image` et `binary` que ce qui est présent")
+    # apt en dernier : le plus lent, il prend le temps que les autres laissent.
+    for subject, part in (("os", versions_os), ("image", versions_images), ("binary", versions_binaries), ("apt", versions_apt)):
+        try:
+            lines = part(budget)
+        except Exception as e:  # une partie en panne se dit, et ne cache pas les autres
+            lines = [unread(subject, e)]
+        for line in lines:
+            print(line, flush=True)
+
+
 # === security : la veille d'intrusion (intrusion-watch) ======================
 #
 # Lit le rapport local du relevé. Un nom de compte VISÉ n'est rendu que s'il existe sur la machine ou
@@ -856,8 +1253,8 @@ def security(args: list) -> None:
 
 
 VERBS = {"logs": logs, "status": status, "containers": containers, "stats": stats,
-         "firewall": firewall, "system": system, "disk": disk, "ports": ports, "http": http,
-         "security": security, "alerts": alerts}
+         "firewall": firewall, "system": system, "disk": disk, "versions": versions, "ports": ports,
+         "http": http, "security": security, "alerts": alerts}
 
 
 def main() -> None:

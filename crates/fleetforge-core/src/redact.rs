@@ -143,6 +143,23 @@ pub fn redact_text(text: &str) -> String {
         .join("\n")
 }
 
+/// Sortie du verbe `versions` de ro-gate : caviardée comme le reste, sauf l'empreinte d'une image (` digest=sha256:` suivi
+/// de 64 chiffres hexadécimaux, sur une ligne `image`), publique et nécessaire pour épingler une version. Rendue en fin de ligne.
+pub fn redact_versions(text: &str) -> String {
+    static RX: OnceLock<Regex> = OnceLock::new();
+    let digest = RX.get_or_init(|| Regex::new(r"^(image .*?)( digest=sha256:[0-9a-f]{64})( .*)?$").expect("motif valide"));
+    let mut redactor = Redactor::new();
+    text.lines()
+        .filter_map(|line| match digest.captures(line) {
+            Some(parts) => redactor
+                .line(&format!("{}{}", &parts[1], parts.get(3).map_or("", |rest| rest.as_str())))
+                .map(|rest| format!("{rest}{}", &parts[2])),
+            None => redactor.line(line),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -195,6 +212,23 @@ mod tests {
         ] {
             let out = one(line);
             assert!(!out.contains(leaked), "{out}");
+        }
+    }
+
+    #[test]
+    fn the_digest_of_an_image_survives_in_versions_only() {
+        let digest = format!("digest=sha256:{}", "a1".repeat(32));
+        let line = format!("image container=prometheus image=prom/prometheus:v3.17.0 {digest} version=3.17.0");
+        let kept = redact_versions(&line);
+        assert!(kept.contains(&digest) && kept.contains("version=3.17.0"), "{kept}");
+        assert!(!redact_text(&line).contains(&digest));
+        for other in [
+            format!("pkg name=x {digest}"),
+            format!("image container=x image=y digest=sha256:{}", "a1".repeat(33)),
+            format!("image container=x image=y token={} {digest}", "b2".repeat(20)),
+        ] {
+            let out = redact_versions(&other);
+            assert!(!out.contains(&"b2".repeat(20)) && (other.contains("token=") || !out.contains(&"a1".repeat(32))), "{out}");
         }
     }
 

@@ -776,7 +776,7 @@ Détails :
   références et des commits validés par une grammaire fermée.
 - `ssh_diagnose` : verbes de `ro-gate` seulement — `logs journal|unit
   NOM|docker NOM [DURÉE] [all]`, `status UNITÉ`, `containers`, `stats`,
-  `firewall`, `system`, `disk`, `ports`, `security`, `http PORT [CHEMIN]` ; `verb` peut porter la
+  `firewall`, `system`, `disk`, `versions`, `ports`, `security`, `http PORT [CHEMIN]` ; `verb` peut porter la
   demande entière (`"logs docker searxng 1h"`). `disk` (lecture seule, ~40 s au
   plus) dit ce qui remplit les disques et ce qui est récupérable, une ligne
   `<sujet> clé=valeur…` par mesure, tailles en octets : `fs` (df), `docker.*`
@@ -789,6 +789,12 @@ Détails :
   `ff_ro_diagnostics: true` au déploiement puis
   `./play.sh <parc> deploy-readonly-user.yml --limit <entrées canoniques>` :
   sans clé, `503 not_configured`.
+  `versions` (sans argument, lecture seule, ~50 s au plus) dit ce qui est installé, une ligne par fait : `os`
+  (version, noyau, date de démarrage, `reboot_required`), `image` (conteneurs démarrés : image, empreinte, version que
+  l'image dit d'elle-même), `binary` (programmes posés par les rôles, liste fermée ; lancés sous le propriétaire du
+  fichier ou `nobody`, jamais root), `apt` (nombre de mises à jour, dont sécurité ; `updated` = date des listes, jamais
+  rafraîchies ici) et `pkg` (`name`, `source`, `installed`, `candidate`, `security`, 60 au plus, sécurité d'abord :
+  seulement ce qui a une mise à jour). Un fait illisible donne `… error="raison"`.
   `security` (sans argument) rend le rapport de la veille d'intrusion
   (`deploy-intrusion-watch.yml`) : `source`, `attempts`, `finding`,
   `finding.detail`, `source.top`, `account.targeted` (nom montré seulement s'il

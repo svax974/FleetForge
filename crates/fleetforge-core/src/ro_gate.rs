@@ -38,13 +38,14 @@ pub const VERBS: &[&str] = &[
     "firewall",
     "system",
     "disk",
+    "versions",
     "ports",
     "http",
     "security",
 ];
 
 /// Plafond de la sortie conservée. La passerelle plafonne déjà (80 lignes,
-/// 60 pour `disk`, 16 Kio en HTTP) ; ce second plafond protège d'une passerelle d'une autre
+/// 60 pour `disk`, environ 150 pour `versions`, 16 Kio en HTTP) ; ce second plafond protège d'une passerelle d'une autre
 /// version, ou d'un hôte qui ne serait pas celui qu'on croit.
 const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 
@@ -333,6 +334,7 @@ mod tests {
             ("containers", v(&[])),
             ("system", v(&[])),
             ("disk", v(&[])),
+            ("versions", v(&[])),
             ("security", v(&[])),
             ("http", v(&["9750"])),
             ("http", v(&["9750", "/metrics?x=1"])),
@@ -355,6 +357,7 @@ mod tests {
             ("containers", v(&["--no-trunc"])),
             ("disk", v(&["/"])),
             ("disk", v(&["--prune"])),
+            ("versions", v(&["openssl"])),
             ("security", v(&["--accept"])),
             ("security", v(&["ssh"])),
             ("http", v(&["0"])),

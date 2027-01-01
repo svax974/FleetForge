@@ -26,7 +26,7 @@
 use anyhow::anyhow;
 use fleetforge_core::ansible_output;
 use fleetforge_core::automation::{is_plain_value, validate_extra_vars, validate_run_id, validate_tags};
-use fleetforge_core::redact::redact_text;
+use fleetforge_core::redact::{redact_text, redact_versions};
 use fleetforge_core::{
     ro_gate, AnsibleRun, Fault, FaultKind, LockPolicy, PlaybookRequest, PreparedRun, RunIdPolicy, RunOptions, RunSelection,
 };
@@ -164,7 +164,7 @@ async fn ssh_diagnose(state: &AppState, role: Role, scope: &Scope, p: &Params) -
     if role == Role::Automation {
         // ro-gate caviarde déjà sur l'hôte ; une passerelle d'une autre version
         // ne doit pas suffire à faire sortir un secret.
-        diagnosis.output = redact_text(&diagnosis.output);
+        diagnosis.output = if verb == "versions" { redact_versions(&diagnosis.output) } else { redact_text(&diagnosis.output) };
     }
     let mut value = serde_json::to_value(diagnosis)?;
     value["parc"] = json!(parc);
