@@ -289,6 +289,7 @@ fn get_role_metadata(name: &str) -> (String, String) {
         "intrusion-watch-install" => ("Veille d'intrusion".into(), "Relevé en lecture seule toutes les 5 min (ssh, pare-feu, fail2ban, sondes web, comptes, clés, ports) publié par node_exporter ; ne bloque rien.".into()),
         "intrusion-watch-remove" => ("Retrait de la veille d'intrusion".into(), "Retire la minuterie, le script et les métriques ; l'état et la configuration restent.".into()),
         "intrusion-watch-purge" => ("Purge de la veille d'intrusion".into(), "Retire la veille d'intrusion, son état et sa configuration.".into()),
+        "os-update" => ("Mises à jour du système".into(), "Simule puis installe les mises à jour de paquets (sécurité seule ou toutes), redémarre si le système le demande et constate le retour des conteneurs et des services. La machine qui porte FleetForge est reconnue : son redémarrage est programmé après le jeu, et needrestart n'y touche pas au service.".into()),
         "journald-setup" => ("Plafond du journal systemd".into(), "Limite la taille et la rétention du journal systemd via un drop-in, puis élague l'existant. Sans lui, journald consomme jusqu'à 10 % du disque sans limite de durée.".into()),
 
         // Docker

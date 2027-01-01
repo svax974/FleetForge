@@ -1,0 +1,184 @@
+---
+# Met à jour les paquets d'UNE machine, la redémarre si elle le demande, puis constate qu'elle est revenue entière.
+#
+# Pas encadré par `intrusion-watch-install` : aucun relevé de la veille ne change ici. Les fichiers de configuration locaux
+# sont gardés (sudoers compris), et le compte d'un démon posé par un paquet n'a pas de shell, donc n'est pas relevé. Un
+# compte avec shell, une clé ou un port qui apparaîtrait pendant une mise à jour DOIT sonner.
+
+- name: Gather the release of the machine
+  ansible.builtin.setup:
+    gather_subset: [min]
+
+- name: Require an apt system
+  ansible.builtin.assert:
+    that: ansible_facts['os_family'] == 'Debian'
+    fail_msg: "Machine sans apt ({{ ansible_facts['distribution'] }}) : ce rôle ne sait mettre à jour que Debian et Ubuntu."
+    quiet: true
+
+- name: Measure the free space
+  ansible.builtin.command:
+    argv: [df, -BM, --output=avail, /, /boot, /var]
+  register: os_update_free
+  changed_when: false
+  check_mode: false
+
+- name: Refuse to start on a full disk
+  vars:
+    free: "{{ os_update_free.stdout_lines[1:] | map('trim') | map('replace', 'M', '') | map('int') | min }}"
+  ansible.builtin.assert:
+    that: free | int >= os_update_min_free_mb | int
+    fail_msg: "{{ free }} Mio libres sur /, /boot ou /var : il en faut {{ os_update_min_free_mb }} (os_update_min_free_mb). Voir `ro-gate disk`."
+    quiet: true
+
+# Rafraîchies en simulation aussi : sur de vieilles listes, `--check` annoncerait autre chose que ce qui sera fait. Le run
+# réel qui suit dans l'heure repart des mêmes listes.
+- name: Refresh the package lists
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+    lock_timeout: 300
+  changed_when: false
+  check_mode: false
+
+# La même simulation que `ro-gate versions` : ce que le hub a montré est ce qui est fait. `upgrade --with-new-pkgs` et non
+# `dist-upgrade` : installe les dépendances nouvelles (un noyau), ne retire JAMAIS un paquet.
+- name: Simulate the upgrade
+  ansible.builtin.command:
+    argv: >-
+      {{ ['apt-get', '-s', '-o', 'APT::Get::Show-User-Simulation-Note=0', '--with-new-pkgs']
+         + (['-t', os_update_suite] if update_os_scope == 'security' else []) + ['upgrade'] }}
+  environment:
+    LC_ALL: C
+  register: os_update_simulated
+  changed_when: false
+  check_mode: false
+
+# `Inst <paquet> [<installée>] (<proposée> <origines>)` ; sans crochets : un paquet nouveau, tiré par un autre.
+- name: List what it changes
+  vars:
+    lines: >-
+      {{ os_update_simulated.stdout_lines | select('match', 'Inst ')
+         | select('search', 'security' if update_os_scope == 'security' else '.', ignorecase=true) | list }}
+  ansible.builtin.set_fact:
+    os_update_majors: "{{ lines | join('\n') | regex_findall(os_update_major_jump, multiline=true) | map('first') | list }}"
+    os_update_names: "{{ lines | select('match', 'Inst [^ ]+ [^(]') | map('split') | map(attribute=1) | list }}"
+    os_update_kernel: "{{ lines | select('match', 'Inst linux-image-') | list | length > 0 }}"
+
+- name: Leave out the major jumps of third-party packages
+  ansible.builtin.set_fact:
+    os_update_names: "{{ os_update_names | difference(os_update_majors) }}"
+
+- name: Show the packages concerned
+  ansible.builtin.debug:
+    msg: >-
+      {{ os_update_names | length }} paquet(s) à mettre à jour ({{ update_os_scope }}) : {{ os_update_names | join(' ') | default('aucun', true) }}.
+      Montées majeures de dépôts tiers laissées : {{ os_update_majors | join(' ') | default('aucune', true) }}.
+
+- name: Note what runs before the update
+  ansible.builtin.script: state.sh
+  register: os_update_before
+  changed_when: false
+  check_mode: false
+
+# needrestart relance les services dont une bibliothèque a changé : FleetForge en est un, et c'est lui qui joue ce playbook.
+# Il reprendra les siennes à son prochain démarrage.
+- name: Look for needrestart on the FleetForge machine
+  ansible.builtin.stat:
+    path: /etc/needrestart/conf.d
+  register: os_update_needrestart
+  when: os_update_is_controller | bool
+
+- name: Keep needrestart away from the service that runs this playbook
+  ansible.builtin.copy:
+    dest: /etc/needrestart/conf.d/fleetforge.conf
+    content: |
+      # Posé par FleetForge (rôle os-update) : ce service lance Ansible, le relancer pendant une mise à jour la tuerait.
+      $nrconf{override_rc}{qr(^fleetforge)} = 0;
+    owner: root
+    group: root
+    mode: "0644"
+    validate: perl -c %s
+  when:
+    - os_update_is_controller | bool
+    - os_update_needrestart.stat.exists
+
+# `force-confold` : la configuration posée par les rôles l'emporte toujours. Les paquets tenus (`apt-mark hold`) n'y sont pas.
+- name: Upgrade the packages
+  ansible.builtin.apt:
+    name: "{{ os_update_names }}"
+    state: latest
+    only_upgrade: true
+    default_release: "{{ os_update_suite if update_os_scope == 'security' else omit }}"
+    fail_on_autoremove: true  # `--no-remove` : échoue plutôt que de retirer un paquet
+    dpkg_options: "force-confdef,force-confold"
+    lock_timeout: 300
+  environment:
+    NEEDRESTART_MODE: a
+  when: os_update_names | length > 0
+
+- name: Ask the system whether it must reboot
+  ansible.builtin.script: reboot-required.sh
+  register: os_update_reboot_asked
+  changed_when: false
+  check_mode: false
+
+# En simulation rien n'est installé : un noyau annoncé vaut une demande.
+- name: Decide the reboot
+  ansible.builtin.set_fact:
+    os_update_reboot_needed: "{{ os_update_reboot_asked.stdout_lines | last | trim == 'yes' or (ansible_check_mode and os_update_kernel | bool) }}"
+
+- name: Reboot and wait for the machine
+  ansible.builtin.reboot:
+    reboot_timeout: "{{ os_update_reboot_timeout | int }}"
+    msg: "Redémarrage après mise à jour du système (FleetForge)"
+  when:
+    - os_update_reboot_needed | bool
+    - update_os_reboot == 'if_required'
+    - not (os_update_is_controller | bool)
+
+- name: Wait until everything that ran is back
+  vars:
+    now: "{{ os_update_after.stdout_lines | default([]) }}"
+  ansible.builtin.script: state.sh
+  register: os_update_after
+  changed_when: false
+  failed_when: false
+  retries: "{{ os_update_back_retries | int }}"
+  delay: 10
+  until:
+    - os_update_before.stdout_lines | select('match', 'conteneur ') | difference(now) | length == 0
+    - now | select('match', 'echec ') | difference(os_update_before.stdout_lines) | length == 0
+  when: not ansible_check_mode
+
+- name: Fail when something did not come back
+  vars:
+    gone: "{{ os_update_before.stdout_lines | select('match', 'conteneur ') | difference(os_update_after.stdout_lines) }}"
+    broken: "{{ os_update_after.stdout_lines | select('match', 'echec ') | difference(os_update_before.stdout_lines) }}"
+  ansible.builtin.assert:
+    that: (gone + broken) | length == 0
+    fail_msg: "Depuis la mise à jour — conteneurs absents : {{ gone | join(', ') | default('aucun', true) }} ; unités en échec : {{ broken | join(', ') | default('aucune', true) }}."
+    quiet: true
+  when: not ansible_check_mode
+
+- name: Schedule the reboot of the FleetForge machine after this run
+  ansible.builtin.shell:
+    cmd: >-
+      systemctl is-active --quiet fleetforge-os-reboot.timer ||
+      systemd-run --collect --unit=fleetforge-os-reboot --on-active={{ os_update_controller_delay | quote }}
+      --description='Redémarrage après mise à jour du système (FleetForge)' /bin/systemctl reboot
+  changed_when: true
+  when:
+    - os_update_reboot_needed | bool
+    - update_os_reboot == 'if_required'
+    - os_update_is_controller | bool
+
+- name: Say what was done
+  vars:
+    planned: "{{ 'simulation, rien de changé' if ansible_check_mode else 'fait' }}"
+    reboot: >-
+      {{ 'non demandé' if not (os_update_reboot_needed | bool)
+         else 'demandé, pas fait (update_os_reboot=never)' if update_os_reboot == 'never'
+         else (('à programmer ' if ansible_check_mode else 'programmé ') ~ os_update_controller_delay ~ ' après ce jeu (machine de FleetForge) : à constater par ro-gate versions') if os_update_is_controller | bool
+         else 'prévu' if ansible_check_mode else 'fait, machine et conteneurs revenus' }}
+  ansible.builtin.debug:
+    msg: "{{ inventory_hostname }} : {{ os_update_names | length }} paquet(s) ({{ planned }}). Redémarrage : {{ reboot }}."

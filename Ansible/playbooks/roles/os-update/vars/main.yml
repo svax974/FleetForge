@@ -1,0 +1,6 @@
+---
+os_update_suite: "{{ ansible_facts['distribution_release'] }}-security"
+
+# Un paquet d'un dépôt tiers (Docker, Node, MongoDB…) qui change de premier numéro : une montée majeure n'est jamais faite en
+# passant. Ubuntu et Debian n'en publient pas dans une même version du système. Les `[:0-9]` écartés gardent l'époque (`5:29.1`) hors du compte.
+os_update_major_jump: '^Inst ([^ ]+) \[(?:[0-9]+:)?(?P<major>[0-9]+)(?![:0-9])[^ ]* \((?:[0-9]+:)?(?![0-9]+:)(?!(?P=major)(?![0-9]))[^ ]+ (?!Ubuntu|Debian)'

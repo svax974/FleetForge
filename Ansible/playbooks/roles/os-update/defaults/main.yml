@@ -1,0 +1,20 @@
+---
+# Mises à jour du système (update-os.yml). Les deux choix, à passer par `-e` ; les défauts sont les plus prudents.
+
+# `security` : seulement les paquets qui ont un correctif dans la suite de sécurité de la distribution.
+# `all`      : tous les paquets, dépôts tiers compris (Docker, nginx, MongoDB…), SAUF ceux de ces dépôts qui changeraient de
+#              version majeure : ils sont nommés, et restent à faire à la main.
+update_os_scope: security
+
+# `never` : dit seulement qu'un redémarrage est demandé. `if_required` : redémarre quand le système le demande.
+update_os_reboot: never
+
+# Attente du retour d'une machine, puis de ses conteneurs (toutes les 10 s).
+os_update_reboot_timeout: 900
+os_update_back_retries: 30
+
+# Machine de FleetForge : délai entre la fin du rôle et son redémarrage.
+os_update_controller_delay: 2min
+
+# Une mise à jour interrompue par un disque plein laisse dpkg en morceaux.
+os_update_min_free_mb: 500

@@ -1,0 +1,38 @@
+---
+# Plusieurs entrées d'inventaire désignent souvent la MÊME machine : une seule d'entre elles la met à jour. La machine qui
+# porte FleetForge est mise à part, qu'elle soit visée par l'entrée de FleetForge ou par une autre.
+- name: Check the two choices
+  ansible.builtin.assert:
+    that:
+      - update_os_scope in ['security', 'all']
+      - update_os_reboot in ['never', 'if_required']
+    fail_msg: "update_os_scope : security | all ; update_os_reboot : never | if_required."
+    quiet: true
+  run_once: true
+
+- name: Read the identity of the machine
+  ansible.builtin.slurp:
+    src: /etc/machine-id
+  register: os_update_id
+
+# Reconnue à l'identité de la machine d'où part le jeu, ou à l'adresse d'une entrée de la famille `fleetforge` (jeu lancé
+# depuis un autre poste). Derrière un NAT, même adresse et autre port : autre machine.
+- name: Recognise the machine and the one that runs FleetForge
+  vars:
+    identity: "{{ os_update_id.content | b64decode | trim }}"
+    here: "{{ lookup('ansible.builtin.file', '/etc/machine-id', errors='ignore') | default('', true) | trim }}"
+    fleetforge_ports: >-
+      {{ groups['all'] | map('extract', hostvars) | selectattr('ansible_roles', 'defined') | selectattr('ansible_roles', 'contains', 'fleetforge')
+         | selectattr('ansible_host', 'defined') | selectattr('ansible_host', 'equalto', ansible_host | default(inventory_hostname))
+         | map(attribute='ansible_port', default=22) | map('int') | list }}
+  ansible.builtin.set_fact:
+    os_update_machine_id: "{{ identity }}"
+    os_update_is_controller: "{{ identity == here or (ansible_port | default(22) | int) in fleetforge_ports }}"
+
+- name: Keep one inventory entry per machine
+  vars:
+    first: >-
+      {{ ansible_play_hosts | map('extract', hostvars) | selectattr('os_update_machine_id', 'defined')
+         | selectattr('os_update_machine_id', 'equalto', os_update_machine_id) | map(attribute='inventory_hostname') | first }}
+  ansible.builtin.group_by:
+    key: "os_update_{{ 'duplicate' if first != inventory_hostname else 'controller' if os_update_is_controller | bool else 'machine' }}"

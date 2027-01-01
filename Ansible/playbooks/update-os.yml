@@ -1,0 +1,58 @@
+---
+# Mises à jour du SYSTÈME d'une machine : paquets, puis redémarrage si le système le demande. Jamais de montée de version
+# du système (24.04 → 26.04) ni de montée majeure d'un paquet tiers (Docker, Node…), jamais un paquet tenu par `apt-mark hold`,
+# aucun paquet retiré.
+#
+#   ./play.sh <parc> update-os.yml --limit <machine> --check
+#   ./play.sh <parc> update-os.yml --limit <machine>                                   # correctifs de sécurité, sans redémarrage
+#   ./play.sh <parc> update-os.yml --limit <machine> -e update_os_scope=all -e update_os_reboot=if_required
+#
+# `--limit` OBLIGATOIRE. Plusieurs machines : l'une après l'autre, la suivante seulement si la précédente est revenue avec
+# ses conteneurs et sans unité en échec. Plusieurs entrées d'inventaire d'une même machine : elle n'est traitée qu'une fois.
+# La machine de FleetForge passe en dernier, et son redémarrage est PROGRAMMÉ après la fin du jeu : lancé dedans, il le tuerait.
+#
+# Ce que fait une mise à jour se lit sans rien toucher par `ssh_diagnose <machine> versions` (ro-gate).
+
+- name: Choix des machines
+  hosts: all
+  gather_facts: false
+  any_errors_fatal: true
+  remote_user: "{{ remote_username }}"
+  tags: [always]
+  tasks:
+    # play.sh ajoute lui-même un `--limit all:localhost:!…` quand une entrée est désactivée : ce n'est pas un choix.
+    - name: Require an explicit limit
+      vars:
+        wanted: "{{ ansible_limit | default('') | replace(',', ':') | split(':') | map('trim') | reject('match', '[!&]') | reject('equalto', '') | list }}"
+      ansible.builtin.assert:
+        that:
+          - wanted | difference(['localhost']) | length > 0
+          - wanted | intersect(['all', '*']) | length == 0
+        fail_msg: "Ce playbook met à jour et redémarre des machines : --limit <machine> est obligatoire (« all » refusé)."
+        quiet: true
+      run_once: true
+
+    - name: Choose the machines, each one once
+      ansible.builtin.include_role:
+        name: os-update
+        tasks_from: select
+
+- name: Mise à jour du système, une machine à la fois
+  hosts: os_update_machine
+  gather_facts: false
+  serial: 1
+  any_errors_fatal: true
+  remote_user: "{{ remote_username }}"
+  become: true
+  roles:
+    - os-update
+
+- name: Mise à jour du système de la machine de FleetForge
+  hosts: os_update_controller
+  gather_facts: false
+  serial: 1
+  any_errors_fatal: true
+  remote_user: "{{ remote_username }}"
+  become: true
+  roles:
+    - os-update

@@ -376,6 +376,8 @@ ffg_required_denies:
   - "update-journald-all*"
   - "update-loadtest-scrape*"
   - "update-opencode-model*"
+  # Met à jour les paquets d'une machine, root, et la redémarre.
+  - "update-os*"
   # Miroir LITTÉRAL de GLOBAL_DENY_PLAYBOOKS de la passerelle (back/src/modules/fleetforge-gateway/policy/playbookGlob.ts,
   # refusé en check COMME en run réel) : le spec playbookGlob.spec.ts de la passerelle lit ce fichier et exige chacun de ses
   # motifs ici, tel quel. Les motifs ci-dessus plus larges (`restore-*`, `*timescale*`, `migrate-*`…) restent : cette liste
