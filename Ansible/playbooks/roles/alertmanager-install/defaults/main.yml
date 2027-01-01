@@ -13,6 +13,7 @@ alertmanager_home: "/home/{{ remote_username }}/alertmanager"
 # clients envoient leurs identifiants dès que la variable existe, et Alertmanager les ignore tant qu'il n'en exige pas :
 # les rejouer TOUS d'abord (deploy-prometheus, deploy-timescale-ha, setup-server pour la passerelle `ro-gate`,
 # deploy-openclaw), ce rôle en dernier. Retour arrière : vider la variable, rejouer ce rôle.
+# Changer de mot de passe : même ordre ; deploy-prometheus finit alors en échec et le dit, enchaîner aussitôt avec ce rôle.
 # Pas dans un parc dont les alertes sont lues par l'application FleetForge ou par la source `alertmanager` d'OpenClaw :
 # elles n'envoient pas d'identifiants.
 alertmanager_web_user: alertmanager

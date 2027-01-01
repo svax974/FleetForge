@@ -85,13 +85,14 @@
 # Aucun portefeuille sur ces nœuds (relevé le 01/01/2027 : `listwallets` et `listwalletdir` vides) : sans ce module, qui
 # tient un compte RPC ne peut ni en créer un, ni signer. NBXplorer garde les clés publiques de son côté.
 # `BOF` : une ligne ajoutée en fin de fichier tomberait sous la section `[regtest]` de l'exemple livré par l'amont.
+# Sans `notify` : deploy-brk et deploy-esplora jouent aussi ce rôle, et redémarreraient les deux nœuds à la fois. La ligne
+# prend effet au redémarrage suivant, que l'opérateur choisit.
 - name: Disable the wallet
   ansible.builtin.lineinfile:
     path: "~/bitcoin/bitcoin.conf"
     regexp: '^#?disablewallet=.*'
     line: "disablewallet=1"
     insertbefore: BOF
-  notify: restart bitcoind
 
 # ── BRK (Bitcoin Research Kit) requirements ──
 - name: Explicitly disable pruning (BRK needs the full block files)

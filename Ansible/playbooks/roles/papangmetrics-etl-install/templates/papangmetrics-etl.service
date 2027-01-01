@@ -20,7 +20,7 @@ RestartSec=15
 RestartSteps=5
 RestartMaxDelaySec={{ pm_restart_max_delay }}
 {{ lookup('ansible.builtin.template', playbook_dir ~ '/lib/unit-confinement.j2',
-          template_vars={'confined_read': [pm_dir] + ([pm_dir ~ '/.env.empty:' ~ pm_dir ~ '/.env'] if pm_etl_db_separate | bool else [])}) }}
+          template_vars={'confined_read': ['dist', 'node_modules', 'package.json', 'certs'] | map('regex_replace', '^', pm_dir ~ '/') | list if pm_etl_db_separate | bool else [pm_dir]}) }}
 
 [Install]
 WantedBy=multi-user.target

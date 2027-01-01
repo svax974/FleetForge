@@ -27,7 +27,7 @@ pm_db_restricted: "{{ papangmetrics_app_pass | default('') | length > 0 }}"
 pm_db_user: "{{ papangmetrics_app_user | default('papangmetrics_app') if (pm_db_restricted | bool) else pm_db_admin_user }}"
 pm_db_pass: "{{ papangmetrics_app_pass if (pm_db_restricted | bool) else pm_db_admin_pass }}"
 # Compte de l'ETL seul (tables d'indicateurs, sans les comptes clients ni les clés d'API) dès que `papangmetrics_etl_pass`
-# est aussi au coffre : il lit alors `.env.etl`, et son unité lui cache `.env`. Même ordre que ci-dessus, app-role d'abord.
+# est aussi au coffre : il lit alors `.env.etl`, sans les secrets de la console d'administration, et son unité ne voit pas `.env`. Même ordre que ci-dessus, app-role d'abord.
 pm_etl_db_separate: "{{ (pm_db_restricted | bool) and papangmetrics_etl_pass | default('') | length > 0 }}"
 pm_db_etl_user: "{{ papangmetrics_etl_user | default('papangmetrics_etl') }}"
 pm_db_etl_pass: "{{ papangmetrics_etl_pass | default('') }}"

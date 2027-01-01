@@ -77,6 +77,15 @@
     - role: prometheus-install
       when: loadtest_scrape_mode in ['fast', 'normal']
       tags: [prometheus]
+  post_tasks:
+    - name: Check Alertmanager accepts the alerts of this Prometheus
+      ansible.builtin.include_role:
+        name: alertmanager-update
+        tasks_from: check
+        apply:
+          tags: [prometheus]
+      when: loadtest_scrape_mode in ['fast', 'normal']
+      tags: [prometheus]
 
 - name: vmagent of the production back hosts — global scrape interval
   hosts: back1-prod:back2-prod

@@ -8,3 +8,8 @@
     - prometheus-security
     # Sonde `service_up{service="prometheus"}` : le rôle d'installation seul laissait Prometheus sans sonde.
     - prometheus-monitoring
+  post_tasks:
+    - name: Check Alertmanager accepts the alerts of this Prometheus
+      ansible.builtin.include_role:
+        name: alertmanager-update
+        tasks_from: check

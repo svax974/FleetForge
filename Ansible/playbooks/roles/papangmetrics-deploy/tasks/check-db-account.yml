@@ -1,0 +1,27 @@
+---
+# Éprouve un compte de base depuis la machine des services : `account`, `account_pass`, `account_tables` (vide : toutes).
+# Mot de passe par stdin : `environment:` le mettrait sur la ligne de commande de `sh -c`, lisible par tout processus.
+- name: Connect with the account and read its rights
+  ansible.builtin.command:
+    argv: [node, -e, "{{ lookup('ansible.builtin.file', 'check-db-account.js') }}"]
+    chdir: "{{ pm_dir }}"
+    stdin: "{{ account_pass }}"
+  environment:
+    PGHOST: "{{ pm_db_host }}"
+    PGPORT: "{{ pm_db_port | string }}"
+    PGUSER: "{{ account }}"
+    PGDATABASE: "{{ pm_db_name }}"
+    CHECK_CA: "{{ pm_db_ssl_ca_path }}"
+    CHECK_TABLES: "{{ account_tables | join(',') }}"
+  become: true
+  become_user: "{{ pm_user }}"
+  register: pm_db_account
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: Stop before the services use an account that does not work
+  ansible.builtin.assert:
+    that: pm_db_account.rc | default(1) == 0
+    fail_msg: "{{ account }} : {{ pm_db_account.stderr | default('') or pm_db_account.msg | default('?') }}"
+    quiet: true

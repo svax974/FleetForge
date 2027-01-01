@@ -1,0 +1,24 @@
+---
+# Après chaque écriture de prometheus.yml (deploy-prometheus, update-loadtest-scrape) : les identifiants que Prometheus vient de recevoir sont-ils ceux qu'Alertmanager exige ?
+# Sinon plus aucune alerte ne part, et rien ne peut le dire par e-mail. Cas : coffre pas à jour sur la machine qui joue, ou
+# mot de passe changé. Un Alertmanager injoignable ou pas encore installé n'est pas l'affaire de ce contrôle.
+- name: Present the credentials of Prometheus to Alertmanager
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ alertmanager_port | default(9093) }}/-/ready"
+    url_username: "{{ alertmanager_web_user | default('alertmanager') if alertmanager_web_pass | default('') | length > 0 else omit }}"
+    url_password: "{{ alertmanager_web_pass if alertmanager_web_pass | default('') | length > 0 else omit }}"
+    force_basic_auth: "{{ alertmanager_web_pass | default('') | length > 0 }}"
+  delegate_to: "{{ alertmanager_host if alertmanager_host in groups['all'] else undef(hint='alertmanager_host: not an inventory host') }}"
+  register: alertmanager_credentials
+  failed_when: false
+  check_mode: false
+
+- name: Stop when Alertmanager refuses them
+  ansible.builtin.assert:
+    that: alertmanager_credentials.status | default(0) != 401
+    fail_msg: >-
+      Alertmanager refuse les identifiants de Prometheus : AUCUNE alerte ne part. Mot de passe changé : jouer
+      deploy-alertmanager.yml tout de suite. Sinon, mettre à jour le coffre de cette machine (`alertmanager_web_pass`) et rejouer.
+    quiet: true
+  # En simulation, Prometheus garde ses anciens identifiants : rien à conclure.
+  when: not ansible_check_mode

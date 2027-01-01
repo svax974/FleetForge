@@ -10,11 +10,16 @@ GRANT USAGE ON SCHEMA public TO {{ tsdb_etl_user }};
 -- Repart de zéro : une table retirée de la liste perd ses droits au rejeu.
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM {{ tsdb_etl_user }};
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM {{ tsdb_etl_user }};
-GRANT SELECT, INSERT, UPDATE, DELETE ON {{ tsdb_etl_tables | join(', ') }} TO {{ tsdb_etl_user }};
-DO $do$ DECLARE owned regclass; BEGIN
-  FOR owned IN SELECT d.objid::regclass FROM pg_depend d JOIN pg_class s ON s.oid = d.objid AND s.relkind = 'S'
-               WHERE d.classid = 'pg_class'::regclass AND d.refclassid = 'pg_class'::regclass
-                 AND d.refobjid IN ({% for t in tsdb_etl_tables %}'{{ t }}'::regclass{{ ', ' if not loop.last else '' }}{% endfor %}) LOOP
-    EXECUTE format('GRANT USAGE, SELECT ON SEQUENCE %s TO {{ tsdb_etl_user }}', owned);
+-- Une table absente (base neuve, avant sa restauration) est passée : `app-role` est rejoué après le chargement, et
+-- papangmetrics-deploy refuse un compte à qui il manque une table.
+DO $do$ DECLARE wanted text; owned regclass; BEGIN
+  FOREACH wanted IN ARRAY ARRAY['{{ tsdb_etl_tables | join("', '") }}'] LOOP
+    CONTINUE WHEN to_regclass(format('public.%I', wanted)) IS NULL;
+    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.%I TO {{ tsdb_etl_user }}', wanted);
+    FOR owned IN SELECT d.objid::regclass FROM pg_depend d JOIN pg_class s ON s.oid = d.objid AND s.relkind = 'S'
+                 WHERE d.classid = 'pg_class'::regclass AND d.refclassid = 'pg_class'::regclass
+                   AND d.refobjid = to_regclass(format('public.%I', wanted)) LOOP
+      EXECUTE format('GRANT USAGE, SELECT ON SEQUENCE %s TO {{ tsdb_etl_user }}', owned);
+    END LOOP;
   END LOOP;
 END $do$;

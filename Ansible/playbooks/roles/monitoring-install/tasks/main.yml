@@ -73,7 +73,9 @@
     dest: "{{ prometheus_home }}/prometheus.yml"
     owner: "{{ remote_username }}"
     group: "{{ remote_username }}"
-    mode: "0644"
+    # Porte les mots de passe de Prometheus et d'Alertmanager ; le conteneur tourne en root.
+    mode: "0640"
+  diff: false
 
 # La destruction/recréation n'est pas gratuite : prometheus.yml et web.yml sont
 # montés FICHIER par fichier, donc par inode. `template` écrit un temporaire

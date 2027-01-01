@@ -10,22 +10,24 @@
     quiet: true
   no_log: true
 
-# Activée avant que Prometheus ne sache s'identifier, elle éteindrait toutes les notifications du parc.
-- name: Look for the credentials in the Prometheus configuration
+# Activée avant que Prometheus ne sache s'identifier avec CE mot de passe, elle éteindrait toutes les notifications du parc.
+- name: Look for this password in the Prometheus configuration
   ansible.builtin.command:
-    argv: [grep, -cF, "username: '{{ alertmanager_web_user }}'", "/home/{{ remote_username }}/prometheus/prometheus.yml"]
+    argv: [grep, -cFf, "-", "/home/{{ remote_username }}/prometheus/prometheus.yml"]
+    stdin: "password: '{{ alertmanager_web_pass }}'"
   delegate_to: "{{ prometheus_host if prometheus_host in groups['all'] else undef(hint='prometheus_host: not an inventory host') }}"
   become: true
   register: _am_prometheus_auth
   changed_when: false
   check_mode: false
-  failed_when: _am_prometheus_auth.rc > 1
+  failed_when: false
+  no_log: true
 
 - name: Stop while Prometheus could not deliver its alerts
   ansible.builtin.assert:
-    that: _am_prometheus_auth.stdout | int >= 1
+    that: _am_prometheus_auth.stdout | default('0', true) | int >= 1
     fail_msg: >-
-      Prometheus n'envoie pas encore d'identifiants à Alertmanager : rejouer deploy-prometheus.yml d'abord (et les autres
+      Prometheus n'envoie pas encore ce mot de passe à Alertmanager : rejouer deploy-prometheus.yml d'abord (et les autres
       clients, voir defaults/main.yml d'alertmanager-install), sinon plus aucune alerte ne partirait.
     quiet: true
 

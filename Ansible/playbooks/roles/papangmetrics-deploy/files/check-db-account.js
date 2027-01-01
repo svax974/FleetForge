@@ -1,10 +1,10 @@
 // Compte des services PapangMetrics : il se connecte, lit et écrit les lignes, et n'est pas superutilisateur.
-// CHECK_TABLES (compte de l'ETL) : ces tables-là exactement, aucun droit sur les autres (comptes clients, clés d'API).
+// Mot de passe sur l'entrée standard. CHECK_TABLES (compte de l'ETL) : ces tables-là exactement, aucun droit sur les autres (comptes clients, clés d'API).
 const { Client } = require('pg');
 const { readFileSync } = require('fs');
 
 const ca = process.env.CHECK_CA;
-const client = new Client({ ssl: ca ? { ca: readFileSync(ca).toString() } : undefined, connectionTimeoutMillis: 10000 });
+const client = new Client({ password: readFileSync(0, 'utf8').trim(), ssl: ca ? { ca: readFileSync(ca).toString() } : undefined, connectionTimeoutMillis: 10000 });
 const only = (process.env.CHECK_TABLES || '').split(',').filter(Boolean);
 const rights = ['SELECT', 'INSERT', 'UPDATE', 'DELETE'].map((right) => `has_table_privilege(t.oid, '${right}')`);
 const expected = only.length ? `CASE WHEN t.relname = ANY($1) THEN ${rights.join(' AND ')} ELSE NOT (${rights.join(' OR ')}) END` : rights.join(' AND ');

@@ -57,9 +57,9 @@
         mkdir -p ~/.config/systemd/user/bitcoind.service.d
         printf '[Service]\nTimeoutStopSec=600\n' > ~/.config/systemd/user/bitcoind.service.d/stop.conf
         systemctl --user daemon-reload
-        systemctl --user disable bitcoind
         systemctl --user stop bitcoind
-        ! pgrep -x -u "$(id -u)" bitcoind
+        # Désactivée une fois le nœud arrêté : sur un arrêt raté, l'ancienne unité repart encore au démarrage de la machine.
+        ! pgrep -x -u "$(id -u)" bitcoind && systemctl --user disable bitcoind
       args:
         executable: /bin/bash
       changed_when: true
