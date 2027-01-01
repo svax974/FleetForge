@@ -790,7 +790,8 @@ Détails :
   `./play.sh <parc> deploy-readonly-user.yml --limit <entrées canoniques>` :
   sans clé, `503 not_configured`.
   `versions` (sans argument, lecture seule, ~50 s au plus) dit ce qui est installé, une ligne par fait : `os`
-  (version, noyau, date de démarrage, `reboot_required`), `image` (conteneurs démarrés : image, empreinte, version que
+  (version, noyau, date de démarrage, `reboot_required`, `machine` = empreinte commune à deux entrées d'inventaire qui
+  sont une seule machine ; ni `machine-id` ni identifiant de démarrage ne sortent), `image` (conteneurs démarrés : image, empreinte, version que
   l'image dit d'elle-même), `binary` (programmes posés par les rôles, liste fermée ; lancés sous le propriétaire du
   fichier ou `nobody`, jamais root), `apt` (nombre de mises à jour, dont sécurité ; `updated` = date des listes, jamais
   rafraîchies ici) et `pkg` (`name`, `source`, `installed`, `candidate`, `security`, 60 au plus, sécurité d'abord :

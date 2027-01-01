@@ -10,11 +10,13 @@ python3 -I Ansible/scripts/test_ro_gate_versions.py -v
 
 La passerelle tourne en root : ce qui décide du compte sous lequel un programme est lancé est contrôlé ici, cas par cas."""
 import importlib.util
+import io
 import os
 import stat
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 sys.dont_write_bytecode = True
 ROLE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "playbooks/roles/readonly-user-install")
@@ -70,6 +72,19 @@ class PackageTests(unittest.TestCase):
         line = gate.package_lines([{"name": "x security=yes", "installed": "1\npkg name=y", "candidate": "2", "security": False}], {}, {}, None)[1]
         self.assertEqual(line, "pkg name=? source=? installed=? candidate=2 security=no")
         self.assertEqual(gate.unread("binary name=x", 'a" version=9\nos id=z').count('"'), 2)
+
+    def test_two_entries_of_one_machine_say_the_same_and_a_clone_does_not(self):
+        def said(ident, boot):
+            files = {"/etc/machine-id": ident, "/proc/sys/kernel/random/boot_id": boot}
+            with unittest.mock.patch("builtins.open", lambda path, **_: io.StringIO(files[path])):
+                return gate.same_machine()
+
+        one = said("abc\n", "boot-1\n")
+        self.assertRegex(one, r"^[0-9a-f]{16}$")
+        self.assertEqual(one, said("abc", "boot-1"))
+        self.assertNotEqual(one, said("abc", "boot-2"))
+        with unittest.mock.patch("builtins.open", side_effect=PermissionError):
+            self.assertIsNone(gate.same_machine())
 
     def test_a_kernel_waits_for_a_reboot_only_in_its_own_flavour(self):
         boot = ["vmlinuz-6.8.0-9-generic", "vmlinuz-6.8.0-101-generic", "vmlinuz-6.9.0-1-lowlatency", "initrd.img-7.0.0-1-generic"]

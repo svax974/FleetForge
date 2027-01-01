@@ -20,6 +20,7 @@ dédupliqués et plafonnés : le modèle lit des motifs, jamais un flux brut.
 import base64
 import datetime
 import glob
+import hashlib
 import http.client as httpclient  # `http` est le nom d'un verbe
 import ipaddress
 import json
@@ -876,6 +877,16 @@ def os_release():
         return parse_os_release(handle.read(MAX_UNIT_BYTES))
 
 
+def same_machine():
+    """Empreinte de la machine qui tourne : deux entrées d'inventaire qui la partagent sont une seule machine. L'identifiant du démarrage y entre :
+    deux machines clonées gardent le même `machine-id`. Ni l'un ni l'autre ne sort d'ici."""
+    try:
+        with open("/etc/machine-id", encoding="ascii") as ident, open("/proc/sys/kernel/random/boot_id", encoding="ascii") as boot:
+            return hashlib.sha256(f"{ident.read().strip()}:{boot.read().strip()}".encode()).hexdigest()[:16]
+    except (OSError, ValueError):
+        return None
+
+
 def versions_os(_budget):
     release, running = os_release(), os.uname().release
     with open("/proc/stat", encoding="ascii") as handle:
@@ -884,8 +895,10 @@ def versions_os(_budget):
     # Debian n'écrit pas toujours le témoin : un noyau installé plus récent que celui qui tourne dit la même chose.
     newer = newer_kernel(kernels, running)
     wanted = os.path.exists("/var/run/reboot-required") or newer is not None
+    machine = same_machine()
     return [mask(f"os id={fact(release.get('ID', ''))} version={fact(release.get('VERSION_ID', ''))} kernel={fact(running)}"
-                 f" boot={boot} reboot_required={'yes' if wanted else 'no'}" + (f" # noyau {newer} installé" if newer else ""))]
+                 f" boot={boot} reboot_required={'yes' if wanted else 'no'}"
+                 + (f" machine={machine}" if machine else "") + (f" # noyau {newer} installé" if newer else ""))]
 
 
 def parse_simulation(text):
