@@ -50,6 +50,8 @@
     - not ansible_check_mode
   block:
     # Attend la fin de l'écriture du cache : l'unité utilisateur, elle, tuerait le nœud au bout de 90 s.
+    # Désactivée une fois le nœud arrêté : sur un arrêt raté, l'ancienne unité repart encore au démarrage de la machine.
+    # Pas de commentaire à apostrophe DANS le script : Ansible la lit comme un guillemet ouvert (scripts/test_shell_scripts_load.py).
     - name: Ask the node to stop and wait until it has written its data
       ansible.builtin.shell: |
         set -o pipefail
@@ -58,7 +60,6 @@
         printf '[Service]\nTimeoutStopSec=600\n' > ~/.config/systemd/user/bitcoind.service.d/stop.conf
         systemctl --user daemon-reload
         systemctl --user stop bitcoind
-        # Désactivée une fois le nœud arrêté : sur un arrêt raté, l'ancienne unité repart encore au démarrage de la machine.
         ! pgrep -x -u "$(id -u)" bitcoind && systemctl --user disable bitcoind
       args:
         executable: /bin/bash
