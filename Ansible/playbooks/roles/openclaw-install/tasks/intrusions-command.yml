@@ -8,7 +8,7 @@
       ansible.builtin.assert:
         that:
           # Un identifiant de personne : un canal ou un groupe (négatif) montrerait le détail à ses membres.
-          - openclaw_heartbeat_to | string is match('^[1-9][0-9]*$')
+          - openclaw_heartbeat_to | string is match('^[1-9][0-9]*(?!(?s:.))')
           - openclaw_heartbeat_target == 'telegram'
           - openclaw_fleetwatch_source != 'fleetforge'
           # Sans quoi `main` appellerait ssh lui-même et lirait le détail malgré `fleet-ssh`.

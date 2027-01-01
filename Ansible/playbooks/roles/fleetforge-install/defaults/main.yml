@@ -359,6 +359,8 @@ ffg_required_denies:
   - "deploy-*monitoring*"
   - "update-*monitoring*"
   - "deploy-openclaw*"
+  # Pose la clé et le script qui appliquent un correctif en root sur chaque machine.
+  - "deploy-fix-gate*"
   - "deploy-opencode*"
   - "deploy-papanglabs-*"
   - "deploy-prometheus*"

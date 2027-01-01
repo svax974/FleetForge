@@ -321,6 +321,7 @@
     wa_origins: __wa_internal_probe__
     wa_others: __wa_internal_probe__
     wa_overlapping: __wa_internal_probe__
+    wa_own_probe: __wa_internal_probe__
     wa_prefix: __wa_internal_probe__
     wa_read_tpl: __wa_internal_probe__
 
@@ -629,6 +630,7 @@
       - lookup('ansible.builtin.vars', 'wa_origins') | string == '__wa_internal_probe__'
       - lookup('ansible.builtin.vars', 'wa_others') | string == '__wa_internal_probe__'
       - lookup('ansible.builtin.vars', 'wa_overlapping') | string == '__wa_internal_probe__'
+      - lookup('ansible.builtin.vars', 'wa_own_probe') | string == '__wa_internal_probe__'
       - lookup('ansible.builtin.vars', 'wa_prefix') | string == '__wa_internal_probe__'
       - lookup('ansible.builtin.vars', 'wa_read_tpl') | string == '__wa_internal_probe__'
     fail_msg: >-

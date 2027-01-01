@@ -574,7 +574,7 @@
       ansible.builtin.assert:
         that:
           # Un identifiant de personne : un canal ou un groupe (négatif) laisserait ses membres valider.
-          - openclaw_heartbeat_to | string is match('^[1-9][0-9]*$')
+          - openclaw_heartbeat_to | string is match('^[1-9][0-9]*(?!(?s:.))')
           - openclaw_heartbeat_target == 'telegram'
           - openclaw_fleetwatch_source != 'fleetforge'
         fail_msg: "openclaw_fix_enabled exige un destinataire Telegram (openclaw_heartbeat_to) et l'accès fleet-ssh."

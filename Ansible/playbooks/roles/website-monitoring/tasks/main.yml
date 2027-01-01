@@ -83,7 +83,7 @@
   until: >-
     'service_up{service="website"} 1' in (webmon_probe.content | default(''))
     and 'check="contenu de /"} 1' in (webmon_probe.content | default(''))
-    and webmon_probe.content.split('\n') | select('search', '^service_check_up.service="website".* 0$') | list | length == 0
+    and webmon_probe.content.split('\n') | select('search', '^service_check_up.service="website".* 0(?!(?s:.))') | list | length == 0
   changed_when: false
   when: not ansible_check_mode
   tags: [monitoring]
