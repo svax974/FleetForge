@@ -1,0 +1,12 @@
+---
+# Pas de second démarrage quand l'unité vient d'être convertie ou posée : `started` l'a déjà lancée avec ce fichier.
+- name: restart bitcoind unit
+  ansible.builtin.systemd:
+    name: bitcoind
+    state: restarted
+    daemon_reload: true
+  become: true
+  when:
+    - not (allow_unmanaged_bitcoind | default(false) | bool)
+    - rpcbtc_unit_start.state is defined
+    - rpcbtc_unit_start is not changed

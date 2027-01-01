@@ -45,6 +45,11 @@ ssh_src() {
       "export XDG_RUNTIME_DIR=/run/user/\$(id -u); $*"
 }
 
+# bitcoind tourne en unité système (confinée) ou, sur un nœud pas encore converti, en unité utilisateur : chaque machine
+# le dit par la présence de l'ancien fichier.
+NODE_CTL='node_ctl() { if [ -f ~/.config/systemd/user/bitcoind.service ]; then systemctl --user "$1" bitcoind; else sudo -n systemctl "$1" bitcoind; fi; }'
+eval "${NODE_CTL}"
+
 # rsync qui TIRE depuis la source. `|| rc=$?` (et non `rsync …; rc=$?`) : sous
 # `set -e`, un rsync non-nul tuerait le script avant la capture du code. On
 # tolère 23 (transfert partiel) et 24 (fichiers disparus) — bénins sur une
@@ -116,7 +121,7 @@ SRC_STOPPED=0
 restore_source() {
   if [ "${SRC_STOPPED}" -eq 1 ]; then
     log "Relance de bitcoind sur la source."
-    ssh_src "systemctl --user start bitcoind" || log "[WARN] échec relance source — à vérifier À LA MAIN."
+    ssh_src "${NODE_CTL}; node_ctl start" || log "[WARN] échec relance source — à vérifier À LA MAIN."
     SRC_STOPPED=0
   fi
 }
@@ -124,7 +129,7 @@ trap restore_source EXIT
 
 cold_reconcile() {
   log "Arrêt de bitcoind sur la source (passe froide)."
-  ssh_src "systemctl --user stop bitcoind"
+  ssh_src "${NODE_CTL}; node_ctl stop"
   SRC_STOPPED=1
   # Laisse LevelDB relâcher ses fichiers.
   sleep 5
@@ -166,7 +171,7 @@ START="$(date +%s)"
 log "=== Migration bitcoind : ${SRC_ADDR} → cet hôte ==="
 
 # La cible ne doit pas écrire dans son datadir pendant qu'on le remplace.
-systemctl --user stop bitcoind 2>/dev/null || true
+node_ctl stop 2>/dev/null || true
 
 hot_blocks   || { log "[ERROR] passe chaude en échec."; exit 1; }
 
@@ -181,7 +186,7 @@ fi
 cold_reconcile || { log "[ERROR] passe froide en échec (source relancée par le trap)."; exit 1; }
 
 log "Démarrage de bitcoind sur la cible."
-systemctl --user start bitcoind
+node_ctl start
 
 END="$(date +%s)"
 log "=== Migration terminée en $(( END - START )) s. Vérifier la synchro : "

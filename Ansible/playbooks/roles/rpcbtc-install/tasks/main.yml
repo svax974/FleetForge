@@ -1,14 +1,4 @@
 ---
-- name: Collecter les informations sur les services
-  ansible.builtin.service_facts:
-
-- name: Stop bitcoind service (if running)
-  ansible.builtin.service:
-    name: bitcoind
-    scope: user
-    state: stopped
-  when: "'bitcoind.service' in ansible_facts.services"
-
 # ── Ne JAMAIS supprimer ~/bitcoin ────────────────────────────────────────────
 # Le rôle faisait auparavant `state: absent` sur `~/bitcoin` avant de
 # réinstaller. Or la chaîne vit dans `~/bitcoin/data` : 887 Go au 11/08/2026.
@@ -74,22 +64,24 @@
     path: "~/bitcoin/data"
     state: directory
 
-- name: Creates bitcoin data directory
-  ansible.builtin.file:
-    path: "~/.config/systemd/user"
-    state: directory
+# Un nœud déjà en service garde son unité : ce rôle est joué pour les binaires seuls, sans arrêt du nœud. Poser l'unité
+# confinée sur un nœud existant est un geste à part, qui le redémarre :
+#   ./play.sh <parc> update-service-units.yml --tags node --limit <nœud>
+- name: Look for an existing system unit
+  ansible.builtin.stat:
+    path: /etc/systemd/system/bitcoind.service
+  register: rpcbtc_system_unit
 
-- name: Copy the service file
-  template: src=bitcoind.service dest="~/.config/systemd/user/bitcoind.service"
+- name: Find the scope of the running unit
+  ansible.builtin.include_tasks: scope.yml
 
-- name: Enable linger so the user service keeps running without an active session
-  ansible.builtin.command: "loginctl enable-linger {{ remote_username | quote }}"
-  become: true
-  changed_when: false
+- name: Install and start the unit on a new node
+  ansible.builtin.include_tasks: unit.yml
+  when: not rpcbtc_system_unit.stat.exists and rpcbtc_unit_scope == 'system'
 
-- name: Enable and start bitcoind service
-  ansible.builtin.service:
-    name: bitcoind
-    scope: user
-    enabled: yes
-    state: started
+- name: Say that the node still runs under its former unit
+  ansible.builtin.debug:
+    msg: >-
+      bitcoind de {{ inventory_hostname }} tourne encore sous l'unité utilisateur, sans confinement. Conversion (redémarre
+      le nœud) : ./play.sh {{ parc_name | default('<parc>') }} update-service-units.yml --tags node --limit {{ inventory_hostname }}
+  when: rpcbtc_unit_scope == 'user'

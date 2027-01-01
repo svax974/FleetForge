@@ -121,12 +121,21 @@
 # cette ligne, le redémarrage demandé plus tard (`-e rpcbtc_btcpay_restart=true`,
 # la commande que le rôle affiche) ne faisait rien : le fichier, déjà à jour,
 # n'était plus « changed » (16/12/2026, rpcbtc2).
+- name: Find the scope of the bitcoind unit
+  ansible.builtin.include_role:
+    name: rpcbtc-install
+    tasks_from: scope
+    apply:
+      tags: [node-access]
+  tags: [node-access]
+
 - name: Check bitcoind runs under its unit and has read the current bitcoin.conf
   ansible.builtin.shell: |
     set -o pipefail
     export XDG_RUNTIME_DIR=/run/user/$(id -u)
-    systemctl --user is-active bitcoind || true
-    pid=$(systemctl --user show -p MainPID --value bitcoind 2>/dev/null || echo 0)
+    ctl() { systemctl {{ '--user' if rpcbtc_unit_scope == 'user' else '' }} "$@"; }
+    ctl is-active bitcoind || true
+    pid=$(ctl show -p MainPID --value bitcoind 2>/dev/null || echo 0)
     if [ "${pid:-0}" -gt 0 ] && age=$(ps -o etimes= -p "$pid"); then
       [ "$(stat -c %Y ~/bitcoin/bitcoin.conf)" -gt "$(( $(date +%s) - age ))" ] && echo pending || echo current
     else
@@ -152,7 +161,7 @@
 - name: Fail when bitcoind is not under its unit
   ansible.builtin.fail:
     msg: >-
-      L'unité utilisateur `bitcoind` de {{ inventory_hostname }} est
+      L'unité `bitcoind` de {{ inventory_hostname }} est
       « {{ rpcbtc_btcpay_unit.stdout_lines | first | default('') | trim }} » : la redémarrer laisserait le nœud
       à l'arrêt si un bitcoind tourne à la main (voir rpcbtc-setup/tasks/main.yml).
       Réconcilier d'abord, puis rejouer.
@@ -164,10 +173,11 @@
   tags: [node-access]
 
 - name: Restart bitcoind for the BTCPay block (explicitly requested)
-  ansible.builtin.service:
+  ansible.builtin.systemd:
     name: bitcoind
-    scope: user
+    scope: "{{ rpcbtc_unit_scope }}"
     state: restarted
+  become: "{{ rpcbtc_unit_scope == 'system' }}"
   when:
     - rpcbtc_btcpay_pending | bool
     - rpcbtc_btcpay_restart | default(false) | bool

@@ -1,0 +1,12 @@
+---
+# Où tourne `bitcoind` sur cette machine : unité SYSTÈME (confinée) ou ancienne unité UTILISATEUR, tant que
+# `update-service-units.yml --limit <nœud>` ne l'a pas convertie. Tout ce qui arrête, démarre ou interroge le nœud
+# passe par `rpcbtc_unit_scope`, donc l'ordre des rejeux n'a pas d'importance.
+- name: Look for the former user unit of bitcoind
+  ansible.builtin.stat:
+    path: "/home/{{ remote_username }}/.config/systemd/user/bitcoind.service"
+  register: rpcbtc_user_unit
+
+- name: Set the systemd scope of bitcoind
+  ansible.builtin.set_fact:
+    rpcbtc_unit_scope: "{{ 'user' if rpcbtc_user_unit.stat.exists else 'system' }}"

@@ -3,8 +3,9 @@
 # garde-fou en tête de tasks/main.yml) : redémarrer l'unité tuerait le processus
 # manuel en cours.
 - name: restart bitcoind
-  ansible.builtin.service:
+  ansible.builtin.systemd:
     name: bitcoind
-    scope: user
+    scope: "{{ rpcbtc_unit_scope }}"
     state: restarted
+  become: "{{ rpcbtc_unit_scope == 'system' }}"
   when: not (allow_unmanaged_bitcoind | default(false) | bool)

@@ -35,9 +35,15 @@
     regexp: '^\s*rpcallowip=0[.]0[.]0[.]0/0\s*$'
     state: absent
 
+- name: Find the scope of the bitcoind unit
+  ansible.builtin.include_role:
+    name: rpcbtc-install
+    tasks_from: scope
+
 - name: Restart bitcoind service
-  ansible.builtin.service:
+  ansible.builtin.systemd:
     name: bitcoind
-    scope: user
+    scope: "{{ rpcbtc_unit_scope }}"
     state: restarted
+  become: "{{ rpcbtc_unit_scope == 'system' }}"
   when: not (allow_unmanaged_bitcoind | default(false) | bool)

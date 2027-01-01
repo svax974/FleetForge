@@ -10,8 +10,36 @@
 # BRK est visé par son GROUPE : deploy-brk.yml ne connaît que brk1, pas brk2 qui
 # sert l'ETL.
 #
+# bitcoind n'est visé que par son étiquette : poser son unité arrête le nœud, donc BRK et NBXplorer, quelques minutes.
+#   ./play.sh papanglabs update-service-units.yml --tags node --limit rpcbtc2
+#
 # Une machine à la fois, et le service doit tenir : avec `Type=simple`, systemd rend « démarré » même quand le programme
 # meurt aussitôt. Un échec sur la première arrête le passage avant la seconde.
+- name: Unité bitcoind
+  hosts: rpcsbtc:!esplora2
+  serial: 1
+  any_errors_fatal: true
+  remote_user: "{{ remote_username }}"
+  gather_facts: false
+  tags: [never, node]
+  tasks:
+    - name: Bitcoin node systemd unit
+      ansible.builtin.include_role:
+        name: rpcbtc-install
+        tasks_from: unit
+        apply:
+          tags: [node]
+
+    - name: Restart now when the unit changed
+      ansible.builtin.meta: flush_handlers
+
+    - name: Check bitcoind stays up
+      ansible.builtin.include_tasks:
+        file: lib/service-stays-up.yml
+        apply:
+          tags: [node]
+      vars: { service_names: [bitcoind] }
+
 - name: Unité BRK
   hosts: brks
   serial: 1

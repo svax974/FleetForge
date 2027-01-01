@@ -22,6 +22,7 @@ PLAYBOOKS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file_
 UNITS = [
     ("brk-install", "brk.service"),
     ("esplora-install", "esplora.service"),
+    ("rpcbtc-install", "bitcoind.service"),
     ("papangmetrics-api-install", "papangmetrics-api.service"),
     ("papangmetrics-etl-install", "papangmetrics-etl.service"),
     ("timescale-ha-agent", "timescale-ha.service.j2"),

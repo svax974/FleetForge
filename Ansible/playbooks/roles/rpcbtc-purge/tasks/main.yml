@@ -27,6 +27,20 @@
     enabled: false
   ignore_errors: true
 
+- name: Stop the bitcoind system unit
+  ansible.builtin.systemd:
+    name: bitcoind
+    state: stopped
+    enabled: false
+  become: true
+  ignore_errors: true
+
+- name: Remove the system unit file
+  ansible.builtin.file:
+    path: /etc/systemd/system/bitcoind.service
+    state: absent
+  become: true
+
 - name: Remove systemd user service file
   ansible.builtin.file:
     path: "~/.config/systemd/user/bitcoind.service"

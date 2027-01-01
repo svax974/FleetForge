@@ -1,0 +1,5 @@
+---
+# Compte et répertoire du nœud. Le compte reste celui d'administration (BRK et esplora lisent les fichiers de blocs sous
+# le même compte) : c'est le confinement de l'unité qui lui retire sudo, Docker et le reste de /home.
+rpcbtc_user: "{{ remote_username }}"
+rpcbtc_dir: "/home/{{ remote_username }}/bitcoin"

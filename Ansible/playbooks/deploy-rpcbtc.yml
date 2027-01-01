@@ -40,7 +40,7 @@
 # précédent, dont `rpcbtc-rpcauth` redémarre bitcoind à chaque rejeu. Le nouveau
 # binaire ne sert qu'au redémarrage suivant, que l'opérateur choisit : arrêter BRK
 # de la machine d'abord (sa tolérance est de 5 échecs en 30 min), arrêter bitcoind
-# proprement (`bitcoin-cli stop`, l'unité n'attend que 90 s), le relancer, attendre
+# proprement (`bitcoin-cli stop`, ou l'unité, qui attend dix minutes), le relancer, attendre
 # le bloc de tête, relancer BRK.
 # N'a lieu qu'à la demande :
 #   ./play.sh papanglabs deploy-rpcbtc.yml --limit rpcbtc2 --tags binaries

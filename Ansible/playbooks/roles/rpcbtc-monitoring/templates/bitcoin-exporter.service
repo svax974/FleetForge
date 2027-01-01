@@ -1,7 +1,6 @@
 [Unit]
 Description=Bitcoin Core Prometheus exporter
-# `bitcoind` tourne en unité UTILISATEUR (rpcbtc-install) : une unité système
-# ne peut pas en dépendre. L'ordonnancement n'est de toute façon pas requis —
+# Aucune dépendance envers `bitcoind.service` : l'ordonnancement n'est pas requis,
 # l'exporter publie bitcoin_up=0 tant que le nœud ne répond pas, ce qui est
 # exactement l'information voulue au démarrage de la machine.
 After=network-online.target

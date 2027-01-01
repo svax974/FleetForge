@@ -1,0 +1,90 @@
+---
+# Unité système de bitcoind, confinée (playbooks/lib/unit-confinement.j2). Jouée par main.yml sur un nœud neuf, et par
+# update-service-units.yml, qui convertit aussi un nœud encore en unité utilisateur. La conversion ARRÊTE le nœud puis le
+# relance : quelques minutes sans BRK ni NBXplorer.
+- name: Find the scope of the running unit
+  ansible.builtin.include_tasks: scope.yml
+
+# Un bitcoind lancé à la main garderait le verrou des données : l'unité système redémarrerait en boucle.
+- name: Read the state of the bitcoind process
+  ansible.builtin.shell: |
+    set -o pipefail
+    export XDG_RUNTIME_DIR=/run/user/$(id -u)
+    pgrep -x -u "$(id -u)" bitcoind >/dev/null || { echo stopped; exit 0; }
+    systemctl {{ '--user' if rpcbtc_unit_scope == 'user' else '' }} is-active bitcoind || true
+  args:
+    executable: /bin/bash
+  register: rpcbtc_unit_state
+  changed_when: false
+  check_mode: false
+
+- name: Refuse to touch a node started by hand
+  ansible.builtin.assert:
+    that: rpcbtc_unit_state.stdout | trim in ['stopped', 'active']
+    fail_msg: >-
+      Un bitcoind de {{ inventory_hostname }} tourne hors de son unité ({{ rpcbtc_unit_state.stdout | trim }}) : l'arrêter
+      proprement (`bitcoin-cli stop`), le relancer par son unité, puis rejouer.
+    quiet: true
+
+# Sans lui, la liaison du confinement vers ce fichier empêche l'unité de démarrer (nœud neuf).
+- name: Make sure bitcoin.conf exists
+  ansible.builtin.copy:
+    dest: "{{ rpcbtc_dir }}/bitcoin.conf"
+    content: ""
+    force: false
+    mode: '0600'
+
+- name: Deploy the bitcoind system unit
+  ansible.builtin.template:
+    src: bitcoind.service
+    dest: /etc/systemd/system/bitcoind.service
+    owner: root
+    group: root
+    mode: '0644'
+  become: true
+  notify: restart bitcoind unit
+
+- name: Convert the former user unit
+  when:
+    - rpcbtc_unit_scope == 'user'
+    - not ansible_check_mode
+  block:
+    # Attend la fin de l'écriture du cache : l'unité utilisateur, elle, tuerait le nœud au bout de 90 s.
+    - name: Ask the node to stop and wait until it has written its data
+      ansible.builtin.shell: |
+        set -o pipefail
+        export XDG_RUNTIME_DIR=/run/user/$(id -u)
+        mkdir -p ~/.config/systemd/user/bitcoind.service.d
+        printf '[Service]\nTimeoutStopSec=600\n' > ~/.config/systemd/user/bitcoind.service.d/stop.conf
+        systemctl --user daemon-reload
+        systemctl --user disable bitcoind
+        systemctl --user stop bitcoind
+        ! pgrep -x -u "$(id -u)" bitcoind
+      args:
+        executable: /bin/bash
+      changed_when: true
+
+    - name: Remove the former user unit
+      ansible.builtin.file:
+        path: "/home/{{ remote_username }}/.config/systemd/user/{{ item }}"
+        state: absent
+      loop: [bitcoind.service, bitcoind.service.d]
+
+    - name: Forget it in the user manager
+      ansible.builtin.systemd:
+        daemon_reload: true
+        scope: user
+
+    - name: Record the new scope
+      ansible.builtin.set_fact:
+        rpcbtc_unit_scope: system
+
+- name: Enable and start bitcoind
+  ansible.builtin.systemd:
+    name: bitcoind
+    state: started
+    enabled: true
+    daemon_reload: true
+  become: true
+  register: rpcbtc_unit_start
+  when: not ansible_check_mode

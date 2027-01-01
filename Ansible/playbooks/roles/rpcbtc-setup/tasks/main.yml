@@ -17,12 +17,17 @@
 #
 # Le rôle refuse donc de continuer tant que l'écart n'est pas réconcilié. C'est
 # un déploiement qui échoue franchement plutôt qu'un nœud arrêté en silence.
+- name: Find the scope of the bitcoind unit
+  ansible.builtin.include_role:
+    name: rpcbtc-install
+    tasks_from: scope
+
 - name: Detect a bitcoind process running outside its systemd unit
   ansible.builtin.shell: |
     set -o pipefail
     export XDG_RUNTIME_DIR=/run/user/$(id -u)
     PID=$(pgrep -x bitcoind || true)
-    STATE=$(systemctl --user is-active bitcoind 2>/dev/null || true)
+    STATE=$(systemctl {{ '--user' if rpcbtc_unit_scope == 'user' else '' }} is-active bitcoind 2>/dev/null || true)
     echo "${PID:-none}|${STATE:-unknown}"
   args:
     executable: /bin/bash
@@ -34,12 +39,12 @@
   ansible.builtin.fail:
     msg: >-
       Un processus bitcoind tourne (PID {{ btc_process_state.stdout.split('|')[0] }})
-      alors que l'unité utilisateur `bitcoind` est
+      alors que l'unité `bitcoind` est
       « {{ btc_process_state.stdout.split('|')[1] }} » : il a été lancé à la main.
       Appliquer ce rôle risque de laisser le nœud à l'arrêt (conflit de verrou
       sur le datadir). Réconcilie d'abord, sur rpcbtc1 :
         pkill -x bitcoind && sleep 60
-        systemctl --user start bitcoind
+        {{ 'systemctl --user' if rpcbtc_unit_scope == 'user' else 'sudo systemctl' }} start bitcoind
       Puis rejoue. Si l'écart est assumé (réindexation manuelle en cours),
       relance avec -e allow_unmanaged_bitcoind=true — le nœud ne sera alors PAS
       redémarré par ce rôle et la configuration ne prendra effet qu'au prochain
@@ -75,6 +80,17 @@
     path: "~/bitcoin/bitcoin.conf"
     regexp: '^#?dbcache=.*'
     line: "dbcache={{ bitcoin_dbcache }}"
+  notify: restart bitcoind
+
+# Aucun portefeuille sur ces nœuds (relevé le 01/01/2027 : `listwallets` et `listwalletdir` vides) : sans ce module, qui
+# tient un compte RPC ne peut ni en créer un, ni signer. NBXplorer garde les clés publiques de son côté.
+# `BOF` : une ligne ajoutée en fin de fichier tomberait sous la section `[regtest]` de l'exemple livré par l'amont.
+- name: Disable the wallet
+  ansible.builtin.lineinfile:
+    path: "~/bitcoin/bitcoin.conf"
+    regexp: '^#?disablewallet=.*'
+    line: "disablewallet=1"
+    insertbefore: BOF
   notify: restart bitcoind
 
 # ── BRK (Bitcoin Research Kit) requirements ──
