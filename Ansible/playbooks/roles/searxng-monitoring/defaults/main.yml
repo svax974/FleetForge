@@ -29,3 +29,14 @@ searxng_probe_queries:
 # on évite d'ajouter 288 requêtes/jour. Les alertes `SearxngNoResults` (30 min)
 # lisent la dernière mesure en cache, elles restent donc valides entre deux sondes.
 searxng_probe_interval: 3600
+
+# ── Sonde posée sur les proxies (tasks/relay.yml) ──────────────────────────
+searxng_hostname: "searxng.{{ domain_name }}"
+searxng_allowed_proxies: "{{ groups['proxies'] | default([]) }}"
+# Même choix que le vhost (searxng.conf) : boucle locale pour un proxy de la même machine.
+searxng_relay_backend: >-
+  {{ '127.0.0.1' if hostvars[searxng_host | default('searxng')].ansible_host == ansible_host
+     else hostvars[searxng_host | default('searxng')].ansible_host }}
+searxng_relay_vhost_test: >-
+  test "$(curl -s -m 3 -o /dev/null -w '%{http_code}' --resolve {{ searxng_hostname }}:443:127.0.0.1
+  https://{{ searxng_hostname }}/)" = 401

@@ -1,0 +1,7 @@
+{
+  "service": "searxng-relay",
+  "up": {"kind": "http", "url": "http://{{ searxng_relay_backend }}:{{ searxng_port }}/healthz", "status": [200], "timeout": 4},
+  "extra_checks": [
+    {"name": "vhost", "kind": "command", "timeout": 4, "argv": ["/bin/sh", "-c", {{ searxng_relay_vhost_test | to_json }}]}
+  ]
+}

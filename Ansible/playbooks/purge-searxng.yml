@@ -9,3 +9,12 @@
   become: true
   roles:
     - searxng-purge
+
+- name: Remove the probe of the relay from the proxies
+  hosts: proxies
+  remote_user: "{{ remote_username }}"
+  tasks:
+    - name: Remove the relay probe
+      ansible.builtin.include_role:
+        name: searxng-remove
+        tasks_from: relay

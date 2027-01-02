@@ -1,0 +1,9 @@
+---
+# Retire des proxies la sonde du relai (posée par searxng-monitoring/tasks/relay.yml) : laissée en place, elle ferait
+# sonner `ServiceDown` sur un service volontairement désinstallé.
+- name: Remove the relay probe from the proxies
+  ansible.builtin.file:
+    path: "{{ svcprobe_checks_dir | default('/etc/svcprobe/checks.d') }}/searxng-relay.json"
+    state: absent
+  become: true
+  tags: [monitoring]

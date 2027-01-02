@@ -34,7 +34,7 @@
     set -uo pipefail
     while true; do
       N=$(iptables -L DOCKER-USER --line-numbers -n 2>/dev/null \
-          | awk -v p=dpt:{{ searxng_port | quote }} '$0 ~ p {print $1; exit}')
+          | awk -v p={{ ('(dpt:|ctorigdstport )' ~ searxng_port ~ '( |$)') | quote }} '$0 ~ p {print $1; exit}')
       [ -z "${N}" ] && break
       iptables -D DOCKER-USER "${N}"
     done

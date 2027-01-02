@@ -1,0 +1,54 @@
+---
+# Sonde du relai vue DEPUIS un proxy (`include_role: searxng-monitoring, tasks_from: relay`, play `hosts: proxies`).
+#
+# La sonde de `main.yml` interroge la boucle locale de SearXNG : du 19/10/2026 au 02/01/2027, le pare-feu jetait les
+# réponses vers les proxies distants et elle est restée à 1. Deux contrôles ici, sur le chemin réel :
+#   • `up`    : ce proxy atteint SearXNG à travers le pare-feu → alerte `ServiceDown` ;
+#   • `vhost` : ce proxy sert bien le nom public. Sans jeton la réponse attendue est 401 ; un 404 = vhost absent
+#               (cas de proxy3) → alerte `ServiceCheckFailing`.
+# Aucun secret dans la sonde, aucune requête envoyée aux moteurs amont (`/healthz`).
+# Un proxy hors de `searxng_allowed_proxies` ne sert pas le vhost : sa sonde éventuelle est retirée.
+
+- name: Ensure the shared probe is installed
+  ansible.builtin.include_role:
+    name: svcprobe-install
+    public: true
+    apply: { tags: [monitoring] }
+  tags: [monitoring]
+
+- name: Deploy the relay probe on the proxies that serve SearXNG
+  ansible.builtin.template:
+    src: check-relay.json.j2
+    dest: "{{ svcprobe_checks_dir }}/searxng-relay.json"
+    owner: root
+    group: root
+    mode: '0644'
+  become: true
+  when: inventory_hostname in searxng_allowed_proxies
+  tags: [monitoring]
+
+- name: Remove the relay probe from a proxy that no longer serves SearXNG
+  ansible.builtin.file:
+    path: "{{ svcprobe_checks_dir }}/searxng-relay.json"
+    state: absent
+  become: true
+  when: inventory_hostname not in searxng_allowed_proxies
+  tags: [monitoring]
+
+# Échoue si le relai n'est pas joignable d'ici : c'est la panne que cette sonde existe pour dire.
+- name: Verify that this proxy reaches the relay and serves its name
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ svcprobe_listen_port }}/metrics"
+    return_content: true
+  register: searxng_relay_probe
+  retries: 6
+  delay: 5
+  until:
+    - searxng_relay_probe.status | default(0) == 200
+    - "'service_up{service=\"searxng-relay\"} 1' in searxng_relay_probe.content"
+    - "'service_check_up{service=\"searxng-relay\",check=\"vhost\"} 1' in searxng_relay_probe.content"
+  changed_when: false
+  when:
+    - inventory_hostname in searxng_allowed_proxies
+    - not ansible_check_mode
+  tags: [monitoring]

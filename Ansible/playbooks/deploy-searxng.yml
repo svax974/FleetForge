@@ -59,3 +59,14 @@
   remote_user: "{{ remote_username }}"
   roles:
     - searxng-monitoring
+
+# Le relai vu depuis ses clients : la sonde ci-dessus ne teste que la boucle locale.
+- name: Supervision du relai depuis les proxies
+  hosts: proxies
+  remote_user: "{{ remote_username }}"
+  tags: [monitoring]
+  tasks:
+    - name: Probe the relay from this proxy
+      ansible.builtin.include_role:
+        name: searxng-monitoring
+        tasks_from: relay
