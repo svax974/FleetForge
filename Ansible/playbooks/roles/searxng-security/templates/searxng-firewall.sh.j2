@@ -39,11 +39,13 @@ done
 # paquets absorbés par le RETURN. Ordre voulu : sources autorisées, puis DROP,
 # puis le RETURN de Docker — donc le DROP est posé d'abord, les sources
 # ensuite au rang 1 pour passer devant lui.
-iptables -I DOCKER-USER 1 -p tcp -m conntrack --ctorigdstport "${PORT}" \
+# `--ctdir ORIGINAL` : la RÉPONSE du conteneur porte le même port d'origine. Sans lui, le DROP la jetait et aucun proxy
+# distant n'obtenait de réponse, du 19/10/2026 au 02/01/2027, sans que la sonde (locale) ne le voie.
+iptables -I DOCKER-USER 1 -p tcp -m conntrack --ctorigdstport "${PORT}" --ctdir ORIGINAL \
   -m comment --comment "SearXNG - deny external" -j DROP
 
 for SRC in "${ALLOWED[@]}"; do
-  iptables -I DOCKER-USER 1 -s "${SRC}" -p tcp -m conntrack --ctorigdstport "${PORT}" \
+  iptables -I DOCKER-USER 1 -s "${SRC}" -p tcp -m conntrack --ctorigdstport "${PORT}" --ctdir ORIGINAL \
     -m comment --comment "SearXNG - allowed proxy" -j RETURN
 done
 {% else %}

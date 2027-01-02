@@ -75,7 +75,7 @@
       # premier changement de forme sans qu'aucune règle ne manque.
       # `--ctorigdstport` et non `--dport` : DOCKER-USER voit le port du conteneur
       # après DNAT (cf. searxng-firewall.sh.j2).
-      - searxng_chain.stdout is search('--ctorigdstport ' ~ searxng_port ~ '.*-j DROP')
+      - searxng_chain.stdout is search('--ctorigdstport ' ~ searxng_port ~ ' --ctdir ORIGINAL .*-j DROP')
       # Le DROP doit précéder le `-j RETURN` posé par Docker, sinon il n'est
       # jamais évalué (le piège exact du 19/10/2026).
       - >-
