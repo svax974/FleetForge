@@ -9,10 +9,10 @@ apply: { playbook: deploy-prometheus.yml }
 order: 50
 after: [alertmanager]
 cuts: short
-data: { backup: null }
 line: '3'
 rollback: pin
 health: { http: 9090, path: /-/healthy }
 notes: >-
-  Ses données sont l'historique des mesures (90 jours), sans sauvegarde : jamais automatique tant que `data` est là. Le retirer si cet
-  historique peut être perdu : rien d'autre ne s'y oppose.
+  Ses données sont l'historique des mesures (90 jours), sans sauvegarde. Elles passent d'une version 3.x à la suivante ; perdues, elles se
+  reconstituent avec le temps : la fiche n'a donc pas de `data`, et la mise à jour est automatique. Remettre `data: { backup: null }` pour la
+  réserver à une personne.

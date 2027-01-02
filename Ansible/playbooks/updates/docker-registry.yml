@@ -8,9 +8,9 @@ probe: { kind: image, match: registry }
 apply: { playbook: deploy-docker-repo.yml, skip_tags: [proxy-conf, docker-user] }
 order: 90
 cuts: short
-data: { backup: null }
 line: '2'
 rollback: pin
 notes: >-
-  Gardé en 2.x : la 3 change la configuration et le stockage. Les images qu'il porte n'ont pas de sauvegarde (elles se reconstruisent).
+  Gardé en 2.x : la 3 change la configuration et le stockage. Les images qu'il porte n'ont pas de sauvegarde : elles se reconstruisent, la fiche
+  n'a donc pas de `data`.
   Aucun déploiement d'application pendant le redémarrage.

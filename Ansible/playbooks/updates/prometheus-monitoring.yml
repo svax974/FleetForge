@@ -9,7 +9,6 @@ apply: { playbook: deploy-monitoring.yml }
 order: 50
 after: [alertmanager]
 cuts: short
-data: { backup: null }
 line: '3'
 rollback: pin
 health: { http: 9090, path: /-/healthy }
