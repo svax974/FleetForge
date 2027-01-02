@@ -42,8 +42,10 @@ tsdb_backup_keep: 6
 # arrive du poste de l'opérateur au moment d'une restauration (restore-timescale.yml).
 tsdb_backup_encrypt_recipient: "{{ backup_encrypt_recipient | default('') }}"
 
-# Marge libre exigée sur la destination avant de lancer le dump.
-tsdb_backup_min_free_gb: 60
+# Marge libre exigée sur la destination avant de lancer le dump : propriété de la DESTINATION (`backup_min_free_gb` sur son
+# entrée), comme postgres-backup-install. À tenir avec `tsdb_backup_keep` générations DÉJÀ en place : les 60 Go d'avant,
+# sur un disque de 96 Go, auraient refusé dès le deuxième dump.
+tsdb_backup_min_free_gb: "{{ hostvars[tsdb_backup_dest_host]['backup_min_free_gb'] | default(20) }}"
 
 # Place exigée sur le volume PGDATA pour restaurer à côté de la base vivante, en multiple de sa taille : la copie (les
 # fragments compressés le restent dans le dump) et les journaux de transactions du chargement.

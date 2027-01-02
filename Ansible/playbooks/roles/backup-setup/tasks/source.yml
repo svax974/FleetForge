@@ -85,6 +85,8 @@
   delegate_to: "{{ bk_dest_host }}"
   become: true
   throttle: 1
+  # En simulation, le compte d'une première pose n'existe pas encore : le module échouerait et cacherait toute la suite.
+  when: not ansible_check_mode or bk_existing_account.rc == 0
 
 # Seulement maintenant que la clé restreinte est en place : retirer l'ancien accès sans restriction et signaler les
 # anciennes sauvegardes en clair.
